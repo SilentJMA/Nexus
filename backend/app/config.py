@@ -52,7 +52,7 @@ class AuthConfig(BaseModel):
 
 
 class DatabaseConfig(BaseModel):
-    url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/cerebras_knowledge"
+    url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/diekg"
     pool_size: int = 10
     max_overflow: int = 20
 
@@ -75,7 +75,7 @@ class Settings(BaseSettings):
 
 def load_settings() -> Settings:
     """Load settings from config.yaml with env var substitution, falling back to defaults."""
-    config_path = Path(os.environ.get("CK_CONFIG_PATH", "../config.yaml"))
+    config_path = Path(os.environ.get("DK_CONFIG_PATH", "../config.yaml"))
     raw: dict[str, Any] = {}
     if config_path.exists():
         with open(config_path) as f:

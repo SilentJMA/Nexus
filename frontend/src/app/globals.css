@@ -1,1 +1,163 @@
 @import "tailwindcss";
+
+/** Colors - Metronic KTUI token system **/
+:root {
+  --background: var(--color-white);
+  --foreground: var(--color-zinc-950);
+  --card: var(--color-white);
+  --card-foreground: var(--color-zinc-950);
+  --popover: var(--color-white);
+  --popover-foreground: var(--color-zinc-950);
+  --primary: var(--color-blue-500);
+  --primary-foreground: var(--color-white);
+  --secondary: var(--color-zinc-100);
+  --secondary-foreground: var(--color-zinc-900);
+  --muted: var(--color-zinc-100);
+  --muted-foreground: var(--color-zinc-500);
+  --accent: var(--color-zinc-100);
+  --accent-foreground: var(--color-zinc-900);
+  --destructive: var(--color-red-600);
+  --destructive-foreground: var(--color-white);
+  --success: var(--color-emerald-500);
+  --success-foreground: var(--color-white);
+  --warning: var(--color-amber-500);
+  --warning-foreground: var(--color-white);
+  --info: var(--color-sky-500);
+  --info-foreground: var(--color-white);
+  --mono: var(--color-zinc-950);
+  --mono-foreground: var(--color-white);
+  --border: oklch(94% 0.004 286.32);
+  --input: var(--color-zinc-200);
+  --ring: var(--color-zinc-400);
+  --radius: 0.5rem;
+  --sidebar-bg: var(--color-zinc-900);
+  --sidebar-foreground: var(--color-zinc-300);
+  --sidebar-active: var(--color-white);
+  --sidebar-hover-bg: var(--color-zinc-800);
+  --sidebar-border: var(--color-zinc-800);
+}
+
+.dark {
+  --background: var(--color-zinc-950);
+  --foreground: var(--color-zinc-50);
+  --card: var(--color-zinc-900);
+  --card-foreground: var(--color-zinc-50);
+  --popover: var(--color-zinc-900);
+  --popover-foreground: var(--color-zinc-50);
+  --primary: var(--color-blue-500);
+  --primary-foreground: var(--color-white);
+  --secondary: var(--color-zinc-800);
+  --secondary-foreground: var(--color-zinc-50);
+  --muted: var(--color-zinc-800);
+  --muted-foreground: var(--color-zinc-400);
+  --accent: var(--color-zinc-800);
+  --accent-foreground: var(--color-zinc-50);
+  --destructive: var(--color-red-600);
+  --destructive-foreground: var(--color-white);
+  --success: var(--color-emerald-500);
+  --success-foreground: var(--color-white);
+  --warning: var(--color-amber-500);
+  --warning-foreground: var(--color-white);
+  --info: var(--color-sky-500);
+  --info-foreground: var(--color-white);
+  --mono: var(--color-zinc-300);
+  --mono-foreground: var(--color-black);
+  --border: var(--color-zinc-800);
+  --input: var(--color-zinc-700);
+  --ring: var(--color-zinc-600);
+  --sidebar-bg: var(--color-zinc-950);
+  --sidebar-foreground: var(--color-zinc-400);
+  --sidebar-active: var(--color-zinc-50);
+  --sidebar-hover-bg: var(--color-zinc-900);
+  --sidebar-border: var(--color-zinc-800);
+}
+
+/** Theme Setup - map CSS vars to Tailwind tokens **/
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-mono: var(--mono);
+  --color-mono-foreground: var(--mono-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar-bg: var(--sidebar-bg);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-active: var(--sidebar-active);
+  --color-sidebar-hover-bg: var(--sidebar-hover-bg);
+  --color-sidebar-border: var(--sidebar-border);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+  --text-2sm: 0.8125rem;
+  --text-2sm--line-height: 1.325;
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1.2;
+}
+
+/** Base styles **/
+body {
+  font-feature-settings: "rlig" 1, "calt" 1;
+}
+
+/** Scrollbar - Metronic kt-scrollable pattern **/
+.scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.scrollbar-thin:hover {
+  scrollbar-color: var(--input) transparent;
+}
+
+.scrollbar-thin::-webkit-scrollbar {
+  width: 0.35rem;
+  height: 0.35rem;
+}
+
+.scrollbar-thin::-webkit-scrollbar-track {
+  background-color: transparent;
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  border-radius: 1.25rem;
+  background-color: transparent;
+}
+
+.scrollbar-thin:hover::-webkit-scrollbar-thumb {
+  background-color: var(--input);
+}
+
+/** Sidebar transition **/
+.sidebar-transition {
+  transition: width 0.3s ease, padding 0.3s ease;
+}
+
+.wrapper-transition {
+  transition: padding-inline-start 0.3s ease;
+}
+
+.header-transition {
+  transition: inset-inline-start 0.3s ease;
+}

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.schema import ApiKey, User
 
-api_key_header = APIKeyHeader(name="CK-API-Key", auto_error=False)
+api_key_header = APIKeyHeader(name="DK-API-Key", auto_error=False)
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
@@ -28,7 +28,7 @@ async def get_current_user(
 ) -> User:
     """Resolve the authenticated user from an API key or Bearer token.
 
-    Checks CK-API-Key header first, then Authorization: Bearer.
+    Checks DK-API-Key header first, then Authorization: Bearer.
     """
     token: str | None = api_key or (bearer.credentials if bearer else None)
 

@@ -1,30 +1,65 @@
-# Cerebras Knowledge
+# DieKG
 
-Self-hosted enterprise knowledge base with hybrid search, pluggable LLM providers, and multi-source ingestion.
+**DieKnowledgeBase** — A self-hosted enterprise knowledge base that unifies Slack conversations, code repositories, wikis, and custom sources into a single searchable interface with AI-powered answers.
 
-Inspired by [How Cerebras Built Its Knowledge Base](https://www.cerebras.ai/blog/how-we-built-our-knowledge-base).
+Built on the architecture described in [How Cerebras Built Its Knowledge Base](https://www.cerebras.ai/blog/how-we-built-our-knowledge-base), DieKG implements hybrid search with Reciprocal Rank Fusion across six parallel retrieval strategies, pluggable LLM providers, and real-time source ingestion.
+
+## Key Features
+
+- **Hybrid Search** — Combines vector similarity (pgvector HNSW), full-text search (GIN/tsvector), IDF scoring, and configurable age decay into a single ranked result set via RRF fusion (K=60)
+- **Pluggable LLM Providers** — Four capabilities (embed, distill, rerank, synthesize) independently routable to Anthropic, OpenAI, or local models (Ollama/vLLM) through YAML configuration
+- **Multi-Source Ingestion** — Built-in connectors for Slack (Socket Mode), GitHub, Confluence, Notion, and Google Docs, plus a `Connector` protocol for custom sources
+- **Three Interfaces** — Web UI, CLI, and MCP server for integration with Claude Code, Cursor, or any MCP-compatible client
+- **Project Scoping** — Organize sources into projects with role-based access (admin/member/viewer) and per-project API keys
+- **SSE Streaming** — Real-time query pipeline streams search results and synthesized answers token by token
 
 ## Architecture
 
-- **Backend**: Python/FastAPI with async SQLAlchemy
-- **Frontend**: Next.js with Tailwind CSS
-- **Database**: Postgres + pgvector (HNSW indexes)
-- **Search**: Hybrid (vector + full-text + IDF + age decay) with RRF fusion and LLM reranking
-- **LLM Providers**: Pluggable — Anthropic, OpenAI, Ollama/vLLM
-- **Ingestion**: Slack (Socket Mode), GitHub, Confluence, Notion, Google Docs, custom connectors
-- **Interfaces**: Web UI, CLI, MCP server
+```
+┌─────────────┐     ┌─────────────┐     ┌──────────────────────────────┐
+│   Next.js    │────▶│   FastAPI    │────▶│  Postgres + pgvector (pg17)  │
+│   Frontend   │     │   Backend    │     │  + GIN full-text indexes     │
+└─────────────┘     └──────┬──────┘     └──────────────────────────────┘
+                           │
+                    ┌──────┴──────┐
+                    │    Redis     │
+                    │   (cache)    │
+                    └─────────────┘
+```
 
-## Quickstart
+| Layer | Stack |
+|-------|-------|
+| Frontend | Next.js 15, Tailwind CSS v4, TypeScript |
+| Backend | Python 3.12, FastAPI, SQLAlchemy 2.0 (async), Alembic |
+| Database | PostgreSQL 17 + pgvector (HNSW indexes) |
+| Cache | Redis 7 |
+| Search | 6 retriever strategies → RRF fusion → LLM reranking |
+| Auth | OIDC (Google, Okta, Azure AD) + API key authentication |
+
+## Getting Started
+
+### Prerequisites
+
+- Docker and Docker Compose
+- Node.js 18+ (for frontend development)
+- Python 3.12+ (for backend development)
+- At least one LLM provider API key (Anthropic or OpenAI)
+
+### Quick Start
 
 ```bash
-# Clone and setup
-git clone https://github.com/SilentJMA/cerebras-knowledge.git
-cd cerebras-knowledge
-make setup
+git clone https://github.com/SilentJMA/DieKG.git
+cd DieKG
 
-# Edit configuration
-# 1. Set your LLM API keys and auth config in .env
-# 2. Configure providers and search params in config.yaml
+# Copy configuration templates
+cp .env.example .env
+cp config.example.yaml config.yaml
+
+# Configure your API keys in .env:
+#   ANTHROPIC_API_KEY=sk-ant-...
+#   OPENAI_API_KEY=sk-...
+
+# Configure provider routing in config.yaml (which model handles embed/rerank/synthesize)
 
 # Start all services
 make up
@@ -36,66 +71,165 @@ make migrate
 open http://localhost:3000
 ```
 
-## Development
+### Development Mode
 
 ```bash
-# Run backend with hot reload
+# Install dependencies
+cd frontend && npm install && cd ..
+cd backend && pip install -r requirements.txt && cd ..
+
+# Run backend with hot reload (port 8000)
 make backend-dev
 
-# Run frontend with hot reload
+# Run frontend with hot reload (port 3000)
 make frontend-dev
-
-# View logs
-make logs
-
-# Open a database shell
-make db-shell
-
-# Create a new migration
-make migrate-new name="add_new_table"
 ```
 
 ## Configuration
 
-Copy `config.example.yaml` to `config.yaml` and configure:
+### Provider Routing (`config.yaml`)
 
-- **providers**: Map each capability (embed, distill, rerank, synthesize) to a provider and model
-- **auth**: OIDC provider settings (Google, Okta, Azure AD, or generic)
-- **search**: RRF parameters, retriever weights, age decay half-lives
-- **database**: Connection pool settings
+Each LLM capability is independently routed to a provider and model:
+
+```yaml
+providers:
+  embed:
+    provider: openai
+    model: text-embedding-3-large
+    dimensions: 3072
+  distill:
+    provider: anthropic
+    model: claude-sonnet-5
+  rerank:
+    provider: openai
+    model: gpt-4o-mini
+  synthesize:
+    provider: anthropic
+    model: claude-sonnet-5
+```
+
+### Search Tuning (`config.yaml`)
+
+Fine-tune the hybrid search pipeline:
+
+```yaml
+search:
+  rrf_k: 60                    # RRF smoothing parameter
+  retriever_weights:            # Per-retriever weights for fusion
+    vector: 1.0
+    fulltext: 1.0
+    thread_summary: 1.0
+    slack_fts: 1.0
+    wiki_vector: 1.0
+    code: 1.0
+  rerank_top_n: 10              # Documents sent to LLM reranker
+  age_decay:
+    slack_half_life_days: 90    # Slack messages lose relevance faster
+    wiki_half_life_days: 365    # Wiki pages stay relevant longer
+    code_half_life_days: 180
+```
+
+### Environment Variables (`.env`)
+
+| Variable | Description |
+|----------|-------------|
+| `ANTHROPIC_API_KEY` | Anthropic API key for Claude models |
+| `OPENAI_API_KEY` | OpenAI API key for embeddings/reranking |
+| `OIDC_CLIENT_ID` | OAuth client ID for SSO |
+| `OIDC_CLIENT_SECRET` | OAuth client secret |
+| `SESSION_SECRET` | Session signing secret |
+| `ENCRYPTION_KEY` | Fernet key for encrypting source credentials |
+| `SLACK_APP_TOKEN` | Slack app-level token (for Socket Mode) |
+| `SLACK_BOT_TOKEN` | Slack bot token |
 
 ## MCP Server
 
-Use the knowledge base from Claude Code, Cursor, or any MCP client:
+Use DieKG as a tool from Claude Code, Cursor, or any MCP client:
 
 ```json
 {
   "mcpServers": {
-    "cerebras-knowledge": {
-      "command": "cerebras-kb",
+    "diekg": {
+      "command": "diekg",
       "args": ["mcp"],
-      "env": { "CK_API_KEY": "ck_..." }
+      "env": { "DK_API_KEY": "dk_..." }
     }
   }
 }
 ```
 
-Available tools: `search`, `search_slack`, `search_code`, `recent_prs`, `who_knows`, `subsystem_index`.
+**Available tools:** `search`, `search_slack`, `search_code`, `recent_prs`, `who_knows`, `subsystem_index`
 
 ## Custom Connectors
 
-Add a data source by creating a Python module that implements the `Connector` protocol:
+Add a data source by implementing the `Connector` protocol:
 
 ```python
-from app.connectors.base import Connector, RawDocument
+from app.connectors.base import Connector, RawDocument, EmbeddingRow
 
 class MyConnector(Connector):
-    async def configure(self, config: dict) -> None: ...
-    async def fetch(self, watermark: dict | None) -> AsyncIterator[RawDocument]: ...
-    async def transform(self, doc: RawDocument) -> EmbeddingRow: ...
+    async def configure(self, config: dict) -> None:
+        """Initialize with source-specific config (API keys, endpoints)."""
+        ...
+
+    async def fetch(self, watermark: dict | None) -> AsyncIterator[RawDocument]:
+        """Yield documents from the source, resuming from watermark."""
+        ...
+
+    async def transform(self, doc: RawDocument) -> EmbeddingRow:
+        """Transform raw document into embedding-ready row."""
+        ...
 ```
 
-Register it in a YAML config file and submit a PR.
+Register the connector in `config.yaml` under a new source type.
+
+## Database Schema
+
+DieKG uses separate embedding tables per source type (`slack_embeddings`, `code_embeddings`, `wiki_embeddings`, `custom_embeddings`) with identical schemas, unified via a Postgres VIEW for cross-source queries. Each table uses pgvector with HNSW indexes for sub-linear similarity search.
+
+Key tables: `users`, `projects`, `project_members`, `data_sources`, `api_keys`, `audit_log`, `term_stats` (for BM25/IDF scoring).
+
+## Project Structure
+
+```
+├── backend/
+│   ├── app/
+│   │   ├── api/            # FastAPI routes + auth middleware
+│   │   ├── connectors/     # Source connector protocol + implementations
+│   │   ├── models/         # SQLAlchemy models (users, projects, sources, embeddings)
+│   │   ├── providers/      # LLM provider abstraction (Anthropic, OpenAI, Ollama)
+│   │   └── search/         # Hybrid search pipeline (RRF fusion, reranking)
+│   ├── alembic/            # Database migrations
+│   └── Dockerfile
+├── frontend/
+│   ├── src/
+│   │   ├── app/            # Next.js pages (dashboard, sources, projects, query)
+│   │   ├── components/     # Sidebar, Header, StatsCard, SourcesTable, SearchBar
+│   │   └── lib/            # API client + types
+│   └── Dockerfile
+├── docker/
+│   └── postgres/init.sql   # pgvector + pg_trgm extensions
+├── docs/
+│   └── research/           # Architecture decision records
+├── docker-compose.yml      # Full stack: Postgres, Redis, backend, frontend
+├── config.example.yaml     # Provider routing + search parameters
+└── Makefile                # Development and deployment shortcuts
+```
+
+## Make Commands
+
+| Command | Description |
+|---------|-------------|
+| `make up` | Start all services via Docker Compose |
+| `make down` | Stop all services |
+| `make build` | Rebuild Docker images |
+| `make logs` | Tail logs from all services |
+| `make backend-dev` | Run backend with hot reload |
+| `make frontend-dev` | Run frontend with hot reload |
+| `make db-shell` | Open a psql shell to the database |
+| `make migrate` | Run Alembic migrations |
+| `make migrate-new name="..."` | Create a new migration |
+| `make clean` | Stop services and remove volumes |
 
 ## License
 

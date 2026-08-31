@@ -14,7 +14,7 @@ function QueryContent() {
 
   const [projectId, setProjectId] = useState(() => {
     try {
-      return localStorage.getItem("cerebras-kb-project") || "";
+      return localStorage.getItem("diekg-project") || "";
     } catch {
       return "";
     }

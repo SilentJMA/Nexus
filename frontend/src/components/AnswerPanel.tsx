@@ -9,10 +9,10 @@ interface AnswerPanelProps {
 function LoadingSkeleton() {
   return (
     <div className="animate-pulse space-y-3">
-      <div className="h-4 w-3/4 rounded bg-gray-200 dark:bg-gray-700" />
-      <div className="h-4 w-full rounded bg-gray-200 dark:bg-gray-700" />
-      <div className="h-4 w-5/6 rounded bg-gray-200 dark:bg-gray-700" />
-      <div className="h-4 w-2/3 rounded bg-gray-200 dark:bg-gray-700" />
+      <div className="h-4 w-3/4 rounded bg-secondary" />
+      <div className="h-4 w-full rounded bg-secondary" />
+      <div className="h-4 w-5/6 rounded bg-secondary" />
+      <div className="h-4 w-2/3 rounded bg-secondary" />
     </div>
   );
 }
@@ -24,7 +24,7 @@ export default function AnswerPanel({
 }: AnswerPanelProps) {
   if (error) {
     return (
-      <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-400">
+      <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
         {error}
       </div>
     );
@@ -32,7 +32,7 @@ export default function AnswerPanel({
 
   if (isLoading && !answer) {
     return (
-      <div className="rounded-lg border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800">
+      <div className="rounded-xl border border-border bg-card p-6">
         <LoadingSkeleton />
       </div>
     );
@@ -43,15 +43,15 @@ export default function AnswerPanel({
   }
 
   return (
-    <div className="rounded-lg border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800">
-      <div className="prose prose-sm max-w-none dark:prose-invert">
+    <div className="rounded-xl border border-border bg-card p-6">
+      <div className="max-w-none space-y-2 text-sm leading-relaxed text-card-foreground">
         {answer.split("\n").map((paragraph, i) => (
-          <p key={i} className="mb-2 last:mb-0 text-gray-800 dark:text-gray-200">
+          <p key={i} className="last:mb-0">
             {paragraph}
           </p>
         ))}
         {isLoading && (
-          <span className="inline-block h-4 w-1.5 animate-pulse bg-blue-500 align-middle" />
+          <span className="inline-block h-4 w-1.5 animate-pulse bg-primary align-middle" />
         )}
       </div>
     </div>

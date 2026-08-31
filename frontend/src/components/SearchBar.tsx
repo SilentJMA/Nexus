@@ -6,12 +6,14 @@ interface SearchBarProps {
   onSubmit: (query: string) => void;
   disabled?: boolean;
   placeholder?: string;
+  variant?: "default" | "chat";
 }
 
 export default function SearchBar({
   onSubmit,
   disabled = false,
   placeholder = "Ask your knowledge base...",
+  variant = "default",
 }: SearchBarProps) {
   const [query, setQuery] = useState("");
 
@@ -19,8 +21,39 @@ export default function SearchBar({
     const trimmed = query.trim();
     if (trimmed && !disabled) {
       onSubmit(trimmed);
+      if (variant === "chat") setQuery("");
     }
-  }, [query, disabled, onSubmit]);
+  }, [query, disabled, onSubmit, variant]);
+
+  if (variant === "chat") {
+    return (
+      <div className="flex items-end gap-3 rounded-xl border border-border bg-card p-3 shadow-sm">
+        <textarea
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              handleSubmit();
+            }
+          }}
+          placeholder={placeholder}
+          disabled={disabled}
+          rows={1}
+          className="max-h-32 min-h-[40px] flex-1 resize-none bg-transparent text-sm text-foreground placeholder-muted-foreground focus:outline-none disabled:opacity-50"
+        />
+        <button
+          onClick={handleSubmit}
+          disabled={disabled || !query.trim()}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-primary/50 disabled:opacity-40"
+        >
+          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M6 12 3.269 3.125A59.769 59.769 0 0 1 21.485 12 59.768 59.768 0 0 1 3.27 20.875L5.999 12Zm0 0h7.5" />
+          </svg>
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="flex w-full max-w-2xl gap-2">
@@ -33,12 +66,12 @@ export default function SearchBar({
         }}
         placeholder={placeholder}
         disabled={disabled}
-        className="flex-1 rounded-lg border border-gray-300 bg-white px-4 py-3 text-sm text-gray-900 placeholder-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100 dark:placeholder-gray-400 dark:focus:border-blue-400 dark:focus:ring-blue-400"
+        className="flex-1 rounded-lg border border-border bg-card px-4 py-3 text-sm text-foreground placeholder-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
       />
       <button
         onClick={handleSubmit}
         disabled={disabled || !query.trim()}
-        className="rounded-lg bg-blue-600 px-5 py-3 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 disabled:hover:bg-blue-600 dark:bg-blue-500 dark:hover:bg-blue-600 dark:focus:ring-offset-gray-900"
+        className="rounded-lg bg-primary px-5 py-3 text-sm font-medium text-primary-foreground hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-primary/50 disabled:opacity-40"
       >
         Search
       </button>
