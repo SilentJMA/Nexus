@@ -1,0 +1,62 @@
+providers:
+  embed:
+    provider: openai
+    model: text-embedding-3-large
+    dimensions: 3072
+  distill:
+    provider: anthropic
+    model: claude-sonnet-5
+  rerank:
+    provider: openai
+    model: gpt-4o-mini
+  synthesize:
+    provider: anthropic
+    model: claude-sonnet-5
+
+anthropic:
+  api_key: ${ANTHROPIC_API_KEY}
+
+openai:
+  api_key: ${OPENAI_API_KEY}
+
+ollama:
+  base_url: http://localhost:11434
+
+auth:
+  oidc:
+    provider: google
+    client_id: ${OIDC_CLIENT_ID}
+    client_secret: ${OIDC_CLIENT_SECRET}
+  default_role: member
+  session_secret: ${SESSION_SECRET}
+
+database:
+  url: ${DATABASE_URL:-postgresql+asyncpg://ck_user:ck_password@localhost:5432/cerebras_knowledge}
+  pool_size: 20
+  max_overflow: 10
+
+server:
+  host: 0.0.0.0
+  port: 8000
+  cors_origins:
+    - http://localhost:3000
+
+search:
+  rrf_k: 60
+  retriever_weights:
+    vector: 1.0
+    fulltext: 1.0
+    thread_summary: 1.0
+    slack_fts: 1.0
+    wiki_vector: 1.0
+    code: 1.0
+  rerank_top_n: 10
+  max_results_per_source: 3
+  context_expansion_chunks: 2
+  age_decay:
+    slack_half_life_days: 90
+    wiki_half_life_days: 365
+    code_half_life_days: 180
+
+encryption:
+  key: ${ENCRYPTION_KEY}

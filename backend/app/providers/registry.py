@@ -1,0 +1,71 @@
+"""Provider registry that maps capabilities to provider+model pairs."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from app.config import ProvidersConfig, ProviderModelConfig
+from app.providers.base import LLMProvider
+from app.providers.anthropic import AnthropicProvider
+from app.providers.openai_provider import OpenAIProvider
+from app.providers.ollama import OllamaProvider
+
+
+_PROVIDER_CLASSES: dict[str, type] = {
+    "anthropic": AnthropicProvider,
+    "openai": OpenAIProvider,
+    "ollama": OllamaProvider,
+}
+
+
+class ProviderRegistry:
+    """Maps capabilities (embed, distill, rerank, synthesize) to provider instances."""
+
+    def __init__(self, config: ProvidersConfig) -> None:
+        self._config = config
+        self._instances: dict[str, LLMProvider] = {}
+
+    def _get_or_create(self, pmc: ProviderModelConfig) -> LLMProvider:
+        cache_key = f"{pmc.provider}:{pmc.model}:{pmc.base_url}"
+        if cache_key not in self._instances:
+            cls = _PROVIDER_CLASSES.get(pmc.provider)
+            if cls is None:
+                raise ValueError(f"Unknown provider: {pmc.provider}")
+            self._instances[cache_key] = cls(
+                model=pmc.model,
+                api_key=pmc.api_key,
+                base_url=pmc.base_url,
+            )
+        return self._instances[cache_key]
+
+    def get_embed_provider(self) -> LLMProvider:
+        return self._get_or_create(self._config.embed)
+
+    def get_distill_provider(self) -> LLMProvider:
+        return self._get_or_create(self._config.distill)
+
+    def get_rerank_provider(self) -> LLMProvider:
+        return self._get_or_create(self._config.rerank)
+
+    def get_synthesize_provider(self) -> LLMProvider:
+        return self._get_or_create(self._config.synthesize)
+
+    def get_provider_for(self, capability: str) -> LLMProvider:
+        """Look up a provider by capability name."""
+        mapping: dict[str, ProviderModelConfig] = {
+            "embed": self._config.embed,
+            "distill": self._config.distill,
+            "rerank": self._config.rerank,
+            "synthesize": self._config.synthesize,
+        }
+        pmc = mapping.get(capability)
+        if pmc is None:
+            raise ValueError(f"Unknown capability: {capability}")
+        return self._get_or_create(pmc)
+
+    async def close(self) -> None:
+        """Close all provider HTTP clients."""
+        for provider in self._instances.values():
+            if hasattr(provider, "close"):
+                await provider.close()  # type: ignore[attr-defined]
+        self._instances.clear()

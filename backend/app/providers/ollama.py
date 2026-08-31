@@ -1,0 +1,69 @@
+"""Ollama local model provider implementation."""
+
+from __future__ import annotations
+
+import json
+from typing import Any, AsyncIterator
+
+import httpx
+
+
+class OllamaProvider:
+    """LLM provider backed by a local Ollama instance."""
+
+    def __init__(self, model: str, api_key: str = "", base_url: str = "") -> None:
+        self.model = model
+        self.base_url = base_url or "http://localhost:11434"
+        self._client = httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=httpx.Timeout(120.0, connect=10.0),
+        )
+
+    async def embed(self, texts: list[str], **kwargs: Any) -> list[list[float]]:
+        """Generate embeddings via the Ollama embeddings endpoint."""
+        embeddings: list[list[float]] = []
+        model = kwargs.get("model", self.model)
+        for text in texts:
+            response = await self._client.post(
+                "/api/embeddings",
+                json={"model": model, "prompt": text},
+            )
+            response.raise_for_status()
+            data = response.json()
+            embeddings.append(data.get("embedding", []))
+        return embeddings
+
+    async def complete(self, messages: list[dict[str, Any]], **kwargs: Any) -> AsyncIterator[str]:
+        """Stream a chat completion from the Ollama API."""
+        payload: dict[str, Any] = {
+            "model": kwargs.get("model", self.model),
+            "messages": messages,
+            "stream": True,
+        }
+        if options := kwargs.get("options"):
+            payload["options"] = options
+
+        async with self._client.stream("POST", "/api/chat", json=payload) as response:
+            response.raise_for_status()
+            async for line in response.aiter_lines():
+                if not line.strip():
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                message = event.get("message", {})
+                if content := message.get("content", ""):
+                    yield content
+                if event.get("done", False):
+                    break
+
+    async def rerank(self, query: str, documents: list[str], **kwargs: Any) -> list[dict[str, Any]]:
+        """Ollama does not natively support reranking; returns documents in original order."""
+        return [
+            {"index": i, "score": 1.0 / (i + 1), "document": doc}
+            for i, doc in enumerate(documents)
+        ]
+
+    async def close(self) -> None:
+        await self._client.aclose()

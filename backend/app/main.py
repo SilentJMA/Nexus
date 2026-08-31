@@ -1,0 +1,89 @@
+"""FastAPI application entry point."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
+
+from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.api.routes import router
+from app.config import load_settings
+from app.providers.registry import ProviderRegistry
+from app.search.pipeline import SearchPipeline
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Initialize shared resources on startup and clean up on shutdown."""
+    settings = load_settings()
+
+    # Database engine and session factory
+    engine = create_async_engine(
+        settings.database.url,
+        pool_size=settings.database.pool_size,
+        max_overflow=settings.database.max_overflow,
+        echo=False,
+    )
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    # Provider registry
+    registry = ProviderRegistry(settings.providers)
+
+    # Store on app state
+    app.state.settings = settings
+    app.state.engine = engine
+    app.state.session_factory = session_factory
+    app.state.provider_registry = registry
+
+    # Search pipeline requires a session per request, but we keep a reference
+    # to the factory so routes can create pipelines on demand
+    app.state.search_pipeline_factory = lambda db: SearchPipeline(db, registry)
+
+    # Create a default pipeline with a placeholder session for the /query route
+    # (the middleware below will inject the real per-request session)
+    app.state.search_pipeline = None
+
+    yield
+
+    # Shutdown
+    await registry.close()
+    await engine.dispose()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="Cerebras Knowledge",
+        description="Enterprise knowledge base API",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+
+    settings = load_settings()
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.server.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.middleware("http")
+    async def db_session_middleware(request: Request, call_next) -> Response:
+        """Provide a per-request async database session."""
+        session_factory = request.app.state.session_factory
+        async with session_factory() as session:
+            request.state.db = session
+            # Inject a search pipeline scoped to this session
+            request.app.state.search_pipeline = request.app.state.search_pipeline_factory(session)
+            response = await call_next(request)
+        return response
+
+    app.include_router(router)
+    return app
+
+
+app = create_app()
