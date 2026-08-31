@@ -1,0 +1,180 @@
+# DieKG — AI Agent Instructions
+
+> This file provides context for AI coding agents (Claude Code, Cursor, GitHub Copilot, Windsurf, Cody, Aider, etc.) working on this codebase. For tool-specific config files, see `.cursorrules`, `.github/copilot-instructions.md`, and `CLAUDE.md`.
+
+## Project Overview
+
+DieKG (DieKnowledgeBase) is a self-hosted enterprise knowledge base with hybrid search, pluggable LLM providers, and multi-source ingestion. It unifies Slack, code repos, wikis, and custom sources into a single searchable interface with AI-powered answers.
+
+**Repo**: `SilentJMA/DieKG` (private)
+**Stack**: Python 3.12 (FastAPI) + Next.js 15 (Tailwind CSS v4) + PostgreSQL 17 (pgvector) + Redis 7
+
+## Architecture
+
+```
+frontend/     → Next.js 15, Tailwind v4, TypeScript (port 3000)
+backend/      → FastAPI, SQLAlchemy 2.0 async, Alembic (port 8000)
+docker/       → Postgres init script (pgvector + pg_trgm extensions)
+docs/wiki/    → Comprehensive project wiki (10 pages)
+docs/research → Architecture decision records
+```
+
+### Key Design Patterns
+
+1. **Provider Abstraction** — 4 LLM capabilities (embed, distill, rerank, synthesize) independently routed to providers (Anthropic, OpenAI, Ollama) via `ProviderRegistry`. All providers implement the `LLMProvider` protocol in `backend/app/providers/base.py`.
+
+2. **Hybrid Search Pipeline** — 6 parallel retrievers (vector, fulltext, thread_summary, slack_fts, wiki_vector, code) fused via Reciprocal Rank Fusion (K=60), then LLM-reranked. See `backend/app/search/pipeline.py`.
+
+3. **Per-Source Embedding Tables** — Separate tables (`slack_embeddings`, `code_embeddings`, `wiki_embeddings`, `custom_embeddings`) with identical schemas, unified via a Postgres VIEW (`embeddings_unified`). Each has HNSW + GIN indexes.
+
+4. **Connector Protocol** — Data sources implement `Connector` in `backend/app/connectors/base.py` with `configure()`, `fetch(watermark)`, `transform()` methods. Watermark-based incremental sync.
+
+5. **Metronic Design System** — Frontend uses CSS custom properties mapped to Tailwind tokens via `@theme inline`. Dark mode via `.dark` class on `<html>`. Sidebar collapses from 280px → 80px with hover-expand.
+
+## Commands
+
+```bash
+make up              # Start all services (Docker Compose)
+make down            # Stop all services
+make backend-dev     # Backend with hot reload (uvicorn, port 8000)
+make frontend-dev    # Frontend with hot reload (next dev, port 3000)
+make migrate         # Run Alembic migrations
+make migrate-new name="..."  # Create new migration
+make db-shell        # Open psql shell
+make logs            # Tail all service logs
+make setup           # First-time setup (install deps, copy configs)
+make clean           # Stop services + remove volumes
+```
+
+## Frontend Structure
+
+### Pages (all in `frontend/src/app/`)
+
+| Route | File | Description |
+|-------|------|-------------|
+| `/` | `page.tsx` | Dashboard — stats cards, recent queries, source health |
+| `/query` | `query/page.tsx` | Knowledge Base — search bar, SSE streaming answers, citations |
+| `/sources` | `sources/page.tsx` | Data sources table with type badges, status, sync schedules |
+| `/projects` | `projects/page.tsx` | Project card grid with member/source counts |
+| `/settings` | `settings/page.tsx` | 5-tab settings (General, LLM Providers, Search, Auth, Notifications) |
+| `/profile` | `profile/page.tsx` | 3-tab profile (Info, API Keys, Activity). Supports `?tab=api-keys` deep link |
+
+### Components (all in `frontend/src/components/`)
+
+| Component | Purpose |
+|-----------|---------|
+| `Sidebar.tsx` | Collapsible nav sidebar (280px → 80px) with hover-expand, dark mode toggle |
+| `Header.tsx` | Fixed header — search, ProjectSelector, notifications, user dropdown |
+| `StatsCard.tsx` | Dashboard metric card with icon, value, change indicator |
+| `SourcesTable.tsx` | Data table for sources — type badges, status dots, doc counts |
+| `SearchBar.tsx` | Query input for the Knowledge Base page |
+| `AnswerPanel.tsx` | Streaming answer display with token-by-token rendering |
+| `CitationPanel.tsx` | Evidence panel showing source citations |
+| `ProjectSelector.tsx` | Dropdown to switch active project context |
+
+### Type System (`frontend/src/lib/api.ts`)
+
+- `Source` — `status: "healthy" | "warning" | "error"`, `documentCount` (NOT "ok"/"syncing", NOT "embeddings")
+- `Project` — `memberCount`, `sourceCount`
+- Mock data: `MOCK_SOURCES`, `MOCK_PROJECTS`, `MOCK_RECENT_QUERIES`, `MOCK_STATS`
+- API functions: `fetchProjects()`, `queryKnowledgeBase()` (SSE stream)
+
+### Styling Conventions
+
+- CSS variables defined in `globals.css` (`:root` for light, `.dark` for dark)
+- Tailwind tokens mapped via `@theme inline` block
+- Custom font sizes: `text-2sm` (0.8125rem), `text-2xs` (0.6875rem)
+- Form inputs use `.form-input` class (defined in `globals.css`)
+- Sidebar variables: `--sidebar-bg`, `--sidebar-foreground`, `--sidebar-active`, `--sidebar-hover-bg`, `--sidebar-border`
+- localStorage keys prefixed with `diekg-` (e.g., `diekg-sidebar-collapsed`, `diekg-dark-mode`)
+
+## Backend Structure
+
+### API Routes (`backend/app/api/routes.py`)
+
+| Endpoint | Method | Auth | Description |
+|----------|--------|------|-------------|
+| `/api/health` | GET | No | Health check |
+| `/api/query` | POST | Yes | SSE streaming search + synthesis |
+| `/api/sources` | GET | Yes | List all data sources |
+| `/api/sources` | POST | Yes | Create a new data source |
+| `/api/projects` | GET | Yes | List all projects |
+| `/api/projects` | POST | Yes | Create a new project |
+
+### Auth (`backend/app/api/auth.py`)
+
+- Dual auth: `DK-API-Key` header (SHA-256 hashed) or `Authorization: Bearer` (OIDC JWT)
+- `get_current_user()` dependency resolves authenticated user
+- `require_role(*roles)` dependency for role-based authorization
+- OIDC validation is stubbed — needs real JWT verification
+
+### Database Models (`backend/app/models/schema.py`)
+
+12 tables: `users`, `projects`, `project_sources`, `project_members`, `data_sources`, `api_keys`, `audit_log`, `term_stats`, `slack_embeddings`, `code_embeddings`, `wiki_embeddings`, `custom_embeddings`
+
+Enums: `SourceType` (slack/code/wiki/custom), `UserRole` (admin/member/viewer), `SyncStatus` (idle/running/error), `ProjectMemberRole` (admin/member/viewer)
+
+### Configuration (`backend/app/config.py`)
+
+- Loads from `config.yaml` with `${VAR:-default}` environment variable substitution
+- Pydantic models: `Settings` → `ProvidersConfig`, `AuthConfig`, `DatabaseConfig`, `ServerConfig`
+- `DK_CONFIG_PATH` env var controls config file location (default: `../config.yaml`)
+
+### Provider System (`backend/app/providers/`)
+
+| File | Provider | Embed | Complete | Rerank |
+|------|----------|-------|----------|--------|
+| `anthropic.py` | Anthropic Claude | Stub (zeros) | Streaming Messages API | Stub (original order) |
+| `openai_provider.py` | OpenAI | Embeddings API | Streaming Chat Completions | Stub (original order) |
+| `ollama.py` | Ollama (local) | `/api/embeddings` | Streaming `/api/chat` | Stub (original order) |
+
+All use `httpx.AsyncClient` with streaming. Reranking is stubbed across all providers.
+
+## What's Implemented vs Stubbed
+
+### Implemented
+- Full database schema with migrations (12 tables, HNSW + GIN indexes)
+- FastAPI app with lifespan, middleware, CORS
+- Provider abstraction with 3 providers (Anthropic, OpenAI, Ollama)
+- Search pipeline structure with RRF fusion
+- SSE streaming query endpoint
+- API key auth (SHA-256 hash + lookup)
+- Complete frontend with 7 pages + 8 components
+- Dark mode, collapsible sidebar, responsive layout
+
+### Stubbed / TODO
+- All 6 search retrievers return empty results (need SQL queries against pgvector)
+- Reranking in all providers returns original order
+- OIDC JWT validation (`_validate_oidc_token` returns None)
+- No source connector implementations (only protocol defined)
+- No sync scheduler / background task runner
+- No MCP server implementation
+- No CLI implementation
+- Frontend uses mock data (no live API calls except `/api/query`)
+
+## Important Conventions
+
+- **Never use `status: "ok"` for sources** — the type is `"healthy" | "warning" | "error"`
+- **Never use `embeddings` field** — it's `documentCount`
+- **Config file is `config.yaml`**, not `.env` for provider settings
+- **All embedding tables have identical schemas** — use the factory function pattern
+- **Frontend mock data lives in `@/lib/api`** — don't duplicate it in page files
+- **Provider model files are named differently**: `openai_provider.py` (not `openai.py`, avoids stdlib conflict)
+- **Async everywhere** — All backend database queries and HTTP calls use `async/await`
+- **SQLAlchemy 2.0 style** — Use `select()` queries, not legacy `session.query()`
+- **Suspense boundaries** — Wrap `useSearchParams()` usage in `<Suspense>` for Next.js
+
+## Documentation
+
+Detailed documentation is available in `docs/wiki/`:
+
+1. [Architecture Overview](docs/wiki/01-architecture.md) — System design, data flow, technology choices
+2. [Database Schema](docs/wiki/02-database.md) — Tables, indexes, embedding strategy, unified view
+3. [Search Pipeline](docs/wiki/03-search-pipeline.md) — Hybrid retrieval, RRF fusion, reranking, age decay
+4. [LLM Provider System](docs/wiki/04-providers.md) — Provider abstraction, capability routing
+5. [Data Connectors](docs/wiki/05-connectors.md) — Connector protocol, watermark-based sync
+6. [API Reference](docs/wiki/06-api.md) — REST endpoints, authentication, request/response formats
+7. [Frontend Architecture](docs/wiki/07-frontend.md) — Pages, components, design system
+8. [Configuration Guide](docs/wiki/08-configuration.md) — config.yaml, .env, environment variables
+9. [Deployment Guide](docs/wiki/09-deployment.md) — Docker Compose, production hardening
+10. [Development Guide](docs/wiki/10-development.md) — Local setup, workflow, conventions

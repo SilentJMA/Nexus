@@ -17,7 +17,6 @@ out/
 postgres_data/
 redis_data/
 
-# Claude / AI agent artifacts
+# Claude / AI agent artifacts (session-specific, not docs)
 .claude/
 .code-review-graph/
-AGENTS.md

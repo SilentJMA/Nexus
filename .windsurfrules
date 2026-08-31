@@ -1,0 +1,19 @@
+You are working on DieKG (DieKnowledgeBase), a self-hosted enterprise knowledge base.
+
+Read AGENTS.md for full project context, architecture, conventions, and what's implemented vs stubbed.
+Read docs/wiki/ for detailed documentation on each subsystem.
+
+Key rules:
+- Source status is "healthy" | "warning" | "error" — never "ok" or "syncing"
+- Document count field is `documentCount` — never `embeddings`
+- Provider config lives in config.yaml, not .env
+- OpenAI provider file is openai_provider.py (not openai.py) to avoid stdlib conflict
+- All backend code is async — use async/await for DB queries and HTTP calls
+- SQLAlchemy 2.0 select() style — not legacy session.query()
+- Frontend mock data lives in @/lib/api — don't duplicate in pages
+- Wrap useSearchParams() in <Suspense> boundaries
+- CSS variables via globals.css, Tailwind tokens via @theme inline
+- localStorage keys prefixed with diekg-
+- Form inputs use .form-input CSS class
+
+Stack: Python 3.12 (FastAPI) + Next.js 15 (Tailwind v4) + PostgreSQL 17 (pgvector) + Redis 7
