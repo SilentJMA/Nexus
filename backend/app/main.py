@@ -13,6 +13,7 @@ from app.api.routes import router
 from app.config import load_settings
 from app.providers.registry import ProviderRegistry
 from app.search.pipeline import SearchPipeline
+from app.sync.scheduler import SyncScheduler
 
 
 @asynccontextmanager
@@ -46,9 +47,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # (the middleware below will inject the real per-request session)
     app.state.search_pipeline = None
 
+    # Background sync scheduler
+    scheduler = SyncScheduler(session_factory, registry)
+    scheduler.start()
+    app.state.scheduler = scheduler
+
     yield
 
     # Shutdown
+    await scheduler.stop()
     await registry.close()
     await engine.dispose()
 

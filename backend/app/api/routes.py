@@ -9,21 +9,49 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import get_current_user
+from app.api.auth import get_current_user, _hash_key
 from app.models.schema import (
+    ApiKey,
+    AuditLog,
+    CodeEmbedding,
+    CustomEmbedding,
     DataSource,
     Project,
     ProjectMember,
     ProjectSource,
+    SlackEmbedding,
     SourceType,
     SyncStatus,
     User,
+    WikiEmbedding,
 )
 
 router = APIRouter(prefix="/api")
+
+_EMBEDDING_TABLES = [SlackEmbedding, CodeEmbedding, WikiEmbedding, CustomEmbedding]
+
+
+async def _document_count(db: AsyncSession, source_id: UUID) -> int:
+    """Count documents across all embedding tables for a given source."""
+    total = 0
+    for tbl in _EMBEDDING_TABLES:
+        result = await db.execute(
+            select(func.count(tbl.id)).where(tbl.source_id == source_id)
+        )
+        total += result.scalar() or 0
+    return total
+
+
+async def _total_documents(db: AsyncSession) -> int:
+    """Count all documents across all embedding tables."""
+    total = 0
+    for tbl in _EMBEDDING_TABLES:
+        result = await db.execute(select(func.count(tbl.id)))
+        total += result.scalar() or 0
+    return total
 
 
 # ---------------------------------------------------------------------------
@@ -129,9 +157,11 @@ async def dashboard_stats(
             "last_sync_at": s.last_sync_at.isoformat() if s.last_sync_at else None,
         })
 
+    total_docs = await _total_documents(db)
+
     return DashboardStatsResponse(
         total_sources=len(sources),
-        total_documents=0,
+        total_documents=total_docs,
         total_projects=project_count,
         source_health=source_health,
     )
@@ -210,8 +240,10 @@ async def list_sources(
     db: AsyncSession = request.state.db
     result = await db.execute(select(DataSource))
     sources = result.scalars().all()
-    return [
-        SourceResponse(
+    responses = []
+    for s in sources:
+        doc_count = await _document_count(db, s.id)
+        responses.append(SourceResponse(
             id=str(s.id),
             name=s.name,
             type=s.type.value,
@@ -219,10 +251,9 @@ async def list_sources(
             sync_schedule=s.sync_schedule,
             last_sync_at=s.last_sync_at.isoformat() if s.last_sync_at else None,
             last_error=s.last_error,
-            document_count=0,
-        )
-        for s in sources
-    ]
+            document_count=doc_count,
+        ))
+    return responses
 
 
 @router.post("/sources", status_code=status.HTTP_201_CREATED)
@@ -275,6 +306,7 @@ async def update_source(
 
     await db.commit()
     await db.refresh(source)
+    doc_count = await _document_count(db, source.id)
     return SourceResponse(
         id=str(source.id),
         name=source.name,
@@ -283,11 +315,11 @@ async def update_source(
         sync_schedule=source.sync_schedule,
         last_sync_at=source.last_sync_at.isoformat() if source.last_sync_at else None,
         last_error=source.last_error,
-        document_count=0,
+        document_count=doc_count,
     )
 
 
-@router.delete("/sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 async def delete_source(
     source_id: UUID,
     request: Request,
@@ -404,7 +436,7 @@ async def update_project(
     )
 
 
-@router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 async def delete_project(
     project_id: UUID,
     request: Request,
@@ -420,3 +452,257 @@ async def delete_project(
     await db.execute(delete(ProjectSource).where(ProjectSource.project_id == project_id))
     await db.delete(project)
     await db.commit()
+
+
+# ---------------------------------------------------------------------------
+# Audit Log & Recent Queries
+# ---------------------------------------------------------------------------
+
+class AuditLogResponse(BaseModel):
+    id: str
+    action: str
+    resource: str
+    details: dict[str, Any]
+    created_at: str
+
+    model_config = {"from_attributes": True}
+
+
+@router.get("/queries/recent")
+async def recent_queries(
+    request: Request,
+    user: User = Depends(get_current_user),
+    limit: int = 10,
+) -> list[AuditLogResponse]:
+    db: AsyncSession = request.state.db
+    result = await db.execute(
+        select(AuditLog)
+        .where(AuditLog.action == "query")
+        .order_by(AuditLog.created_at.desc())
+        .limit(limit)
+    )
+    rows = result.scalars().all()
+    return [
+        AuditLogResponse(
+            id=str(r.id),
+            action=r.action,
+            resource=r.resource,
+            details=r.details or {},
+            created_at=r.created_at.isoformat(),
+        )
+        for r in rows
+    ]
+
+
+@router.get("/audit-log")
+async def list_audit_log(
+    request: Request,
+    user: User = Depends(get_current_user),
+    limit: int = 50,
+    offset: int = 0,
+) -> list[AuditLogResponse]:
+    db: AsyncSession = request.state.db
+    result = await db.execute(
+        select(AuditLog)
+        .order_by(AuditLog.created_at.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    rows = result.scalars().all()
+    return [
+        AuditLogResponse(
+            id=str(r.id),
+            action=r.action,
+            resource=r.resource,
+            details=r.details or {},
+            created_at=r.created_at.isoformat(),
+        )
+        for r in rows
+    ]
+
+
+async def _record_audit(
+    db: AsyncSession,
+    user_id: UUID,
+    action: str,
+    resource: str,
+    details: dict[str, Any] | None = None,
+    ip_address: str | None = None,
+) -> None:
+    """Insert an audit log entry."""
+    entry = AuditLog(
+        user_id=user_id,
+        action=action,
+        resource=resource,
+        details=details or {},
+        ip_address=ip_address,
+    )
+    db.add(entry)
+    await db.flush()
+
+
+# ---------------------------------------------------------------------------
+# API Keys
+# ---------------------------------------------------------------------------
+
+class ApiKeyResponse(BaseModel):
+    id: str
+    name: str
+    key_prefix: str
+    created_at: str
+    last_used_at: str | None
+
+    model_config = {"from_attributes": True}
+
+
+class ApiKeyCreateRequest(BaseModel):
+    name: str
+
+
+class ApiKeyCreateResponse(BaseModel):
+    id: str
+    name: str
+    key: str
+    key_prefix: str
+    created_at: str
+
+
+@router.get("/keys")
+async def list_api_keys(
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> list[ApiKeyResponse]:
+    db: AsyncSession = request.state.db
+    result = await db.execute(
+        select(ApiKey).where(ApiKey.user_id == user.id).order_by(ApiKey.created_at.desc())
+    )
+    keys = result.scalars().all()
+    return [
+        ApiKeyResponse(
+            id=str(k.id),
+            name=k.name,
+            key_prefix=k.key_prefix,
+            created_at=k.created_at.isoformat(),
+            last_used_at=k.last_used_at.isoformat() if k.last_used_at else None,
+        )
+        for k in keys
+    ]
+
+
+@router.post("/keys", status_code=status.HTTP_201_CREATED)
+async def create_api_key(
+    body: ApiKeyCreateRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> ApiKeyCreateResponse:
+    import secrets
+
+    db: AsyncSession = request.state.db
+    raw_key = f"dk_{secrets.token_urlsafe(32)}"
+    key_hash = _hash_key(raw_key)
+    prefix = raw_key[:8] + "..."
+
+    api_key = ApiKey(
+        user_id=user.id,
+        name=body.name,
+        key_hash=key_hash,
+        key_prefix=prefix,
+    )
+    db.add(api_key)
+    await _record_audit(db, user.id, "create_key", f"api_keys/{api_key.id}", {"name": body.name})
+    await db.commit()
+    await db.refresh(api_key)
+
+    return ApiKeyCreateResponse(
+        id=str(api_key.id),
+        name=api_key.name,
+        key=raw_key,
+        key_prefix=prefix,
+        created_at=api_key.created_at.isoformat(),
+    )
+
+
+@router.delete("/keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+async def revoke_api_key(
+    key_id: UUID,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> None:
+    db: AsyncSession = request.state.db
+    result = await db.execute(
+        select(ApiKey).where(ApiKey.id == key_id, ApiKey.user_id == user.id)
+    )
+    api_key = result.scalar_one_or_none()
+    if api_key is None:
+        raise HTTPException(status_code=404, detail="API key not found")
+
+    await _record_audit(db, user.id, "revoke_key", f"api_keys/{key_id}", {"name": api_key.name})
+    await db.delete(api_key)
+    await db.commit()
+
+
+# ---------------------------------------------------------------------------
+# Settings (read-only)
+# ---------------------------------------------------------------------------
+
+class SettingsResponse(BaseModel):
+    general: dict[str, Any]
+    llm_providers: dict[str, Any]
+    search: dict[str, Any]
+    auth: dict[str, Any]
+    notifications: dict[str, Any]
+
+
+def _redact(value: str) -> str:
+    """Redact a sensitive value."""
+    if not value:
+        return "not configured"
+    return value[:4] + "****" if len(value) > 4 else "****"
+
+
+@router.get("/settings")
+async def get_settings(
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> SettingsResponse:
+    settings = request.app.state.settings
+
+    return SettingsResponse(
+        general={
+            "app_name": "Nexus",
+            "host": settings.server.host,
+            "port": settings.server.port,
+            "log_level": settings.server.log_level,
+            "cors_origins": settings.server.cors_origins,
+        },
+        llm_providers={
+            "embed": {
+                "provider": settings.providers.embed.provider,
+                "model": settings.providers.embed.model,
+                "api_key": _redact(settings.providers.embed.api_key),
+            },
+            "synthesize": {
+                "provider": settings.providers.synthesize.provider,
+                "model": settings.providers.synthesize.model,
+                "api_key": _redact(settings.providers.synthesize.api_key),
+            },
+            "rerank": {
+                "provider": settings.providers.rerank.provider,
+                "model": settings.providers.rerank.model,
+                "api_key": _redact(settings.providers.rerank.api_key),
+            },
+        },
+        search={
+            "database_url": _redact(settings.database.url),
+            "pool_size": settings.database.pool_size,
+            "max_overflow": settings.database.max_overflow,
+        },
+        auth={
+            "oidc_issuer": settings.auth.oidc_issuer or "not configured",
+            "oidc_audience": settings.auth.oidc_audience or "not configured",
+        },
+        notifications={
+            "enabled": False,
+            "note": "Notification settings are read-only — edit config.yaml to change",
+        },
+    )

@@ -6,8 +6,10 @@ import StatsCard from "@/components/StatsCard";
 import {
   fetchDashboardStats,
   fetchSources,
+  fetchRecentQueries,
   type DashboardStats,
   type Source,
+  type RecentQuery,
   MOCK_RECENT_QUERIES,
 } from "@/lib/api";
 
@@ -15,13 +17,15 @@ export default function Dashboard() {
   const router = useRouter();
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
+  const [recentQueries, setRecentQueries] = useState<RecentQuery[]>(MOCK_RECENT_QUERIES);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    Promise.all([fetchDashboardStats(), fetchSources()])
-      .then(([statsData, sourcesData]) => {
+    Promise.all([fetchDashboardStats(), fetchSources(), fetchRecentQueries()])
+      .then(([statsData, sourcesData, queriesData]) => {
         setStats(statsData);
         setSources(sourcesData);
+        if (queriesData.length > 0) setRecentQueries(queriesData);
       })
       .finally(() => setLoading(false));
   }, []);
@@ -74,7 +78,7 @@ export default function Dashboard() {
             <h2 className="text-sm font-semibold text-card-foreground">Recent Queries</h2>
           </div>
           <div className="divide-y divide-border">
-            {MOCK_RECENT_QUERIES.map((q) => (
+            {recentQueries.map((q) => (
               <div key={q.id} className="flex items-center justify-between px-5 py-3.5">
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-2sm font-medium text-card-foreground">{q.query}</p>

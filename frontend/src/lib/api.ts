@@ -289,6 +289,118 @@ export async function deleteProject(id: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// Recent Queries
+// ---------------------------------------------------------------------------
+
+export async function fetchRecentQueries(): Promise<RecentQuery[]> {
+  try {
+    const res = await fetch(`${API_BASE}/api/queries/recent`, { headers: apiHeaders() });
+    if (!res.ok) throw new Error(`${res.status}`);
+    const data = await res.json();
+    return data.map((r: any) => ({
+      id: r.id,
+      query: r.details?.query || r.resource || "",
+      timestamp: formatTimeAgo(r.created_at),
+      projectName: r.details?.project_name || "",
+    }));
+  } catch {
+    return MOCK_RECENT_QUERIES;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Audit Log
+// ---------------------------------------------------------------------------
+
+export interface AuditLogEntry {
+  id: string;
+  action: string;
+  resource: string;
+  details: Record<string, any>;
+  created_at: string;
+}
+
+export async function fetchAuditLog(limit = 50, offset = 0): Promise<AuditLogEntry[]> {
+  try {
+    const res = await fetch(`${API_BASE}/api/audit-log?limit=${limit}&offset=${offset}`, { headers: apiHeaders() });
+    if (!res.ok) throw new Error(`${res.status}`);
+    return await res.json();
+  } catch {
+    return [];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// API Keys
+// ---------------------------------------------------------------------------
+
+export interface ApiKeyInfo {
+  id: string;
+  name: string;
+  key_prefix: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export interface ApiKeyCreateResult {
+  id: string;
+  name: string;
+  key: string;
+  key_prefix: string;
+  created_at: string;
+}
+
+export async function fetchApiKeys(): Promise<ApiKeyInfo[]> {
+  try {
+    const res = await fetch(`${API_BASE}/api/keys`, { headers: apiHeaders() });
+    if (!res.ok) throw new Error(`${res.status}`);
+    return await res.json();
+  } catch {
+    return [];
+  }
+}
+
+export async function createApiKey(name: string): Promise<ApiKeyCreateResult> {
+  const res = await fetch(`${API_BASE}/api/keys`, {
+    method: "POST",
+    headers: apiHeaders(),
+    body: JSON.stringify({ name }),
+  });
+  if (!res.ok) throw new Error("Failed to create API key");
+  return await res.json();
+}
+
+export async function revokeApiKey(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/keys/${id}`, {
+    method: "DELETE",
+    headers: apiHeaders(),
+  });
+  if (!res.ok) throw new Error("Failed to revoke API key");
+}
+
+// ---------------------------------------------------------------------------
+// Settings (read-only)
+// ---------------------------------------------------------------------------
+
+export interface AppSettings {
+  general: Record<string, any>;
+  llm_providers: Record<string, any>;
+  search: Record<string, any>;
+  auth: Record<string, any>;
+  notifications: Record<string, any>;
+}
+
+export async function fetchSettings(): Promise<AppSettings | null> {
+  try {
+    const res = await fetch(`${API_BASE}/api/settings`, { headers: apiHeaders() });
+    if (!res.ok) throw new Error(`${res.status}`);
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Query (SSE streaming)
 // ---------------------------------------------------------------------------
 

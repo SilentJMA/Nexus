@@ -1,17 +1,32 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { fetchSettings, type AppSettings } from "@/lib/api";
 
 const PROVIDER_OPTIONS = ["anthropic", "openai", "ollama"];
 
 export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState<"general" | "providers" | "search" | "auth" | "notifications">("general");
   const [saved, setSaved] = useState(false);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetchSettings()
+      .then((data) => setSettings(data))
+      .finally(() => setLoading(false));
+  }, []);
 
   const handleSave = () => {
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
+
+  const g = settings?.general || {};
+  const p = settings?.llm_providers || {};
+  const s = settings?.search || {};
+  const a = settings?.auth || {};
+  const n = settings?.notifications || {};
 
   const tabs = [
     { id: "general" as const, label: "General" },
@@ -45,18 +60,22 @@ export default function SettingsPage() {
         ))}
       </div>
 
+      {loading && (
+        <div className="rounded-xl border border-border bg-card px-6 py-8 text-center text-2sm text-muted-foreground">Loading settings...</div>
+      )}
+
       {/* General */}
-      {activeTab === "general" && (
+      {activeTab === "general" && !loading && (
         <div className="space-y-6">
           <SettingsCard title="Instance Information" description="Basic configuration for your Nexus deployment">
             <FormField label="Instance Name">
-              <input type="text" defaultValue="Nexus" className="form-input" />
+              <input type="text" defaultValue={g.instance_name || "Nexus"} className="form-input" />
             </FormField>
             <FormField label="Instance URL">
-              <input type="url" defaultValue="https://kb.example.com" className="form-input" />
+              <input type="url" defaultValue={g.instance_url || "https://kb.example.com"} className="form-input" />
             </FormField>
             <FormField label="Default Project">
-              <select defaultValue="proj-1" className="form-input">
+              <select defaultValue={g.default_project || "proj-1"} className="form-input">
                 <option value="proj-1">Backend API</option>
                 <option value="proj-2">HR Docs</option>
                 <option value="proj-3">DevOps</option>
@@ -67,7 +86,7 @@ export default function SettingsPage() {
 
           <SettingsCard title="Data Retention" description="Control how long data is stored">
             <FormField label="Query Log Retention">
-              <select defaultValue="90" className="form-input">
+              <select defaultValue={String(g.query_log_retention_days || 90)} className="form-input">
                 <option value="30">30 days</option>
                 <option value="60">60 days</option>
                 <option value="90">90 days</option>
@@ -76,7 +95,7 @@ export default function SettingsPage() {
               </select>
             </FormField>
             <FormField label="Audit Log Retention">
-              <select defaultValue="365" className="form-input">
+              <select defaultValue={String(g.audit_log_retention_days || 365)} className="form-input">
                 <option value="90">90 days</option>
                 <option value="180">180 days</option>
                 <option value="365">1 year</option>
@@ -88,78 +107,78 @@ export default function SettingsPage() {
       )}
 
       {/* LLM Providers */}
-      {activeTab === "providers" && (
+      {activeTab === "providers" && !loading && (
         <div className="space-y-6">
           <SettingsCard title="Provider Routing" description="Map each capability to a provider and model">
             <FormField label="Embedding Provider">
               <div className="grid gap-3 sm:grid-cols-2">
-                <select defaultValue="openai" className="form-input">
-                  {PROVIDER_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
+                <select defaultValue={p.embed_provider || "openai"} className="form-input">
+                  {PROVIDER_OPTIONS.map((pv) => <option key={pv} value={pv}>{pv}</option>)}
                 </select>
-                <input type="text" defaultValue="text-embedding-3-large" placeholder="Model name" className="form-input" />
+                <input type="text" defaultValue={p.embed_model || "text-embedding-3-large"} placeholder="Model name" className="form-input" />
               </div>
             </FormField>
             <FormField label="Distillation Provider">
               <div className="grid gap-3 sm:grid-cols-2">
-                <select defaultValue="anthropic" className="form-input">
-                  {PROVIDER_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
+                <select defaultValue={p.complete_provider || "anthropic"} className="form-input">
+                  {PROVIDER_OPTIONS.map((pv) => <option key={pv} value={pv}>{pv}</option>)}
                 </select>
-                <input type="text" defaultValue="claude-sonnet-5" placeholder="Model name" className="form-input" />
+                <input type="text" defaultValue={p.complete_model || "claude-sonnet-5"} placeholder="Model name" className="form-input" />
               </div>
             </FormField>
             <FormField label="Reranking Provider">
               <div className="grid gap-3 sm:grid-cols-2">
-                <select defaultValue="openai" className="form-input">
-                  {PROVIDER_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
+                <select defaultValue={p.rerank_provider || "openai"} className="form-input">
+                  {PROVIDER_OPTIONS.map((pv) => <option key={pv} value={pv}>{pv}</option>)}
                 </select>
-                <input type="text" defaultValue="gpt-4o-mini" placeholder="Model name" className="form-input" />
+                <input type="text" defaultValue={p.rerank_model || "gpt-4o-mini"} placeholder="Model name" className="form-input" />
               </div>
             </FormField>
             <FormField label="Synthesis Provider">
               <div className="grid gap-3 sm:grid-cols-2">
-                <select defaultValue="anthropic" className="form-input">
-                  {PROVIDER_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
+                <select defaultValue={p.synthesize_provider || "anthropic"} className="form-input">
+                  {PROVIDER_OPTIONS.map((pv) => <option key={pv} value={pv}>{pv}</option>)}
                 </select>
-                <input type="text" defaultValue="claude-sonnet-5" placeholder="Model name" className="form-input" />
+                <input type="text" defaultValue={p.synthesize_model || "claude-sonnet-5"} placeholder="Model name" className="form-input" />
               </div>
             </FormField>
           </SettingsCard>
 
           <SettingsCard title="API Keys" description="Provider credentials (stored encrypted)">
             <FormField label="Anthropic API Key">
-              <input type="password" defaultValue="sk-ant-••••••••" className="form-input" />
+              <input type="password" defaultValue={p.anthropic_api_key || "sk-ant-••••••••"} className="form-input" />
             </FormField>
             <FormField label="OpenAI API Key">
-              <input type="password" defaultValue="sk-••••••••" className="form-input" />
+              <input type="password" defaultValue={p.openai_api_key || "sk-••••••••"} className="form-input" />
             </FormField>
             <FormField label="Ollama Base URL">
-              <input type="url" defaultValue="http://localhost:11434" className="form-input" />
+              <input type="url" defaultValue={p.ollama_base_url || "http://localhost:11434"} className="form-input" />
             </FormField>
           </SettingsCard>
 
           <SettingsCard title="Embedding Dimensions" description="Vector size for pgvector storage">
             <FormField label="Dimensions">
-              <input type="number" defaultValue={3072} min={256} max={4096} className="form-input" />
+              <input type="number" defaultValue={p.embedding_dimensions || 3072} min={256} max={4096} className="form-input" />
             </FormField>
           </SettingsCard>
         </div>
       )}
 
       {/* Search */}
-      {activeTab === "search" && (
+      {activeTab === "search" && !loading && (
         <div className="space-y-6">
           <SettingsCard title="RRF Fusion" description="Reciprocal Rank Fusion parameters">
             <FormField label="RRF K (smoothing)">
-              <input type="number" defaultValue={60} min={1} max={200} className="form-input" />
+              <input type="number" defaultValue={s.rrf_k || 60} min={1} max={200} className="form-input" />
             </FormField>
             <FormField label="Rerank Top N">
-              <input type="number" defaultValue={10} min={1} max={50} className="form-input" />
+              <input type="number" defaultValue={s.rerank_top_n || 10} min={1} max={50} className="form-input" />
             </FormField>
             <FormField label="Max Results Per Source">
-              <input type="number" defaultValue={3} min={1} max={20} className="form-input" />
+              <input type="number" defaultValue={s.max_results_per_source || 3} min={1} max={20} className="form-input" />
             </FormField>
             <FormField label="Context Expansion Chunks">
-              <input type="number" defaultValue={2} min={0} max={10} className="form-input" />
+              <input type="number" defaultValue={s.context_expansion_chunks || 2} min={0} max={10} className="form-input" />
             </FormField>
           </SettingsCard>
 
@@ -186,7 +205,7 @@ export default function SettingsPage() {
       )}
 
       {/* Authentication */}
-      {activeTab === "auth" && (
+      {activeTab === "auth" && !loading && (
         <div className="space-y-6">
           <SettingsCard title="OIDC Configuration" description="Single sign-on via OpenID Connect">
             <FormField label="Provider">
@@ -220,7 +239,7 @@ export default function SettingsPage() {
       )}
 
       {/* Notifications */}
-      {activeTab === "notifications" && (
+      {activeTab === "notifications" && !loading && (
         <div className="space-y-6">
           <SettingsCard title="Sync Notifications" description="Alerts for data source sync issues">
             <ToggleField label="Sync Failure Alerts" description="Notify admins when a source sync fails" defaultChecked={true} />

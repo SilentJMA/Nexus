@@ -70,16 +70,12 @@ class OpenAIProvider:
                         yield content
 
     async def rerank(self, query: str, documents: list[str], **kwargs: Any) -> list[dict[str, Any]]:
-        """Rerank using a chat completion to score relevance.
+        """Rerank documents by asking the model to score relevance."""
+        from app.providers.rerank import build_rerank_messages, collect_completion, parse_rerank_response
 
-        A lightweight approach: asks the model to score each document.
-        For production, swap to a dedicated reranking model/endpoint.
-        """
-        scored: list[dict[str, Any]] = []
-        for i, doc in enumerate(documents):
-            scored.append({"index": i, "score": 1.0 / (i + 1), "document": doc})
-        scored.sort(key=lambda x: x["score"], reverse=True)
-        return scored
+        messages = build_rerank_messages(query, documents)
+        response_text = await collect_completion(self.complete(messages, max_tokens=1024))
+        return parse_rerank_response(response_text, len(documents))
 
     async def close(self) -> None:
         await self._client.aclose()
