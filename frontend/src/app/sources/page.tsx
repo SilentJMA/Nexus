@@ -2,14 +2,16 @@
 
 import { useState, useEffect, useCallback } from "react";
 import SourcesTable from "@/components/SourcesTable";
-import { fetchSources, createSource, deleteSource, type Source } from "@/lib/api";
+import { fetchSources, createSource, updateSource, deleteSource, type Source } from "@/lib/api";
 
 export default function SourcesPage() {
   const [sources, setSources] = useState<Source[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editTarget, setEditTarget] = useState<Source | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Source | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
   const loadSources = useCallback(async () => {
     setLoading(true);
@@ -29,6 +31,23 @@ export default function SourcesPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create source");
     }
+  };
+
+  const handleEdit = async (name: string, schedule: string) => {
+    if (!editTarget) return;
+    setError(null);
+    try {
+      const updated = await updateSource(editTarget.id, { name, sync_schedule: schedule });
+      setSources((prev) => prev.map((s) => (s.id === editTarget.id ? updated : s)));
+      setEditTarget(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update source");
+    }
+  };
+
+  const handleSync = (source: Source) => {
+    setToast(`Syncing ${source.name}...`);
+    setTimeout(() => setToast(null), 3000);
   };
 
   const handleDelete = async () => {
@@ -85,7 +104,7 @@ export default function SourcesPage() {
           </button>
         </div>
       ) : (
-        <SourcesTable sources={sources} onDelete={(source) => setDeleteTarget(source)} />
+        <SourcesTable sources={sources} onEdit={(source) => setEditTarget(source)} onDelete={(source) => setDeleteTarget(source)} onSync={handleSync} />
       )}
 
       {/* Add Source Modal */}
@@ -94,6 +113,26 @@ export default function SourcesPage() {
           onClose={() => { setShowAddModal(false); setError(null); }}
           onCreate={handleCreate}
         />
+      )}
+
+      {/* Edit Source Modal */}
+      {editTarget && (
+        <EditSourceModal
+          source={editTarget}
+          onClose={() => { setEditTarget(null); setError(null); }}
+          onSave={handleEdit}
+        />
+      )}
+
+      {/* Sync toast */}
+      {toast && (
+        <div className="fixed bottom-6 end-6 z-50 flex items-center gap-3 rounded-lg border border-border bg-card px-4 py-3 shadow-lg">
+          <svg className="h-5 w-5 animate-spin text-primary" fill="none" viewBox="0 0 24 24">
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+          </svg>
+          <span className="text-2sm text-card-foreground">{toast}</span>
+        </div>
       )}
 
       {/* Delete Confirmation Modal */}
@@ -182,6 +221,64 @@ function AddSourceModal({ onClose, onCreate }: { onClose: () => void; onCreate: 
             className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
           >
             Add Source
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EditSourceModal({ source, onClose, onSave }: { source: Source; onClose: () => void; onSave: (name: string, schedule: string) => void }) {
+  const [name, setName] = useState(source.name);
+  const [schedule, setSchedule] = useState(source.schedule);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+      <div className="mx-4 w-full max-w-lg rounded-xl border border-border bg-card shadow-xl">
+        <div className="border-b border-border px-6 py-4">
+          <h2 className="text-lg font-semibold text-card-foreground">Edit Source</h2>
+          <p className="mt-0.5 text-2xs text-muted-foreground">Update source name or sync schedule</p>
+        </div>
+        <div className="space-y-4 px-6 py-5">
+          <div>
+            <label className="mb-1.5 block text-2sm font-medium text-card-foreground">Name</label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="form-input"
+              autoFocus
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-2sm font-medium text-card-foreground">Type</label>
+            <input type="text" value={source.type} disabled className="form-input opacity-60" />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-2sm font-medium text-card-foreground">Sync Schedule</label>
+            <select value={schedule} onChange={(e) => setSchedule(e.target.value)} className="form-input">
+              <option value="Every 15 min">Every 15 minutes</option>
+              <option value="Every 30 min">Every 30 minutes</option>
+              <option value="Every 1 hour">Every hour</option>
+              <option value="Every 6 hours">Every 6 hours</option>
+              <option value="Every 24 hours">Daily</option>
+              <option value="Manual">Manual</option>
+            </select>
+          </div>
+        </div>
+        <div className="flex justify-end gap-3 border-t border-border px-6 py-4">
+          <button
+            onClick={onClose}
+            className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={() => name.trim() && onSave(name.trim(), schedule)}
+            disabled={!name.trim()}
+            className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+          >
+            Save Changes
           </button>
         </div>
       </div>

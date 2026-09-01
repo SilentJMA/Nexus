@@ -15,17 +15,32 @@ export default function Header({
 }: HeaderProps) {
   const router = useRouter();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setUserMenuOpen(false);
       }
+      if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
+        setNotifOpen(false);
+      }
     }
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const value = searchRef.current?.value.trim();
+    if (value) {
+      router.push(`/query?q=${encodeURIComponent(value)}`);
+      if (searchRef.current) searchRef.current.value = "";
+    }
+  };
 
   return (
     <header
@@ -47,7 +62,7 @@ export default function Header({
         </button>
 
         {/* Search bar */}
-        <div className="relative max-w-md flex-1">
+        <form onSubmit={handleSearch} className="relative max-w-md flex-1">
           <svg
             className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
             fill="none"
@@ -58,11 +73,12 @@ export default function Header({
             <path strokeLinecap="round" strokeLinejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
           </svg>
           <input
+            ref={searchRef}
             type="text"
             placeholder="Search anything..."
             className="h-10 w-full rounded-lg border border-border bg-card ps-10 pe-4 text-sm text-foreground placeholder-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
           />
-        </div>
+        </form>
 
         <div className="flex items-center gap-3">
           {/* Project selector */}
@@ -71,15 +87,49 @@ export default function Header({
           </div>
 
           {/* Notifications */}
-          <button className="relative rounded-lg p-2 text-muted-foreground hover:bg-secondary hover:text-foreground">
-            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0" />
-            </svg>
-            <span className="absolute end-1.5 top-1.5 flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
-            </span>
-          </button>
+          <div className="relative" ref={notifRef}>
+            <button
+              onClick={() => setNotifOpen(!notifOpen)}
+              className="relative rounded-lg p-2 text-muted-foreground hover:bg-secondary hover:text-foreground"
+            >
+              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0" />
+              </svg>
+              <span className="absolute end-1.5 top-1.5 flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
+              </span>
+            </button>
+            {notifOpen && (
+              <div className="absolute end-0 top-full mt-2 w-80 rounded-lg border border-border bg-popover shadow-lg">
+                <div className="flex items-center justify-between border-b border-border px-4 py-3">
+                  <h3 className="text-sm font-semibold text-popover-foreground">Notifications</h3>
+                  <span className="rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary">3 new</span>
+                </div>
+                <div className="divide-y divide-border">
+                  {[
+                    { title: "Sync completed", desc: "engineering-slack finished syncing 2,847 documents", time: "5 min ago" },
+                    { title: "New team member", desc: "sarah@nexuskb.io joined Backend API project", time: "1 hour ago" },
+                    { title: "Source warning", desc: "confluence-wiki has authentication errors", time: "3 hours ago" },
+                  ].map((n, i) => (
+                    <div key={i} className="px-4 py-3 transition-colors hover:bg-accent">
+                      <p className="text-2sm font-medium text-popover-foreground">{n.title}</p>
+                      <p className="mt-0.5 text-2xs text-muted-foreground">{n.desc}</p>
+                      <p className="mt-1 text-2xs text-muted-foreground/60">{n.time}</p>
+                    </div>
+                  ))}
+                </div>
+                <div className="border-t border-border p-2">
+                  <button
+                    onClick={() => setNotifOpen(false)}
+                    className="w-full rounded-md py-2 text-center text-2sm font-medium text-primary hover:bg-accent"
+                  >
+                    View all notifications
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* User avatar & dropdown */}
           <div className="relative" ref={menuRef}>

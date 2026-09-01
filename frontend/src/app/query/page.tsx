@@ -102,7 +102,7 @@ function QueryContent() {
             error={error}
           />
           {!answer && !isLoading && !error && (
-            <div className="py-16 text-center text-sm text-gray-400 dark:text-gray-500">
+            <div className="py-16 text-center text-sm text-muted-foreground">
               Ask a question to get started
             </div>
           )}

@@ -4,7 +4,9 @@ import type { Source } from "@/lib/api";
 
 interface SourcesTableProps {
   sources: Source[];
+  onEdit?: (source: Source) => void;
   onDelete?: (source: Source) => void;
+  onSync?: (source: Source) => void;
 }
 
 const TYPE_LABELS: Record<Source["type"], { label: string; color: string }> = {
@@ -20,7 +22,7 @@ const STATUS_CONFIG: Record<Source["status"], { label: string; dotColor: string 
   error: { label: "Error", dotColor: "bg-red-500" },
 };
 
-export default function SourcesTable({ sources, onDelete }: SourcesTableProps) {
+export default function SourcesTable({ sources, onEdit, onDelete, onSync }: SourcesTableProps) {
   return (
     <div className="overflow-x-auto rounded-xl border border-border bg-card">
       <table className="w-full text-start">
@@ -32,7 +34,7 @@ export default function SourcesTable({ sources, onDelete }: SourcesTableProps) {
             <th className="px-5 py-3.5 text-start text-2sm font-semibold text-muted-foreground">Documents</th>
             <th className="px-5 py-3.5 text-start text-2sm font-semibold text-muted-foreground">Last Sync</th>
             <th className="px-5 py-3.5 text-start text-2sm font-semibold text-muted-foreground">Schedule</th>
-            {onDelete && (
+            {(onEdit || onDelete || onSync) && (
               <th className="px-5 py-3.5 text-end text-2sm font-semibold text-muted-foreground">Actions</th>
             )}
           </tr>
@@ -67,14 +69,34 @@ export default function SourcesTable({ sources, onDelete }: SourcesTableProps) {
                 <td className="px-5 py-3.5">
                   <span className="text-2sm text-muted-foreground">{source.schedule}</span>
                 </td>
-                {onDelete && (
+                {(onEdit || onDelete || onSync) && (
                   <td className="px-5 py-3.5 text-end">
-                    <button
-                      onClick={() => onDelete(source)}
-                      className="text-2sm font-medium text-destructive hover:underline"
-                    >
-                      Delete
-                    </button>
+                    <div className="flex items-center justify-end gap-3">
+                      {onSync && (
+                        <button
+                          onClick={() => onSync(source)}
+                          className="text-2sm font-medium text-muted-foreground hover:text-foreground hover:underline"
+                        >
+                          Sync
+                        </button>
+                      )}
+                      {onEdit && (
+                        <button
+                          onClick={() => onEdit(source)}
+                          className="text-2sm font-medium text-primary hover:underline"
+                        >
+                          Edit
+                        </button>
+                      )}
+                      {onDelete && (
+                        <button
+                          onClick={() => onDelete(source)}
+                          className="text-2sm font-medium text-destructive hover:underline"
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </div>
                   </td>
                 )}
               </tr>

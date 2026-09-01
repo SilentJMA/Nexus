@@ -17,6 +17,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
 
   useEffect(() => {
@@ -35,6 +36,8 @@ export default function RootLayout({
       return !prev;
     });
   };
+
+  const toggleMobileMenu = () => setMobileOpen((prev) => !prev);
 
   const toggleDarkMode = () => {
     setDarkMode((prev) => {
@@ -55,6 +58,8 @@ export default function RootLayout({
         <Sidebar
           collapsed={sidebarCollapsed}
           onToggle={toggleSidebar}
+          mobileOpen={mobileOpen}
+          onMobileClose={() => setMobileOpen(false)}
           darkMode={darkMode}
           onToggleDarkMode={toggleDarkMode}
         />
@@ -65,7 +70,7 @@ export default function RootLayout({
         >
           <Header
             sidebarCollapsed={sidebarCollapsed}
-            onMobileMenuToggle={toggleSidebar}
+            onMobileMenuToggle={toggleMobileMenu}
           />
           <main className="px-4 pt-[86px] pb-8 lg:px-6">{children}</main>
         </div>

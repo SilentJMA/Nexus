@@ -56,6 +56,8 @@ const NAV_ITEMS = [
 interface SidebarProps {
   collapsed: boolean;
   onToggle: () => void;
+  mobileOpen: boolean;
+  onMobileClose: () => void;
   darkMode: boolean;
   onToggleDarkMode: () => void;
 }
@@ -63,6 +65,8 @@ interface SidebarProps {
 export default function Sidebar({
   collapsed,
   onToggle,
+  mobileOpen,
+  onMobileClose,
   darkMode,
   onToggleDarkMode,
 }: SidebarProps) {
@@ -77,9 +81,9 @@ export default function Sidebar({
       {/* Mobile overlay */}
       <div
         className={`fixed inset-0 z-40 bg-black/50 transition-opacity lg:hidden ${
-          !collapsed ? "opacity-100" : "pointer-events-none opacity-0"
+          mobileOpen ? "opacity-100" : "pointer-events-none opacity-0"
         }`}
-        onClick={onToggle}
+        onClick={onMobileClose}
       />
 
       <aside
@@ -87,7 +91,7 @@ export default function Sidebar({
         onMouseLeave={() => setHovered(false)}
         className={`sidebar-transition fixed inset-y-0 start-0 z-50 flex flex-col border-e border-sidebar-border bg-sidebar-bg ${
           isExpanded ? "w-[280px]" : "w-[80px]"
-        } ${collapsed && !hovered ? "" : ""} max-lg:${collapsed ? "-translate-x-full" : "translate-x-0"} lg:translate-x-0`}
+        } ${mobileOpen ? "max-lg:translate-x-0" : "max-lg:-translate-x-full"} lg:translate-x-0`}
       >
         {/* Logo area - matches header height */}
         <div className="flex h-[70px] items-center gap-3 border-b border-sidebar-border px-5">
@@ -114,6 +118,7 @@ export default function Sidebar({
                 <li key={item.href}>
                   <Link
                     href={item.href}
+                    onClick={onMobileClose}
                     className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-2sm font-medium transition-colors ${
                       isActive
                         ? "bg-sidebar-hover-bg text-sidebar-active"
