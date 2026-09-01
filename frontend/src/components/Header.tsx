@@ -93,7 +93,7 @@ export default function Header({
               <div className="absolute end-0 top-full mt-2 w-56 rounded-lg border border-border bg-popover p-1.5 shadow-lg">
                 <div className="border-b border-border px-3 py-2.5">
                   <p className="text-sm font-medium text-popover-foreground">Admin User</p>
-                  <p className="text-2sm text-muted-foreground">admin@diekg.io</p>
+                  <p className="text-2sm text-muted-foreground">admin@nexuskb.io</p>
                 </div>
                 <div className="py-1">
                   <button onClick={() => { setUserMenuOpen(false); router.push("/profile"); }} className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-2sm text-popover-foreground hover:bg-accent">

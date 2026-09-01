@@ -1,8 +1,8 @@
-# DieKG
+# Nexus
 
-**DieKnowledgeBase** — A self-hosted enterprise knowledge base that unifies Slack conversations, code repositories, wikis, and custom sources into a single searchable interface with AI-powered answers.
+**Nexus** — A self-hosted enterprise knowledge base that unifies Slack conversations, code repositories, wikis, and custom sources into a single searchable interface with AI-powered answers.
 
-Built on the architecture described in [How Cerebras Built Its Knowledge Base](https://www.cerebras.ai/blog/how-we-built-our-knowledge-base), DieKG implements hybrid search with Reciprocal Rank Fusion across six parallel retrieval strategies, pluggable LLM providers, and real-time source ingestion.
+Nexus implements hybrid search with Reciprocal Rank Fusion across six parallel retrieval strategies, pluggable LLM providers, and real-time source ingestion.
 
 ## Key Features
 
@@ -29,7 +29,7 @@ Built on the architecture described in [How Cerebras Built Its Knowledge Base](h
 
 | Layer | Stack |
 |-------|-------|
-| Frontend | Next.js 15, Tailwind CSS v4, TypeScript |
+| Frontend | Next.js 15, Tailwind CSS v4, Inter font, TypeScript |
 | Backend | Python 3.12, FastAPI, SQLAlchemy 2.0 (async), Alembic |
 | Database | PostgreSQL 17 + pgvector (HNSW indexes) |
 | Cache | Redis 7 |
@@ -144,13 +144,13 @@ search:
 
 ## MCP Server
 
-Use DieKG as a tool from Claude Code, Cursor, or any MCP client:
+Use Nexus as a tool from Claude Code, Cursor, or any MCP client:
 
 ```json
 {
   "mcpServers": {
-    "diekg": {
-      "command": "diekg",
+    "nexus": {
+      "command": "nexus",
       "args": ["mcp"],
       "env": { "DK_API_KEY": "dk_..." }
     }
@@ -185,7 +185,7 @@ Register the connector in `config.yaml` under a new source type.
 
 ## Database Schema
 
-DieKG uses separate embedding tables per source type (`slack_embeddings`, `code_embeddings`, `wiki_embeddings`, `custom_embeddings`) with identical schemas, unified via a Postgres VIEW for cross-source queries. Each table uses pgvector with HNSW indexes for sub-linear similarity search.
+Nexus uses separate embedding tables per source type (`slack_embeddings`, `code_embeddings`, `wiki_embeddings`, `custom_embeddings`) with identical schemas, unified via a Postgres VIEW for cross-source queries. Each table uses pgvector with HNSW indexes for sub-linear similarity search.
 
 Key tables: `users`, `projects`, `project_members`, `data_sources`, `api_keys`, `audit_log`, `term_stats` (for BM25/IDF scoring).
 

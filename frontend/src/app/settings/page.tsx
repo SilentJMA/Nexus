@@ -25,7 +25,7 @@ export default function SettingsPage() {
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-foreground">Settings</h1>
-        <p className="mt-1 text-2sm text-muted-foreground">Configure your DieKG instance</p>
+        <p className="mt-1 text-2sm text-muted-foreground">Configure your Nexus instance</p>
       </div>
 
       {/* Tabs */}
@@ -48,9 +48,9 @@ export default function SettingsPage() {
       {/* General */}
       {activeTab === "general" && (
         <div className="space-y-6">
-          <SettingsCard title="Instance Information" description="Basic configuration for your DieKG deployment">
+          <SettingsCard title="Instance Information" description="Basic configuration for your Nexus deployment">
             <FormField label="Instance Name">
-              <input type="text" defaultValue="DieKG" className="form-input" />
+              <input type="text" defaultValue="Nexus" className="form-input" />
             </FormField>
             <FormField label="Instance URL">
               <input type="url" defaultValue="https://kb.example.com" className="form-input" />

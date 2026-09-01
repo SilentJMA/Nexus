@@ -2,7 +2,7 @@ services:
   postgres:
     image: pgvector/pgvector:pg17
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-diekg}
+      POSTGRES_DB: ${POSTGRES_DB:-nexus}
       POSTGRES_USER: ${POSTGRES_USER:-ck_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ck_password}
     ports:
@@ -11,7 +11,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ck_user} -d ${POSTGRES_DB:-diekg}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ck_user} -d ${POSTGRES_DB:-nexus}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -35,7 +35,7 @@ services:
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ck_user}:${POSTGRES_PASSWORD:-ck_password}@postgres:5432/${POSTGRES_DB:-diekg}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ck_user}:${POSTGRES_PASSWORD:-ck_password}@postgres:5432/${POSTGRES_DB:-nexus}
       REDIS_URL: redis://redis:6379/0
       DK_CONFIG_PATH: /app/config.yaml
     volumes:

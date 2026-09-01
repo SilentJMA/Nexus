@@ -1,6 +1,6 @@
-# GitHub Copilot Instructions — DieKG
+# GitHub Copilot Instructions — Nexus
 
-You are working on DieKG (DieKnowledgeBase), a self-hosted enterprise knowledge base with hybrid search, pluggable LLM providers, and multi-source ingestion.
+You are working on Nexus, a self-hosted enterprise knowledge base with hybrid search, pluggable LLM providers, and multi-source ingestion.
 
 ## Quick Reference
 
@@ -29,7 +29,7 @@ Read `docs/wiki/` for detailed documentation on each subsystem (10 pages coverin
 - Mock data defined in `@/lib/api` — don't duplicate in page files
 - CSS variables in `globals.css`, Tailwind tokens via `@theme inline`
 - Form inputs use `.form-input` CSS class
-- localStorage keys prefixed with `diekg-`
+- localStorage keys prefixed with `nexus-`
 - Wrap `useSearchParams()` in `<Suspense>` boundaries
 - Dark mode: `.dark` class on `<html>`, toggled via Sidebar component
 

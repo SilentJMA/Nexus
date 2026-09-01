@@ -13,13 +13,13 @@ from pydantic_settings import BaseSettings
 
 
 def _substitute_env_vars(value: Any) -> Any:
-    """Recursively substitute ${VAR} patterns in YAML values with environment variables."""
+    """Recursively substitute ${VAR} and ${VAR:-default} patterns in YAML values."""
     if isinstance(value, str):
         pattern = re.compile(r"\$\{([^}]+)\}")
         def _replacer(match: re.Match[str]) -> str:
             var_expr = match.group(1)
-            if ":" in var_expr:
-                var_name, default = var_expr.split(":", 1)
+            if ":-" in var_expr:
+                var_name, default = var_expr.split(":-", 1)
                 return os.environ.get(var_name.strip(), default.strip())
             return os.environ.get(var_expr.strip(), match.group(0))
         return pattern.sub(_replacer, value)
@@ -31,6 +31,8 @@ def _substitute_env_vars(value: Any) -> Any:
 
 
 class ProviderModelConfig(BaseModel):
+    model_config = {"extra": "ignore"}
+
     provider: str
     model: str
     api_key: str = ""
@@ -52,7 +54,7 @@ class AuthConfig(BaseModel):
 
 
 class DatabaseConfig(BaseModel):
-    url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/diekg"
+    url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/nexus"
     pool_size: int = 10
     max_overflow: int = 20
 
@@ -73,6 +75,9 @@ class Settings(BaseSettings):
     model_config = {"env_prefix": "CK_"}
 
 
+_PROVIDER_DEFAULTS: dict[str, dict[str, str]] = {}
+
+
 def load_settings() -> Settings:
     """Load settings from config.yaml with env var substitution, falling back to defaults."""
     config_path = Path(os.environ.get("DK_CONFIG_PATH", "../config.yaml"))
@@ -81,4 +86,31 @@ def load_settings() -> Settings:
         with open(config_path) as f:
             raw = yaml.safe_load(f) or {}
         raw = _substitute_env_vars(raw)
+
+    provider_creds: dict[str, dict[str, str]] = {}
+    for name in ("anthropic", "openai", "ollama"):
+        section = raw.pop(name, None)
+        if isinstance(section, dict):
+            provider_creds[name] = section
+
+    raw.pop("search", None)
+    raw.pop("encryption", None)
+
+    if isinstance(raw.get("auth"), dict):
+        auth_raw = raw["auth"]
+        auth_raw.pop("oidc", None)
+        auth_raw.pop("default_role", None)
+        auth_raw.pop("session_secret", None)
+
+    providers = raw.get("providers", {})
+    if isinstance(providers, dict):
+        for cap_cfg in providers.values():
+            if isinstance(cap_cfg, dict):
+                prov_name = cap_cfg.get("provider", "")
+                creds = provider_creds.get(prov_name, {})
+                if creds.get("api_key") and not cap_cfg.get("api_key"):
+                    cap_cfg["api_key"] = creds["api_key"]
+                if creds.get("base_url") and not cap_cfg.get("base_url"):
+                    cap_cfg["base_url"] = creds["base_url"]
+
     return Settings(**raw)

@@ -92,11 +92,11 @@ export default function Sidebar({
         {/* Logo area - matches header height */}
         <div className="flex h-[70px] items-center gap-3 border-b border-sidebar-border px-5">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">
-            DK
+            NX
           </div>
           {isExpanded && (
             <span className="truncate text-lg font-semibold tracking-tight text-sidebar-active">
-              DieKG
+              Nexus
             </span>
           )}
         </div>

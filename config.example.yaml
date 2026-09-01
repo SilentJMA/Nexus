@@ -31,7 +31,7 @@ auth:
   session_secret: ${SESSION_SECRET}
 
 database:
-  url: ${DATABASE_URL:-postgresql+asyncpg://ck_user:ck_password@localhost:5432/diekg}
+  url: ${DATABASE_URL:-postgresql+asyncpg://ck_user:ck_password@localhost:5432/nexus}
   pool_size: 20
   max_overflow: 10
 

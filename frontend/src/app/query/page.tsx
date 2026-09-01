@@ -14,7 +14,7 @@ function QueryContent() {
 
   const [projectId, setProjectId] = useState(() => {
     try {
-      return localStorage.getItem("diekg-project") || "";
+      return localStorage.getItem("nexus-project") || "";
     } catch {
       return "";
     }

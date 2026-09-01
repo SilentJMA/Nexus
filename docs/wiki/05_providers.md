@@ -1,0 +1,203 @@
+<!-- PAGE_ID: diekg_05_providers -->
+<details>
+<summary>📚 Relevant source files</summary>
+
+The following files were used as context for generating this wiki page:
+
+- [base.py:1-32](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/base.py#L1-L32)
+- [registry.py:1-71](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/registry.py#L1-L71)
+- [anthropic.py:1-77](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/anthropic.py#L1-L77)
+- [openai_provider.py:1-85](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/openai_provider.py#L1-L85)
+- [ollama.py:1-69](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/ollama.py#L1-L69)
+
+</details>
+
+# LLM Provider System
+
+> **Related Pages**: [[Search Pipeline|04_search-pipeline.md]], [[Configuration and Deployment|09_configuration.md]]
+
+---
+
+<!-- BEGIN:AUTOGEN diekg_05_providers_architecture -->
+## Provider Architecture
+
+DieKG decouples LLM capabilities from specific providers through a protocol-based abstraction. Four capabilities can each be independently routed to any provider:
+
+| Capability | Purpose | Used By |
+|-----------|---------|---------|
+| `embed` | Generate dense vector embeddings | Ingestion pipeline, vector retriever |
+| `distill` | Summarize or compress text | Thread summarization |
+| `rerank` | Re-score candidate documents | Post-fusion reranking |
+| `synthesize` | Generate streaming answers | Final answer generation |
+
+### LLMProvider Protocol
+
+All providers implement the `LLMProvider` protocol ([base.py:8-32](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/base.py#L8-L32)):
+
+```mermaid
+classDiagram
+    class LLMProvider {
+        <<protocol>>
+        +embed(texts: list[str]) list[list[float]]
+        +complete(messages: list[dict], stream: bool) AsyncIterator[str]
+        +rerank(query: str, documents: list[str]) list[int]
+    }
+
+    class AnthropicProvider {
+        -client: AsyncClient
+        -model: str
+        +embed(texts) list[list[float]]
+        +complete(messages, stream) AsyncIterator[str]
+        +rerank(query, documents) list[int]
+    }
+
+    class OpenAIProvider {
+        -client: AsyncClient
+        -model: str
+        -embed_model: str
+        +embed(texts) list[list[float]]
+        +complete(messages, stream) AsyncIterator[str]
+        +rerank(query, documents) list[int]
+    }
+
+    class OllamaProvider {
+        -client: AsyncClient
+        -model: str
+        -base_url: str
+        +embed(texts) list[list[float]]
+        +complete(messages, stream) AsyncIterator[str]
+        +rerank(query, documents) list[int]
+    }
+
+    LLMProvider <|.. AnthropicProvider
+    LLMProvider <|.. OpenAIProvider
+    LLMProvider <|.. OllamaProvider
+```
+
+### ProviderRegistry
+
+The `ProviderRegistry` maps capabilities to provider instances ([registry.py:21-64](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/registry.py#L21-L64)). It is initialized at app startup from `config.yaml` and cached in `app.state` ([registry.py:28-39](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/registry.py#L28-L39)).
+
+Key behaviors:
+- **Instance caching**: Providers are cached by `{provider}:{model}:{base_url}` key, so identical configurations share a single HTTP client
+- **Capability lookup**: `registry.get_provider("embed")` returns the provider instance assigned to the `embed` capability
+- **Lazy instantiation**: Provider instances are created on first use, not at registration time
+
+Sources: [base.py:8-32](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/base.py#L8-L32), [registry.py:21-64](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/registry.py#L21-L64)
+<!-- END:AUTOGEN diekg_05_providers_architecture -->
+
+---
+
+<!-- BEGIN:AUTOGEN diekg_05_providers_implementations -->
+## Provider Implementations
+
+### Anthropic (`anthropic.py`)
+
+Uses the Anthropic Messages API for text generation ([anthropic.py:30-62](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/anthropic.py#L30-L62)):
+
+| Method | Implementation | Status |
+|--------|---------------|--------|
+| `embed()` | Returns zero vectors (1536 dims) | Stub — Anthropic has no embedding API |
+| `complete()` | Streaming Messages API via `httpx` | Implemented |
+| `rerank()` | Returns original index order | Stub |
+
+Streaming uses `httpx.AsyncClient.stream()` with SSE parsing. The `content_block_delta` events yield individual text tokens ([anthropic.py:45-60](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/anthropic.py#L45-L60)).
+
+### OpenAI (`openai_provider.py`)
+
+Provides both embeddings and chat completions ([openai_provider.py:1-85](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/openai_provider.py#L1-L85)):
+
+| Method | Implementation | Status |
+|--------|---------------|--------|
+| `embed()` | OpenAI Embeddings API (`text-embedding-3-small`) | Implemented |
+| `complete()` | Streaming Chat Completions API | Implemented |
+| `rerank()` | Returns original index order | Stub |
+
+The embed method batches texts and returns vectors matching the configured dimension ([openai_provider.py:28-44](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/openai_provider.py#L28-L44)).
+
+### Ollama (`ollama.py`)
+
+Targets locally-hosted models via the Ollama HTTP API ([ollama.py:1-69](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/ollama.py#L1-L69)):
+
+| Method | Implementation | Status |
+|--------|---------------|--------|
+| `embed()` | `/api/embeddings` endpoint | Implemented |
+| `complete()` | Streaming `/api/chat` endpoint | Implemented |
+| `rerank()` | Returns original index order | Stub |
+
+Ollama's `base_url` defaults to `http://localhost:11434`, configurable via `config.yaml` ([ollama.py:12-16](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/ollama.py#L12-L16)).
+
+Sources: [anthropic.py:1-77](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/anthropic.py#L1-L77), [openai_provider.py:1-85](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/openai_provider.py#L1-L85), [ollama.py:1-69](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/ollama.py#L1-L69)
+<!-- END:AUTOGEN diekg_05_providers_implementations -->
+
+---
+
+<!-- BEGIN:AUTOGEN diekg_05_providers_adding-providers -->
+## Adding a New Provider
+
+To add a new LLM provider (e.g., Cohere, Mistral, Google Gemini):
+
+### Step 1: Create the Provider Module
+
+Create `backend/app/providers/your_provider.py` implementing the `LLMProvider` protocol:
+
+```python
+from httpx import AsyncClient
+from .base import LLMProvider
+
+class YourProvider:
+    def __init__(self, model: str, api_key: str, **kwargs):
+        self.client = AsyncClient(
+            base_url="https://api.yourprovider.com",
+            headers={"Authorization": f"Bearer {api_key}"}
+        )
+        self.model = model
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        # Call your provider's embedding API
+        ...
+
+    async def complete(self, messages: list[dict], stream: bool = True):
+        # Implement streaming text generation
+        ...
+
+    async def rerank(self, query: str, documents: list[str]) -> list[int]:
+        # Implement reranking or return default order
+        return list(range(len(documents)))
+```
+
+### Step 2: Register in the Registry
+
+Add the provider class to the import map in `registry.py` ([registry.py:10-19](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/registry.py#L10-L19)):
+
+```python
+PROVIDER_CLASSES = {
+    "anthropic": AnthropicProvider,
+    "openai": OpenAIProvider,
+    "ollama": OllamaProvider,
+    "your_provider": YourProvider,  # Add here
+}
+```
+
+### Step 3: Configure in `config.yaml`
+
+Route capabilities to your provider:
+
+```yaml
+providers:
+  embed:
+    provider: your_provider
+    model: your-embed-model
+    api_key: ${YOUR_PROVIDER_API_KEY}
+  synthesize:
+    provider: your_provider
+    model: your-chat-model
+    api_key: ${YOUR_PROVIDER_API_KEY}
+```
+
+The provider name in `config.yaml` must match the key in `PROVIDER_CLASSES`. Each capability can use a different provider and model independently.
+
+Sources: [registry.py:10-19](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/registry.py#L10-L19), [base.py:8-32](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/base.py#L8-L32)
+<!-- END:AUTOGEN diekg_05_providers_adding-providers -->
+
+---

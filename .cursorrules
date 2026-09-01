@@ -1,4 +1,4 @@
-You are working on DieKG (DieKnowledgeBase), a self-hosted enterprise knowledge base.
+You are working on Nexus, a self-hosted enterprise knowledge base.
 
 Read AGENTS.md for full project context, architecture, conventions, and what's implemented vs stubbed.
 Read docs/wiki/ for detailed documentation on each subsystem.
@@ -13,7 +13,7 @@ Key rules:
 - Frontend mock data lives in @/lib/api — don't duplicate in pages
 - Wrap useSearchParams() in <Suspense> boundaries
 - CSS variables via globals.css, Tailwind tokens via @theme inline
-- localStorage keys prefixed with diekg-
+- localStorage keys prefixed with nexus-
 - Form inputs use .form-input CSS class
 
 Stack: Python 3.12 (FastAPI) + Next.js 15 (Tailwind v4) + PostgreSQL 17 (pgvector) + Redis 7

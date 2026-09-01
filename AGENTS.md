@@ -1,10 +1,10 @@
-# DieKG — AI Agent Instructions
+# Nexus — AI Agent Instructions
 
 > This file provides context for AI coding agents (Claude Code, Cursor, GitHub Copilot, Windsurf, Cody, Aider, etc.) working on this codebase. For tool-specific config files, see `.cursorrules`, `.github/copilot-instructions.md`, and `CLAUDE.md`.
 
 ## Project Overview
 
-DieKG (DieKnowledgeBase) is a self-hosted enterprise knowledge base with hybrid search, pluggable LLM providers, and multi-source ingestion. It unifies Slack, code repos, wikis, and custom sources into a single searchable interface with AI-powered answers.
+Nexus is a self-hosted enterprise knowledge base with hybrid search, pluggable LLM providers, and multi-source ingestion. It unifies Slack, code repos, wikis, and custom sources into a single searchable interface with AI-powered answers.
 
 **Repo**: `SilentJMA/DieKG` (private)
 **Stack**: Python 3.12 (FastAPI) + Next.js 15 (Tailwind CSS v4) + PostgreSQL 17 (pgvector) + Redis 7
@@ -86,7 +86,7 @@ make clean           # Stop services + remove volumes
 - Custom font sizes: `text-2sm` (0.8125rem), `text-2xs` (0.6875rem)
 - Form inputs use `.form-input` class (defined in `globals.css`)
 - Sidebar variables: `--sidebar-bg`, `--sidebar-foreground`, `--sidebar-active`, `--sidebar-hover-bg`, `--sidebar-border`
-- localStorage keys prefixed with `diekg-` (e.g., `diekg-sidebar-collapsed`, `diekg-dark-mode`)
+- localStorage keys prefixed with `nexus-` (e.g., `nexus-sidebar-collapsed`, `nexus-dark-mode`)
 
 ## Backend Structure
 

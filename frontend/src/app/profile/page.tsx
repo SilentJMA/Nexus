@@ -58,7 +58,7 @@ function ProfileContent() {
         </div>
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold tracking-tight text-card-foreground">Admin User</h1>
-          <p className="text-2sm text-muted-foreground">admin@diekg.io</p>
+          <p className="text-2sm text-muted-foreground">admin@nexuskb.io</p>
           <div className="mt-2 flex items-center gap-3">
             <span className="inline-flex items-center rounded-md bg-primary/10 px-2.5 py-1 text-2xs font-medium text-primary">
               Admin
@@ -100,7 +100,7 @@ function ProfileContent() {
               </div>
               <div className="grid gap-1.5 sm:grid-cols-[200px_1fr] sm:items-center">
                 <label className="text-2sm font-medium text-card-foreground">Email</label>
-                <input type="email" defaultValue="admin@diekg.io" className="form-input" />
+                <input type="email" defaultValue="admin@nexuskb.io" className="form-input" />
               </div>
               <div className="grid gap-1.5 sm:grid-cols-[200px_1fr] sm:items-center">
                 <label className="text-2sm font-medium text-card-foreground">Role</label>

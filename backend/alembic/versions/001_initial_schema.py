@@ -24,7 +24,7 @@ def _create_embedding_table(name: str) -> None:
         sa.Column("id", UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
         sa.Column("source_id", UUID(as_uuid=True), sa.ForeignKey("data_sources.id"), nullable=False),
         sa.Column("source_ref", sa.Text(), nullable=False),
-        sa.Column("embedding", sa.Column("embedding", sa.Text()), nullable=True),  # pgvector applied below
+        sa.Column("embedding", sa.Text(), nullable=True),  # pgvector applied below
         sa.Column("content", sa.Text(), nullable=False),
         sa.Column("raw_summary", sa.Text(), server_default=""),
         sa.Column("metadata", JSONB, server_default="{}"),

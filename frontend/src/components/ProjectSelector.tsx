@@ -34,7 +34,7 @@ export default function ProjectSelector({
     setSelectedId(newId);
     onChange?.(newId);
     try {
-      localStorage.setItem("diekg-project", newId);
+      localStorage.setItem("nexus-project", newId);
     } catch {
       // localStorage unavailable
     }

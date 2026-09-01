@@ -1,0 +1,212 @@
+<!-- PAGE_ID: diekg_03_database -->
+<details>
+<summary>📚 Relevant source files</summary>
+
+The following files were used as context for generating this wiki page:
+
+- [schema.py:1-215](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L1-L215)
+- [001_initial_schema.py:1-169](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/alembic/versions/001_initial_schema.py#L1-L169)
+- [init.sql:1-3](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/docker/postgres/init.sql#L1-L3)
+
+</details>
+
+# Database Schema
+
+> **Related Pages**: [[System Architecture|02_architecture.md]], [[Data Connectors|06_connectors.md]]
+
+---
+
+<!-- BEGIN:AUTOGEN diekg_03_database_overview -->
+## Overview
+
+DieKG uses PostgreSQL 17 with two extensions enabled at startup via `init.sql` ([init.sql:1-3](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/docker/postgres/init.sql#L1-L3)):
+
+- **pgvector**: Provides the `vector` type and HNSW/IVFFlat indexes for embedding similarity search
+- **pg_trgm**: Provides trigram-based fuzzy text matching via GIN indexes
+
+The schema defines 12 tables across 3 categories: identity/access, project organization, and embeddings. Four enums constrain key fields ([schema.py:12-18](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L12-L18)):
+
+```mermaid
+erDiagram
+    users ||--o{ project_members : "has"
+    users ||--o{ api_keys : "owns"
+    projects ||--o{ project_members : "has"
+    projects ||--o{ project_sources : "has"
+    data_sources ||--o{ project_sources : "linked via"
+    data_sources ||--o{ slack_embeddings : "produces"
+    data_sources ||--o{ code_embeddings : "produces"
+    data_sources ||--o{ wiki_embeddings : "produces"
+    data_sources ||--o{ custom_embeddings : "produces"
+    projects ||--o{ audit_log : "has"
+    users ||--o{ audit_log : "has"
+
+    users {
+        uuid id PK
+        string email UK
+        string name
+        string auth_provider
+        string auth_provider_id
+        string role
+        timestamp created_at
+    }
+
+    projects {
+        uuid id PK
+        string name UK
+        string description
+        timestamp created_at
+    }
+
+    data_sources {
+        uuid id PK
+        string name
+        enum source_type
+        jsonb config
+        jsonb watermark
+        enum sync_status
+        timestamp last_sync_at
+        timestamp created_at
+    }
+```
+
+Sources: [schema.py:1-30](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L1-L30), [init.sql:1-3](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/docker/postgres/init.sql#L1-L3)
+<!-- END:AUTOGEN diekg_03_database_overview -->
+
+---
+
+<!-- BEGIN:AUTOGEN diekg_03_database_core-tables -->
+## Core Tables
+
+### users
+
+Stores authenticated user accounts with OIDC provider binding ([schema.py:21-33](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L21-L33)).
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `id` | UUID (PK) | Auto-generated |
+| `email` | String (unique) | User email |
+| `name` | String | Display name |
+| `auth_provider` | String | OIDC provider (google, okta, azure) |
+| `auth_provider_id` | String | External identity ID |
+| `role` | UserRole enum | `admin` or `member` ([schema.py:12](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L12)) |
+
+### projects
+
+Organizes knowledge into isolated scopes ([schema.py:35-43](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L35-L43)). Each project has its own set of data sources and members.
+
+### project_members
+
+Join table linking users to projects with roles: `admin`, `member`, or `viewer` ([schema.py:45-56](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L45-L56)). The `ProjectRole` enum is defined at [schema.py:13](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L13).
+
+### data_sources
+
+Represents external data connectors with sync state ([schema.py:70-132](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L70-L132)):
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `source_type` | SourceType enum | `slack`, `github`, `confluence`, `notion`, `gdocs`, `custom` ([schema.py:14-15](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L14-L15)) |
+| `config` | JSONB | Connector-specific configuration (credentials, URLs, channels) |
+| `watermark` | JSONB | Incremental sync cursor (opaque to the system) |
+| `sync_status` | SyncStatus enum | `idle`, `running`, `error` ([schema.py:16](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L16)) |
+
+### api_keys
+
+Stores SHA-256 hashed API keys for programmatic access ([schema.py:95-108](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L95-L108)). The `key_hash` column stores the hash, never the raw key. Keys are scoped to a user and optionally to a project.
+
+### audit_log
+
+Records user actions with JSONB `details` for traceability ([schema.py:110-125](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L110-L125)).
+
+### term_stats
+
+Stores IDF (inverse document frequency) statistics for the full-text retriever ([schema.py:127-133](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L127-L133)). Updated periodically to reflect corpus-wide term frequencies.
+
+Sources: [schema.py:21-133](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L21-L133)
+<!-- END:AUTOGEN diekg_03_database_core-tables -->
+
+---
+
+<!-- BEGIN:AUTOGEN diekg_03_database_embedding-tables -->
+## Embedding Tables
+
+### Per-Source Table Design
+
+DieKG creates four embedding tables with identical schemas using a factory function `_embedding_table()` ([schema.py:135-166](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L135-L166)):
+
+| Table | Source Type |
+|-------|-------------|
+| `slack_embeddings` | Slack messages and threads |
+| `code_embeddings` | GitHub/Git code files |
+| `wiki_embeddings` | Confluence/Notion pages |
+| `custom_embeddings` | Custom connector data |
+
+Each table shares this schema:
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `id` | UUID (PK) | Auto-generated |
+| `source_id` | UUID (FK) | Reference to `data_sources.id` |
+| `content` | Text | Raw document text |
+| `embedding` | Vector(1536) | Dense embedding vector |
+| `metadata` | JSONB | Source-specific metadata (author, channel, path) |
+| `document_id` | String | External document identifier |
+| `chunk_index` | Integer | Position within a chunked document |
+| `created_at` | Timestamp | Insertion time |
+| `updated_at` | Timestamp | Last update time |
+
+### Indexes
+
+The initial migration creates three indexes per embedding table ([001_initial_schema.py:116-139](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/alembic/versions/001_initial_schema.py#L116-L139)):
+
+1. **HNSW index** on `embedding` column using cosine distance (`vector_cosine_ops`) with `m=16, ef_construction=64` for approximate nearest neighbor search
+2. **GIN index** on `content` using `gin_trgm_ops` for trigram-based fuzzy text matching
+3. **GIN index** on `to_tsvector('english', content)` for PostgreSQL full-text search
+
+### Unified VIEW
+
+A `UNION ALL` VIEW named `embeddings_unified` combines all four tables, adding a `source_type` discriminator column ([001_initial_schema.py:141-150](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/alembic/versions/001_initial_schema.py#L141-L150)). This allows cross-source queries while maintaining per-source index tuning and data lifecycle management.
+
+Sources: [schema.py:135-166](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L135-L166), [001_initial_schema.py:116-150](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/alembic/versions/001_initial_schema.py#L116-L150)
+<!-- END:AUTOGEN diekg_03_database_embedding-tables -->
+
+---
+
+<!-- BEGIN:AUTOGEN diekg_03_database_migrations -->
+## Migrations
+
+DieKG uses Alembic for database schema migrations, configured in `backend/alembic/` ([001_initial_schema.py:1-10](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/alembic/versions/001_initial_schema.py#L1-L10)).
+
+### Running Migrations
+
+```bash
+# Run all pending migrations
+make migrate
+
+# Or directly via Alembic
+cd backend && alembic upgrade head
+```
+
+### Initial Migration (001)
+
+The initial migration ([001_initial_schema.py:12-169](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/alembic/versions/001_initial_schema.py#L12-L169)) creates:
+
+1. All enum types (`user_role`, `project_role`, `source_type`, `sync_status`)
+2. Core tables: `users`, `projects`, `project_members`, `project_sources`, `data_sources`, `api_keys`, `audit_log`, `term_stats`
+3. Four embedding tables via `_create_embedding_table()` helper
+4. HNSW, trigram GIN, and tsvector GIN indexes on each embedding table
+5. The `embeddings_unified` VIEW
+
+### Creating New Migrations
+
+```bash
+cd backend
+alembic revision --autogenerate -m "description of change"
+alembic upgrade head
+```
+
+Alembic auto-detects SQLAlchemy model changes and generates migration scripts. Always review generated migrations before applying, especially for index changes that may require `CONCURRENTLY` for production use.
+
+Sources: [001_initial_schema.py:1-169](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/alembic/versions/001_initial_schema.py#L1-L169)
+<!-- END:AUTOGEN diekg_03_database_migrations -->
+
+---

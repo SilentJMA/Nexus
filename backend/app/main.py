@@ -55,8 +55,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     app = FastAPI(
-        title="DieKG",
-        description="DieKnowledgeBase — Enterprise knowledge base API",
+        title="Nexus",
+        description="Nexus — Enterprise knowledge base API",
         version="0.1.0",
         lifespan=lifespan,
     )

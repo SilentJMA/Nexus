@@ -1,0 +1,232 @@
+<!-- PAGE_ID: diekg_07_api -->
+<details>
+<summary>📚 Relevant source files</summary>
+
+The following files were used as context for generating this wiki page:
+
+- [routes.py:1-225](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L1-L225)
+- [auth.py:1-88](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/auth.py#L1-L88)
+
+</details>
+
+# API Reference
+
+> **Related Pages**: [[System Architecture|02_architecture.md]], [[Search Pipeline|04_search-pipeline.md]]
+
+---
+
+<!-- BEGIN:AUTOGEN diekg_07_api_authentication -->
+## Authentication
+
+DieKG supports two authentication methods, checked in order ([auth.py:24-65](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/auth.py#L24-L65)):
+
+### API Key Authentication
+
+Send the `DK-API-Key` header with a raw API key. The server hashes it with SHA-256 and looks up the hash in the `api_keys` table ([auth.py:30-45](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/auth.py#L30-L45)):
+
+```bash
+curl -H "DK-API-Key: dk_live_abc123..." https://localhost:8000/api/sources
+```
+
+### OIDC Bearer Token
+
+Send a standard `Authorization: Bearer <token>` header with a JWT from a configured OIDC provider (Google, Okta, Azure AD) ([auth.py:47-60](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/auth.py#L47-L60)):
+
+```bash
+curl -H "Authorization: Bearer eyJhbGci..." https://localhost:8000/api/sources
+```
+
+> **Note**: OIDC JWT validation is currently stubbed (`_validate_oidc_token` returns `None`). Production deployments must implement real JWT verification against the configured OIDC provider.
+
+### Role-Based Access
+
+The `require_role()` dependency enforces role-based access on endpoints ([auth.py:67-88](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/auth.py#L67-L88)). Roles are hierarchical:
+
+| Role | Access Level |
+|------|-------------|
+| `admin` | Full access — manage users, projects, sources, settings |
+| `member` | Read/write access to assigned projects |
+| `viewer` | Read-only access to assigned projects |
+
+Sources: [auth.py:1-88](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/auth.py#L1-L88)
+<!-- END:AUTOGEN diekg_07_api_authentication -->
+
+---
+
+<!-- BEGIN:AUTOGEN diekg_07_api_endpoints -->
+## Endpoints
+
+### Health Check
+
+```
+GET /api/health
+```
+
+Returns server status. No authentication required ([routes.py:27-30](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L27-L30)).
+
+**Response**: `200 OK`
+```json
+{"status": "healthy", "version": "0.1.0"}
+```
+
+### Query Knowledge Base
+
+```
+POST /api/query
+```
+
+Runs the hybrid search pipeline and streams results via SSE ([routes.py:77-128](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L77-L128)).
+
+**Request Body**:
+```json
+{
+  "query": "How does the auth middleware work?",
+  "project_id": "uuid-here"
+}
+```
+
+**Response**: `200 OK` with `Content-Type: text/event-stream`
+
+See [SSE Streaming Protocol](#sse-streaming-protocol) below for event format.
+
+### List Sources
+
+```
+GET /api/sources
+```
+
+Returns all data sources with sync status ([routes.py:131-155](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L131-L155)).
+
+**Response**: `200 OK`
+```json
+[
+  {
+    "id": "uuid",
+    "name": "engineering-slack",
+    "source_type": "slack",
+    "sync_status": "idle",
+    "last_sync_at": "2024-07-01T12:00:00Z",
+    "documentCount": 1523
+  }
+]
+```
+
+### Create Source
+
+```
+POST /api/sources
+```
+
+Creates a new data source connector ([routes.py:157-185](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L157-L185)).
+
+**Request Body**:
+```json
+{
+  "name": "engineering-slack",
+  "source_type": "slack",
+  "config": {
+    "workspace": "mycompany",
+    "channels": ["engineering", "incidents"],
+    "token": "xoxb-..."
+  }
+}
+```
+
+### List Projects
+
+```
+GET /api/projects
+```
+
+Returns all projects the authenticated user has access to ([routes.py:188-210](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L188-L210)).
+
+### Create Project
+
+```
+POST /api/projects
+```
+
+Creates a new project scope ([routes.py:212-225](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L212-L225)).
+
+**Request Body**:
+```json
+{
+  "name": "Platform Team KB",
+  "description": "Knowledge base for the platform engineering team"
+}
+```
+
+Sources: [routes.py:27-225](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L27-L225)
+<!-- END:AUTOGEN diekg_07_api_endpoints -->
+
+---
+
+<!-- BEGIN:AUTOGEN diekg_07_api_sse-streaming -->
+## SSE Streaming Protocol
+
+The `/api/query` endpoint uses Server-Sent Events (SSE) to stream results in real time ([routes.py:86-118](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L86-L118)):
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as Server
+
+    C->>S: POST /api/query
+    S-->>C: event: status data: "searching"
+    Note right of S: Pipeline running
+    S-->>C: event: evidence data: [...]
+    Note right of S: Top results found
+    loop Token by token
+        S-->>C: event: token data: "The"
+        S-->>C: event: token data: " auth"
+        S-->>C: event: token data: " middleware"
+    end
+    S-->>C: event: done data: ""
+```
+
+### Event Types
+
+| Event | Data Format | Description |
+|-------|------------|-------------|
+| `status` | `string` | Pipeline stage: `"searching"`, `"reranking"`, `"synthesizing"` |
+| `evidence` | `JSON array` | Top evidence chunks with metadata, source info, and scores |
+| `token` | `string` | Single token from the streaming synthesis |
+| `done` | `""` | Empty string signaling pipeline completion |
+
+### Client Example (JavaScript)
+
+```javascript
+const response = await fetch('/api/query', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'DK-API-Key': 'dk_live_abc123...'
+  },
+  body: JSON.stringify({ query: 'How does auth work?', project_id: '...' })
+});
+
+const reader = response.body.getReader();
+const decoder = new TextDecoder();
+
+while (true) {
+  const { done, value } = await reader.read();
+  if (done) break;
+
+  const lines = decoder.decode(value).split('\n');
+  for (const line of lines) {
+    if (line.startsWith('event: ')) {
+      const event = line.slice(7);
+      // Handle event type
+    }
+    if (line.startsWith('data: ')) {
+      const data = line.slice(6);
+      // Handle event data
+    }
+  }
+}
+```
+
+Sources: [routes.py:86-118](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L86-L118)
+<!-- END:AUTOGEN diekg_07_api_sse-streaming -->
+
+---

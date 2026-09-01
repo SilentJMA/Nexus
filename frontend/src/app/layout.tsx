@@ -1,9 +1,15 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { Inter } from "next/font/google";
 import "./globals.css";
 import Sidebar from "@/components/Sidebar";
 import Header from "@/components/Header";
+
+const inter = Inter({
+  subsets: ["latin"],
+  variable: "--font-inter",
+});
 
 export default function RootLayout({
   children,
@@ -14,9 +20,9 @@ export default function RootLayout({
   const [darkMode, setDarkMode] = useState(false);
 
   useEffect(() => {
-    const savedCollapsed = localStorage.getItem("diekg-sidebar-collapsed");
+    const savedCollapsed = localStorage.getItem("nexus-sidebar-collapsed");
     if (savedCollapsed === "true") setSidebarCollapsed(true);
-    const savedDark = localStorage.getItem("diekg-dark-mode");
+    const savedDark = localStorage.getItem("nexus-dark-mode");
     if (savedDark === "true") {
       setDarkMode(true);
       document.documentElement.classList.add("dark");
@@ -25,7 +31,7 @@ export default function RootLayout({
 
   const toggleSidebar = () => {
     setSidebarCollapsed((prev) => {
-      localStorage.setItem("diekg-sidebar-collapsed", String(!prev));
+      localStorage.setItem("nexus-sidebar-collapsed", String(!prev));
       return !prev;
     });
   };
@@ -33,7 +39,7 @@ export default function RootLayout({
   const toggleDarkMode = () => {
     setDarkMode((prev) => {
       const next = !prev;
-      localStorage.setItem("diekg-dark-mode", String(next));
+      localStorage.setItem("nexus-dark-mode", String(next));
       if (next) {
         document.documentElement.classList.add("dark");
       } else {
@@ -44,8 +50,8 @@ export default function RootLayout({
   };
 
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className="min-h-screen bg-background text-foreground antialiased">
+    <html lang="en" className={inter.variable} suppressHydrationWarning>
+      <body className="min-h-screen bg-background font-sans text-foreground antialiased">
         <Sidebar
           collapsed={sidebarCollapsed}
           onToggle={toggleSidebar}
