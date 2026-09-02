@@ -237,10 +237,7 @@ class WikiConnector:
     # ------------------------------------------------------------------
 
     async def _fetch_urls(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:
-        crawl_config = CrawlConfig(
-            deep_crawl=bool(self._urls and len(self._urls) == 1),
-            max_pages=50,
-        )
+        crawl_config = CrawlConfig(max_pages=50)
         for url in self._urls:
             async for doc in ingest_url(url, config=crawl_config):
                 doc.metadata["platform"] = "url"
