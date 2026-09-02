@@ -660,13 +660,13 @@ export interface Notification {
   href?: string;
 }
 
-export async function fetchNotifications(): Promise<{ items: Notification[]; unread: number }> {
+export async function fetchNotifications(): Promise<{ items: Notification[]; unread: number } | null> {
   try {
     const res = await fetch(`${API_BASE}/api/notifications`, { headers: apiHeaders() });
-    if (!res.ok) return { items: [], unread: 0 };
+    if (!res.ok) return null;
     return await res.json();
   } catch {
-    return { items: [], unread: 0 };
+    return null;
   }
 }
 

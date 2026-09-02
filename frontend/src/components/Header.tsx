@@ -49,9 +49,10 @@ export default function Header({
   const [unread, setUnread] = useState(0);
 
   const loadNotifications = useCallback(async () => {
-    const { items, unread } = await fetchNotifications();
-    setNotifications(items);
-    setUnread(unread);
+    const data = await fetchNotifications();
+    if (!data) return;
+    setNotifications(data.items);
+    setUnread(data.unread);
   }, []);
 
   useEffect(() => {

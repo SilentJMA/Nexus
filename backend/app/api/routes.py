@@ -542,7 +542,7 @@ async def list_notifications(
 
     sources = (await db.execute(select(DataSource))).scalars().all()
     for s in sources:
-        ts = s.last_sync_at or s.created_at or now
+        ts = s.last_sync_at or now
         if s.sync_status == SyncStatus.error and prefs["sync_failures"]:
             items.append({
                 "id": f"sync-error-{s.id}",
@@ -575,16 +575,6 @@ async def list_notifications(
                 "created_at": s.last_sync_at,
                 "href": "/sources",
             })
-        if prefs["new_sources"] and s.created_at and now - s.created_at < timedelta(days=7):
-            items.append({
-                "id": f"new-source-{s.id}",
-                "kind": "info",
-                "title": f"New source added: {s.name}",
-                "description": f"A {s.type.value} source was added.",
-                "created_at": s.created_at,
-                "href": "/sources",
-            })
-
     audit_rows = (
         await db.execute(
             select(AuditLog)
@@ -594,13 +584,15 @@ async def list_notifications(
         )
     ).scalars().all()
     for a in audit_rows:
+        if a.action == "create_source" and not prefs["new_sources"]:
+            continue
         items.append({
             "id": f"audit-{a.id}",
             "kind": "info",
             "title": a.action.replace("_", " ").capitalize(),
             "description": (a.details or {}).get("name") or a.resource,
             "created_at": a.created_at or now,
-            "href": "/profile?tab=activity",
+            "href": "/sources" if a.action == "create_source" else "/profile?tab=activity",
         })
 
     items.sort(key=lambda x: x["created_at"], reverse=True)
@@ -687,6 +679,8 @@ async def create_source(
         sync_schedule=body.sync_schedule,
     )
     db.add(source)
+    await db.flush()
+    await _record_audit(db, user.id, "create_source", f"sources/{source.id}", {"name": source.name, "type": source.type.value})
     await db.commit()
     await db.refresh(source)
     return SourceResponse(
