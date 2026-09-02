@@ -64,6 +64,7 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(256), nullable=False)
     role: Mapped[UserRole] = mapped_column(Enum(UserRole, name="user_role"), default=UserRole.member)
     oidc_sub: Mapped[str | None] = mapped_column(String(512), unique=True, nullable=True)
+    preferences: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
 
     api_keys: Mapped[list[ApiKey]] = relationship("ApiKey", back_populates="user")

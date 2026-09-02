@@ -99,7 +99,9 @@ make clean           # Stop services + remove volumes
 | `/api/health` | GET | No | Health check |
 | `/api/query` | POST | Yes | SSE streaming search + synthesis. Body: `query`, `project_ids[]` (empty = all), `conversation_id?` |
 | `/api/conversations` | GET | Yes | List the user's chat conversations |
-| `/api/conversations/{id}` | GET / DELETE | Yes | Fetch a conversation with messages + citations, or delete it |
+| `/api/conversations/{id}` | GET / PATCH / DELETE | Yes | Fetch, rename (`{title}`), or delete a conversation |
+| `/api/me` | GET / PUT | Yes | Current user profile + JSONB `preferences` |
+| `/api/notifications` | GET | Yes | Derived notifications; `POST /api/notifications/read` marks all read |
 | `/api/sources` | GET | Yes | List all data sources |
 | `/api/sources` | POST | Yes | Create a new data source |
 | `/api/projects` | GET | Yes | List all projects |

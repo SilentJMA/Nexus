@@ -12,6 +12,7 @@ import {
   fetchConversations,
   fetchConversation,
   deleteConversation,
+  renameConversation,
   type Citation,
   type ConversationSummary,
 } from "@/lib/api";
@@ -276,6 +277,15 @@ function QueryContent() {
     [conversationId, startNewChat],
   );
 
+  const renameChat = useCallback(async (id: string, title: string) => {
+    setConversations((prev) => prev.map((c) => (c.id === id ? { ...c, title } : c)));
+    try {
+      await renameConversation(id, title);
+    } finally {
+      refreshConversations();
+    }
+  }, [refreshConversations]);
+
   const executeQuery = useCallback(
     async (query: string) => {
       if (query === "__retry__") query = lastQueryRef.current;
@@ -333,6 +343,7 @@ function QueryContent() {
           onSelect={openConversation}
           onNew={startNewChat}
           onDelete={removeConversation}
+          onRename={renameChat}
         />
       </aside>
 

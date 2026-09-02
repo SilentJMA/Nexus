@@ -42,7 +42,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     # Search pipeline requires a session per request, but we keep a reference
     # to the factory so routes can create pipelines on demand
-    app.state.search_pipeline_factory = lambda db: SearchPipeline(db, registry, settings.search)
+    app.state.search_pipeline_factory = lambda db: SearchPipeline(
+        db, registry, settings.search, session_factory=session_factory,
+    )
 
     # Create a default pipeline with a placeholder session for the /query route
     # (the middleware below will inject the real per-request session)

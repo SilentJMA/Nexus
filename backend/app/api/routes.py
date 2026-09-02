@@ -251,13 +251,6 @@ async def query(
         yield _sse_event("status", {"stage": "planning"})
 
         tools = body.tools
-        if not tools:
-            from app.search.planner import plan_query
-            try:
-                planner_provider = request.app.state.provider_registry.get_distill_provider()
-                tools = await plan_query(body.query, planner_provider, None)
-            except Exception:
-                tools = None
         yield _sse_event("status", {"stage": "searching", "tools": tools or []})
 
         results = await pipeline.search(
@@ -277,6 +270,15 @@ async def query(
             for r in results[: body.max_results]
         ]
         yield _sse_event("evidence", {"items": evidence})
+
+        try:
+            await _record_audit(
+                db, user.id, "query", f"conversations/{conversation_id}",
+                {"query": body.query, "project_ids": body.project_ids, "results": len(evidence)},
+            )
+            await db.commit()
+        except Exception:
+            logger.exception("Failed to record query audit entry")
 
         yield _sse_event("status", {"stage": "synthesizing"})
 
@@ -422,6 +424,206 @@ async def get_conversation(
             for m in msgs
         ],
     )
+
+
+class ConversationRenameRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=256)
+
+
+@router.patch("/conversations/{conversation_id}")
+async def rename_conversation(
+    conversation_id: UUID,
+    body: ConversationRenameRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> ConversationSummary:
+    db: AsyncSession = request.state.db
+    result = await db.execute(
+        select(Conversation).where(Conversation.id == conversation_id, Conversation.user_id == user.id)
+    )
+    conv = result.scalar_one_or_none()
+    if conv is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    conv.title = body.title.strip()
+    await db.commit()
+    count = await db.scalar(
+        select(func.count(ConversationMessage.id)).where(ConversationMessage.conversation_id == conv.id)
+    )
+    return _conversation_summary(conv, count or 0)
+
+
+# ---------------------------------------------------------------------------
+# Current user
+# ---------------------------------------------------------------------------
+
+class MeResponse(BaseModel):
+    id: str
+    email: str
+    name: str
+    role: str
+    created_at: str
+    preferences: dict[str, Any]
+
+
+class MeUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=256)
+    preferences: dict[str, Any] | None = None
+
+
+def _me_response(user: User) -> MeResponse:
+    return MeResponse(
+        id=str(user.id),
+        email=user.email,
+        name=user.name,
+        role=user.role.value if hasattr(user.role, "value") else str(user.role),
+        created_at=user.created_at.isoformat() if user.created_at else "",
+        preferences=dict(user.preferences or {}),
+    )
+
+
+@router.get("/me")
+async def get_me(user: User = Depends(get_current_user)) -> MeResponse:
+    return _me_response(user)
+
+
+@router.put("/me")
+async def update_me(
+    body: MeUpdateRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> MeResponse:
+    db: AsyncSession = request.state.db
+    values: dict[str, Any] = {}
+    if body.name is not None:
+        values["name"] = body.name.strip()
+    if body.preferences is not None:
+        values["preferences"] = {**(user.preferences or {}), **body.preferences}
+    if values:
+        await db.execute(update(User).where(User.id == user.id).values(**values))
+        await db.commit()
+        await db.refresh(user)
+    return _me_response(user)
+
+
+# ---------------------------------------------------------------------------
+# Notifications (derived from source health + audit log)
+# ---------------------------------------------------------------------------
+
+DEFAULT_NOTIFICATION_PREFS: dict[str, bool] = {
+    "sync_failures": True,
+    "stale_sources": True,
+    "new_sources": False,
+    "rate_limits": True,
+    "weekly_report": True,
+}
+
+STALE_AFTER_HOURS = 24
+
+
+def _notification_prefs(user: User) -> dict[str, bool]:
+    prefs = (user.preferences or {}).get("notifications") or {}
+    return {**DEFAULT_NOTIFICATION_PREFS, **{k: bool(v) for k, v in prefs.items()}}
+
+
+@router.get("/notifications")
+async def list_notifications(
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    from datetime import datetime, timedelta, timezone
+
+    db: AsyncSession = request.state.db
+    prefs = _notification_prefs(user)
+    now = datetime.now(timezone.utc)
+    read_at_raw = (user.preferences or {}).get("notifications_read_at")
+    read_at = datetime.fromisoformat(read_at_raw) if read_at_raw else None
+
+    items: list[dict[str, Any]] = []
+
+    sources = (await db.execute(select(DataSource))).scalars().all()
+    for s in sources:
+        ts = s.last_sync_at or s.created_at or now
+        if s.sync_status == SyncStatus.error and prefs["sync_failures"]:
+            items.append({
+                "id": f"sync-error-{s.id}",
+                "kind": "error",
+                "title": f"Sync failed: {s.name}",
+                "description": (s.last_error or "The last sync attempt returned an error.")[:160],
+                "created_at": ts,
+                "href": "/sources",
+            })
+        elif (
+            prefs["stale_sources"]
+            and s.sync_schedule
+            and s.last_sync_at
+            and now - s.last_sync_at > timedelta(hours=STALE_AFTER_HOURS)
+        ):
+            items.append({
+                "id": f"stale-{s.id}",
+                "kind": "warning",
+                "title": f"{s.name} hasn't synced recently",
+                "description": f"Last successful sync was {int((now - s.last_sync_at).total_seconds() // 3600)}h ago.",
+                "created_at": ts,
+                "href": "/sources",
+            })
+        elif s.last_sync_at and now - s.last_sync_at < timedelta(days=7) and s.sync_status == SyncStatus.idle:
+            items.append({
+                "id": f"sync-ok-{s.id}-{int(s.last_sync_at.timestamp())}",
+                "kind": "success",
+                "title": f"Sync completed: {s.name}",
+                "description": f"{s.name} is up to date.",
+                "created_at": s.last_sync_at,
+                "href": "/sources",
+            })
+        if prefs["new_sources"] and s.created_at and now - s.created_at < timedelta(days=7):
+            items.append({
+                "id": f"new-source-{s.id}",
+                "kind": "info",
+                "title": f"New source added: {s.name}",
+                "description": f"A {s.type.value} source was added.",
+                "created_at": s.created_at,
+                "href": "/sources",
+            })
+
+    audit_rows = (
+        await db.execute(
+            select(AuditLog)
+            .where(AuditLog.user_id == user.id, AuditLog.action != "query")
+            .order_by(AuditLog.created_at.desc())
+            .limit(10)
+        )
+    ).scalars().all()
+    for a in audit_rows:
+        items.append({
+            "id": f"audit-{a.id}",
+            "kind": "info",
+            "title": a.action.replace("_", " ").capitalize(),
+            "description": (a.details or {}).get("name") or a.resource,
+            "created_at": a.created_at or now,
+            "href": "/profile?tab=activity",
+        })
+
+    items.sort(key=lambda x: x["created_at"], reverse=True)
+    items = items[:20]
+    for it in items:
+        created = it["created_at"]
+        it["read"] = bool(read_at and created <= read_at)
+        it["created_at"] = created.isoformat()
+
+    return {"items": items, "unread": sum(1 for it in items if not it["read"])}
+
+
+@router.post("/notifications/read", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+async def mark_notifications_read(
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> None:
+    from datetime import datetime, timezone
+
+    db: AsyncSession = request.state.db
+    prefs = {**(user.preferences or {}), "notifications_read_at": datetime.now(timezone.utc).isoformat()}
+    await db.execute(update(User).where(User.id == user.id).values(preferences=prefs))
+    await db.commit()
 
 
 @router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
@@ -1153,8 +1355,8 @@ async def get_settings(
             "oidc_audience": settings.auth.oidc_audience or "not configured",
         },
         notifications={
-            "enabled": False,
-            "note": "Notification settings are read-only — edit config.yaml to change",
+            "prefs": _notification_prefs(user),
+            "note": "Notification preferences are saved per user.",
         },
     )
 
@@ -1163,6 +1365,7 @@ class SettingsUpdateRequest(BaseModel):
     providers: dict[str, Any] | None = None
     search: dict[str, Any] | None = None
     server: dict[str, Any] | None = None
+    notifications: dict[str, bool] | None = None
 
 
 @router.put("/settings")
@@ -1175,6 +1378,16 @@ async def update_settings(
     import os
     from app.config import load_settings
     from app.providers.registry import ProviderRegistry
+
+    if body.notifications is not None:
+        db: AsyncSession = request.state.db
+        prefs = {**(user.preferences or {}), "notifications": {k: bool(v) for k, v in body.notifications.items()}}
+        await db.execute(update(User).where(User.id == user.id).values(preferences=prefs))
+        await db.commit()
+        await db.refresh(user)
+
+    if not (body.providers or body.search or body.server):
+        return await get_settings(request, user)
 
     config_path = Path(os.environ.get("DK_CONFIG_PATH", "../config.yaml")).resolve()
     if not config_path.exists():
@@ -1229,9 +1442,10 @@ async def update_settings(
     new_registry = ProviderRegistry(new_settings.providers)
     old_registry = request.app.state.provider_registry
     request.app.state.provider_registry = new_registry
+    session_factory = request.app.state.session_factory
     request.app.state.search_pipeline_factory = lambda db: __import__(
         "app.search.pipeline", fromlist=["SearchPipeline"]
-    ).SearchPipeline(db, new_registry, new_settings.search)
+    ).SearchPipeline(db, new_registry, new_settings.search, session_factory=session_factory)
     await old_registry.close()
 
     return await get_settings(request, user)

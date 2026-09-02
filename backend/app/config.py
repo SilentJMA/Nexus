@@ -72,6 +72,8 @@ class SearchConfig(BaseModel):
         "vector": 1.0, "fulltext": 1.0, "code": 1.0,
     })
     rerank_top_n: int = 10
+    rerank_enabled: bool = True
+    rerank_timeout_s: float = 4.0
     max_results_per_source: int = 3
     context_expansion_chunks: int = 2
     age_decay: AgeDecayConfig = Field(default_factory=AgeDecayConfig)

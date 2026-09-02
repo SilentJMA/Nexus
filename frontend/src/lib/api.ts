@@ -512,6 +512,7 @@ export async function updateSettings(body: {
   providers?: Record<string, any>;
   search?: Record<string, any>;
   server?: Record<string, any>;
+  notifications?: Record<string, boolean>;
 }): Promise<AppSettings> {
   const res = await fetch(`${API_BASE}/api/settings`, {
     method: "PUT",
@@ -590,6 +591,87 @@ export async function fetchConversation(id: string): Promise<ConversationDetail 
   } catch {
     return null;
   }
+}
+
+export async function renameConversation(id: string, title: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/conversations/${id}`, {
+    method: "PATCH",
+    headers: apiHeaders(),
+    body: JSON.stringify({ title }),
+  });
+  if (!res.ok) throw new Error("Failed to rename conversation");
+}
+
+// ---------------------------------------------------------------------------
+// Current user
+// ---------------------------------------------------------------------------
+
+export interface UserPreferences {
+  timezone?: string;
+  default_project_id?: string;
+  results_per_query?: number;
+  notifications?: Record<string, boolean>;
+  notifications_read_at?: string;
+}
+
+export interface CurrentUser {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  created_at: string;
+  preferences: UserPreferences;
+}
+
+export async function fetchMe(): Promise<CurrentUser | null> {
+  try {
+    const res = await fetch(`${API_BASE}/api/me`, { headers: apiHeaders() });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function updateMe(body: { name?: string; preferences?: UserPreferences }): Promise<CurrentUser> {
+  const res = await fetch(`${API_BASE}/api/me`, {
+    method: "PUT",
+    headers: apiHeaders(),
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Failed to save profile" }));
+    throw new Error(err.detail || "Failed to save profile");
+  }
+  return await res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Notifications
+// ---------------------------------------------------------------------------
+
+export interface Notification {
+  id: string;
+  kind: "info" | "success" | "warning" | "error";
+  title: string;
+  description: string;
+  created_at: string;
+  read: boolean;
+  href?: string;
+}
+
+export async function fetchNotifications(): Promise<{ items: Notification[]; unread: number }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/notifications`, { headers: apiHeaders() });
+    if (!res.ok) return { items: [], unread: 0 };
+    return await res.json();
+  } catch {
+    return { items: [], unread: 0 };
+  }
+}
+
+export async function markNotificationsRead(): Promise<void> {
+  await fetch(`${API_BASE}/api/notifications/read`, { method: "POST", headers: apiHeaders() }).catch(() => undefined);
 }
 
 export async function deleteConversation(id: string): Promise<void> {

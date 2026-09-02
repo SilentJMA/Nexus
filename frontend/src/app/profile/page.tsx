@@ -7,6 +7,10 @@ import {
   createApiKey,
   revokeApiKey,
   fetchAuditLog,
+  fetchMe,
+  updateMe,
+  fetchProjects,
+  type CurrentUser,
   type ApiKeyInfo,
   type ApiKeyCreateResult,
   type AuditLogEntry,
@@ -61,6 +65,39 @@ function ProfileContent() {
   const paramTab = validTabs.includes(tabParam as Tab) ? (tabParam as Tab) : "profile";
   const [activeTab, setActiveTab] = useState<Tab>(paramTab);
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  // Profile state
+  const [me, setMe] = useState<CurrentUser | null>(null);
+  const [name, setName] = useState("");
+  const [timezone, setTimezone] = useState("Europe/Berlin");
+  const [defaultProject, setDefaultProject] = useState("");
+  const [resultsPerQuery, setResultsPerQuery] = useState(10);
+  const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
+
+  useEffect(() => {
+    fetchMe().then((u) => {
+      if (!u) return;
+      setMe(u);
+      setName(u.name);
+      setTimezone(u.preferences.timezone || "Europe/Berlin");
+      setDefaultProject(u.preferences.default_project_id || "");
+      setResultsPerQuery(u.preferences.results_per_query || 10);
+    });
+    fetchProjects().then((p) => setProjects(p.map((x) => ({ id: x.id, name: x.name })))).catch(() => undefined);
+  }, []);
+
+  const initials = (me?.name || "U")
+    .split(/\s+/)
+    .map((w) => w[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+  const memberSince = me?.created_at
+    ? new Date(me.created_at).toLocaleDateString(undefined, { month: "short", year: "numeric" })
+    : "";
+  const roleLabel = me ? me.role.charAt(0).toUpperCase() + me.role.slice(1) : "";
 
   // API Keys state
   const [apiKeys, setApiKeys] = useState<ApiKeyInfo[]>([]);
@@ -96,9 +133,26 @@ function ProfileContent() {
     if (activeTab === "activity") loadActivity();
   }, [activeTab, loadApiKeys, loadActivity]);
 
-  const handleSave = () => {
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+  const handleSave = async () => {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const updated = await updateMe({
+        name: name.trim() || undefined,
+        preferences: {
+          timezone,
+          default_project_id: defaultProject || undefined,
+          results_per_query: resultsPerQuery,
+        },
+      });
+      setMe(updated);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Failed to save profile");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleCreateKey = async () => {
@@ -134,16 +188,18 @@ function ProfileContent() {
       {/* Profile header */}
       <div className="flex items-center gap-5 rounded-xl border border-border bg-card p-6">
         <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-primary text-2xl font-bold text-primary-foreground">
-          AU
+          {initials}
         </div>
         <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-semibold tracking-tight text-card-foreground">Admin User</h1>
-          <p className="text-2sm text-muted-foreground">admin@nexuskb.io</p>
+          <h1 className="text-xl font-semibold tracking-tight text-card-foreground">{me?.name || "…"}</h1>
+          <p className="text-2sm text-muted-foreground">{me?.email || ""}</p>
           <div className="mt-2 flex items-center gap-3">
-            <span className="inline-flex items-center rounded-md bg-primary/10 px-2.5 py-1 text-2xs font-medium text-primary">
-              Admin
-            </span>
-            <span className="text-2xs text-muted-foreground">Member since Aug 2024</span>
+            {roleLabel && (
+              <span className="inline-flex items-center rounded-md bg-primary/10 px-2.5 py-1 text-2xs font-medium text-primary">
+                {roleLabel}
+              </span>
+            )}
+            {memberSince && <span className="text-2xs text-muted-foreground">Member since {memberSince}</span>}
           </div>
         </div>
       </div>
@@ -176,23 +232,23 @@ function ProfileContent() {
             <div className="space-y-5 px-6 py-5">
               <div className="grid gap-1.5 sm:grid-cols-[200px_1fr] sm:items-center">
                 <label className="text-2sm font-medium text-card-foreground">Full Name</label>
-                <input type="text" defaultValue="Admin User" className="form-input" />
+                <input type="text" value={name} onChange={(e) => setName(e.target.value)} className="form-input" />
               </div>
               <div className="grid gap-1.5 sm:grid-cols-[200px_1fr] sm:items-center">
                 <label className="text-2sm font-medium text-card-foreground">Email</label>
-                <input type="email" defaultValue="admin@nexuskb.io" className="form-input" />
+                <input type="email" value={me?.email || ""} readOnly disabled className="form-input opacity-70" title="Email is managed by your identity provider" />
               </div>
               <div className="grid gap-1.5 sm:grid-cols-[200px_1fr] sm:items-center">
                 <label className="text-2sm font-medium text-card-foreground">Role</label>
                 <div className="flex h-10 items-center">
                   <span className="inline-flex items-center rounded-md bg-primary/10 px-2.5 py-1 text-2xs font-medium text-primary">
-                    Admin
+                    {roleLabel || "—"}
                   </span>
                 </div>
               </div>
               <div className="grid gap-1.5 sm:grid-cols-[200px_1fr] sm:items-center">
                 <label className="text-2sm font-medium text-card-foreground">Timezone</label>
-                <select defaultValue="America/Los_Angeles" className="form-input">
+                <select value={timezone} onChange={(e) => setTimezone(e.target.value)} className="form-input">
                   <option value="America/New_York">Eastern (UTC-5)</option>
                   <option value="America/Chicago">Central (UTC-6)</option>
                   <option value="America/Denver">Mountain (UTC-7)</option>
@@ -213,29 +269,31 @@ function ProfileContent() {
             <div className="space-y-5 px-6 py-5">
               <div className="grid gap-1.5 sm:grid-cols-[200px_1fr] sm:items-center">
                 <label className="text-2sm font-medium text-card-foreground">Default Project</label>
-                <select defaultValue="proj-1" className="form-input">
-                  <option value="proj-1">Backend API</option>
-                  <option value="proj-2">HR Docs</option>
-                  <option value="proj-3">DevOps</option>
-                  <option value="proj-4">Engineering Wiki</option>
+                <select value={defaultProject} onChange={(e) => setDefaultProject(e.target.value)} className="form-input">
+                  <option value="">All projects</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
                 </select>
               </div>
               <div className="grid gap-1.5 sm:grid-cols-[200px_1fr] sm:items-center">
                 <label className="text-2sm font-medium text-card-foreground">Results Per Query</label>
-                <select defaultValue="10" className="form-input">
-                  <option value="5">5</option>
-                  <option value="10">10</option>
-                  <option value="20">20</option>
-                  <option value="50">50</option>
+                <select value={resultsPerQuery} onChange={(e) => setResultsPerQuery(Number(e.target.value))} className="form-input">
+                  <option value={5}>5</option>
+                  <option value={10}>10</option>
+                  <option value={20}>20</option>
+                  <option value={50}>50</option>
                 </select>
               </div>
             </div>
           </div>
 
-          <div className="flex justify-end">
+          <div className="flex items-center justify-end gap-3">
+            {saveError && <p className="text-2sm text-destructive">{saveError}</p>}
             <button
               onClick={handleSave}
-              className={`inline-flex items-center gap-2 rounded-lg px-6 py-2.5 text-2sm font-medium text-primary-foreground shadow-lg transition-all ${
+              disabled={saving || !me}
+              className={`inline-flex items-center gap-2 rounded-lg px-6 py-2.5 text-2sm font-medium text-primary-foreground shadow-lg transition-all disabled:opacity-60 ${
                 saved ? "bg-success" : "bg-primary hover:opacity-90"
               }`}
             >
@@ -246,6 +304,8 @@ function ProfileContent() {
                   </svg>
                   Saved
                 </>
+              ) : saving ? (
+                "Saving…"
               ) : (
                 "Save Changes"
               )}

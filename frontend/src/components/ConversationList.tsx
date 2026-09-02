@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type { ConversationSummary } from "@/lib/api";
 
 interface ConversationListProps {
@@ -8,6 +9,7 @@ interface ConversationListProps {
   onSelect: (id: string) => void;
   onNew: () => void;
   onDelete: (id: string) => void;
+  onRename: (id: string, title: string) => void;
 }
 
 function groupLabel(iso: string): string {
@@ -21,7 +23,19 @@ function groupLabel(iso: string): string {
   return "Older";
 }
 
-export default function ConversationList({ conversations, activeId, onSelect, onNew, onDelete }: ConversationListProps) {
+export default function ConversationList({ conversations, activeId, onSelect, onNew, onDelete, onRename }: ConversationListProps) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+
+  const beginEdit = (c: ConversationSummary) => {
+    setEditingId(c.id);
+    setDraft(c.title);
+  };
+  const commitEdit = () => {
+    if (editingId && draft.trim()) onRename(editingId, draft.trim());
+    setEditingId(null);
+  };
+
   const groups: { label: string; items: ConversationSummary[] }[] = [];
   for (const c of conversations) {
     const label = groupLabel(c.updated_at || c.created_at);
@@ -56,11 +70,30 @@ export default function ConversationList({ conversations, activeId, onSelect, on
             <ul className="space-y-0.5">
               {g.items.map((c) => {
                 const active = c.id === activeId;
+                if (editingId === c.id) {
+                  return (
+                    <li key={c.id} className="px-1 py-1">
+                      <input
+                        autoFocus
+                        value={draft}
+                        onChange={(e) => setDraft(e.target.value)}
+                        onBlur={commitEdit}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") commitEdit();
+                          if (e.key === "Escape") setEditingId(null);
+                        }}
+                        className="w-full rounded-md border border-primary bg-background px-2 py-1.5 text-2sm text-foreground focus:outline-none"
+                      />
+                    </li>
+                  );
+                }
                 return (
                   <li key={c.id} className="group relative">
                     <button
                       onClick={() => onSelect(c.id)}
-                      className={`w-full rounded-lg px-2.5 py-2 pr-8 text-left text-2sm transition-colors ${
+                      onDoubleClick={() => beginEdit(c)}
+                      title="Double-click to rename"
+                      className={`w-full rounded-lg px-2.5 py-2 pr-14 text-left text-2sm transition-colors ${
                         active ? "bg-primary/10 font-medium text-primary" : "text-foreground hover:bg-secondary"
                       }`}
                     >
@@ -68,6 +101,18 @@ export default function ConversationList({ conversations, activeId, onSelect, on
                       <span className="block text-2xs text-muted-foreground">
                         {Math.ceil(c.message_count / 2)} {c.message_count > 2 ? "questions" : "question"}
                       </span>
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        beginEdit(c);
+                      }}
+                      title="Rename conversation"
+                      className="absolute right-7 top-2 hidden rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground group-hover:block"
+                    >
+                      <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L6.832 19.82a4.5 4.5 0 0 1-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 0 1 1.13-1.897L16.863 4.487Zm0 0L19.5 7.125" />
+                      </svg>
                     </button>
                     <button
                       onClick={(e) => {

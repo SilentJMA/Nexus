@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +19,7 @@ from app.providers.registry import ProviderRegistry
 logger = logging.getLogger(__name__)
 
 TOP_K = 20
+MIN_RESULTS_FOR_RERANK = 5
 
 
 @dataclass
@@ -49,10 +52,13 @@ class SearchPipeline:
         db: AsyncSession,
         registry: ProviderRegistry,
         search_config: SearchConfig | None = None,
+        session_factory: Callable[[], AsyncSession] | None = None,
     ) -> None:
         self._db = db
         self._registry = registry
         self._config = search_config or SearchConfig()
+        self._session_factory = session_factory
+        self._embed_cache: dict[str, list[float]] = {}
 
     async def search(
         self,
@@ -69,54 +75,105 @@ class SearchPipeline:
             "wiki_vector": self._wiki_vector_search,
         }
 
-        active = tools if tools else list(available_retrievers.keys())
-        all_results: list[tuple[str, list[EvidenceRow]]] = []
+        t0 = time.perf_counter()
+        pids = project_ids or []
+        source_types = await self._available_source_types(pids)
+        active = tools if tools else self._plan(source_types)
+        active = [n for n in active if n in available_retrievers]
 
-        for name in active:
-            retriever = available_retrievers.get(name)
-            if retriever is not None:
-                try:
-                    results = await retriever(query, project_ids or [])
-                    all_results.append((name, results))
-                except Exception as exc:
-                    logger.exception("Retriever %s failed: %s", name, exc)
+        # Embed once up front so concurrent retrievers share the vector.
+        if any(n in ("vector", "code", "thread_summary", "wiki_vector") for n in active):
+            await self._embed_query(query)
+        t_embed = time.perf_counter()
 
+        async def run(name: str) -> tuple[str, list[EvidenceRow]]:
+            fn = available_retrievers[name]
+            try:
+                if self._session_factory is not None:
+                    async with self._session_factory() as db:
+                        return name, await fn(query, pids, db)
+                return name, await fn(query, pids, self._db)
+            except Exception as exc:
+                logger.exception("Retriever %s failed: %s", name, exc)
+                return name, []
+
+        if self._session_factory is not None:
+            all_results = list(await asyncio.gather(*(run(n) for n in active)))
+        else:
+            all_results = [await run(n) for n in active]
+
+        t_retrieve = time.perf_counter()
         fused = self._rrf_fusion(all_results)
-
         self._apply_age_decay(fused)
-
         fused = self._enforce_source_diversity(fused)
 
         rerank_n = self._config.rerank_top_n
-        if fused:
+        if self._config.rerank_enabled and len(fused) >= MIN_RESULTS_FOR_RERANK:
             top = fused[:rerank_n]
             rest = fused[rerank_n:]
-            top = await self._rerank(query, top)
+            try:
+                top = await asyncio.wait_for(self._rerank(query, top), timeout=self._config.rerank_timeout_s)
+            except Exception as exc:
+                logger.warning("Rerank skipped (%s); keeping fusion order", exc)
             fused = top + rest
 
+        t_rerank = time.perf_counter()
         if self._config.context_expansion_chunks > 0:
             fused = await self._expand_context(fused)
+        t_end = time.perf_counter()
+        logger.info(
+            "search timings: embed=%.2fs retrieve=%.2fs rerank=%.2fs expand=%.2fs total=%.2fs tools=%s results=%d",
+            t_embed - t0, t_retrieve - t_embed, t_rerank - t_retrieve, t_end - t_rerank, t_end - t0, active, len(fused),
+        )
 
         return fused
+
+    async def _available_source_types(self, project_ids: list[str]) -> set[str]:
+        result = await self._db.execute(
+            text("""
+                SELECT DISTINCT ds.type::text AS t
+                FROM data_sources ds
+                JOIN project_sources ps ON ps.source_id = ds.id
+                WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
+            """),
+            {"project_ids": project_ids, "no_filter": not project_ids},
+        )
+        return {row[0] for row in result.fetchall()}
+
+    @staticmethod
+    def _plan(source_types: set[str]) -> list[str]:
+        """Pick retrievers based on which source types actually exist in scope."""
+        tools = ["vector", "fulltext"]
+        if "code" in source_types:
+            tools.append("code")
+        if "slack" in source_types:
+            tools.extend(["slack_fts", "thread_summary"])
+        if "wiki" in source_types:
+            tools.append("wiki_vector")
+        return tools
 
     # ------------------------------------------------------------------
     # Embedding helper
     # ------------------------------------------------------------------
 
     async def _embed_query(self, query: str) -> list[float]:
+        cached = self._embed_cache.get(query)
+        if cached is not None:
+            return cached
         provider = self._registry.get_embed_provider()
         embeddings = await provider.embed([query])
+        self._embed_cache[query] = embeddings[0]
         return embeddings[0]
 
     # ------------------------------------------------------------------
     # Retrievers
     # ------------------------------------------------------------------
 
-    async def _vector_search(self, query: str, project_ids: list[str]) -> list[EvidenceRow]:
+    async def _vector_search(self, query: str, project_ids: list[str], db: AsyncSession) -> list[EvidenceRow]:
         query_embedding = await self._embed_query(query)
         embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
 
-        result = await self._db.execute(
+        result = await db.execute(
             text("""
                 SELECT
                     eu.content,
@@ -154,8 +211,8 @@ class SearchPipeline:
             for row in rows
         ]
 
-    async def _fulltext_search(self, query: str, project_ids: list[str]) -> list[EvidenceRow]:
-        result = await self._db.execute(
+    async def _fulltext_search(self, query: str, project_ids: list[str], db: AsyncSession) -> list[EvidenceRow]:
+        result = await db.execute(
             text("""
                 WITH query_idf AS (
                     SELECT
@@ -217,11 +274,11 @@ class SearchPipeline:
             for row in rows
         ]
 
-    async def _code_search(self, query: str, project_ids: list[str]) -> list[EvidenceRow]:
+    async def _code_search(self, query: str, project_ids: list[str], db: AsyncSession) -> list[EvidenceRow]:
         query_embedding = await self._embed_query(query)
         embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
 
-        result = await self._db.execute(
+        result = await db.execute(
             text("""
                 SELECT
                     ce.content,
@@ -258,12 +315,12 @@ class SearchPipeline:
             for row in rows
         ]
 
-    async def _thread_summary_search(self, query: str, project_ids: list[str]) -> list[EvidenceRow]:
+    async def _thread_summary_search(self, query: str, project_ids: list[str], db: AsyncSession) -> list[EvidenceRow]:
         """Search over distilled Slack thread summaries stored in raw_summary."""
         query_embedding = await self._embed_query(query)
         embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
 
-        result = await self._db.execute(
+        result = await db.execute(
             text("""
                 SELECT
                     se.content,
@@ -302,9 +359,9 @@ class SearchPipeline:
             for row in rows
         ]
 
-    async def _slack_fts_search(self, query: str, project_ids: list[str]) -> list[EvidenceRow]:
+    async def _slack_fts_search(self, query: str, project_ids: list[str], db: AsyncSession) -> list[EvidenceRow]:
         """Slack-specific full-text search optimized for message content."""
-        result = await self._db.execute(
+        result = await db.execute(
             text("""
                 SELECT
                     se.content,
@@ -345,12 +402,12 @@ class SearchPipeline:
             for row in rows
         ]
 
-    async def _wiki_vector_search(self, query: str, project_ids: list[str]) -> list[EvidenceRow]:
+    async def _wiki_vector_search(self, query: str, project_ids: list[str], db: AsyncSession) -> list[EvidenceRow]:
         """Vector search scoped to wiki_embeddings table."""
         query_embedding = await self._embed_query(query)
         embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
 
-        result = await self._db.execute(
+        result = await db.execute(
             text("""
                 SELECT
                     we.content,

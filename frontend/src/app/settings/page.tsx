@@ -34,9 +34,16 @@ export default function SettingsPage() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const [notifPrefs, setNotifPrefs] = useState<Record<string, boolean>>({});
+  const [authToggles, setAuthToggles] = useState({ allow_api_keys: true, require_project_scope: false });
+  const setNotifPref = (key: string, value: boolean) => setNotifPrefs((p) => ({ ...p, [key]: value }));
+
   useEffect(() => {
     fetchSettings()
-      .then((data) => setSettings(data))
+      .then((data) => {
+        setSettings(data);
+        if (data?.notifications?.prefs) setNotifPrefs(data.notifications.prefs);
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -95,9 +102,16 @@ export default function SettingsPage() {
         };
       }
 
+      if (activeTab === "notifications") {
+        payload.notifications = notifPrefs;
+      }
+
       await updateSettings(payload);
       const refreshed = await fetchSettings();
-      if (refreshed) setSettings(refreshed);
+      if (refreshed) {
+        setSettings(refreshed);
+        if (refreshed.notifications?.prefs) setNotifPrefs(refreshed.notifications.prefs);
+      }
 
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
@@ -341,8 +355,8 @@ export default function SettingsPage() {
           </SettingsCard>
 
           <SettingsCard title="API Key Settings" description="Configure API key authentication">
-            <ToggleField label="Allow API Key Authentication" description="Users can create API keys for programmatic access" defaultChecked={true} />
-            <ToggleField label="Require Project Scope" description="API keys must be scoped to a specific project" defaultChecked={false} />
+            <ToggleField label="Allow API Key Authentication" description="Users can create API keys for programmatic access" checked={authToggles.allow_api_keys} onChange={(v) => setAuthToggles((t) => ({ ...t, allow_api_keys: v }))} />
+            <ToggleField label="Require Project Scope" description="API keys must be scoped to a specific project" checked={authToggles.require_project_scope} onChange={(v) => setAuthToggles((t) => ({ ...t, require_project_scope: v }))} />
           </SettingsCard>
         </div>
       )}
@@ -351,14 +365,14 @@ export default function SettingsPage() {
       {activeTab === "notifications" && !loading && (
         <div className="space-y-6">
           <SettingsCard title="Sync Notifications" description="Alerts for data source sync issues">
-            <ToggleField label="Sync Failure Alerts" description="Notify admins when a source sync fails" defaultChecked={true} />
-            <ToggleField label="Stale Source Warnings" description="Alert when a source hasn't synced in over 24 hours" defaultChecked={true} />
-            <ToggleField label="New Source Notifications" description="Notify when a new data source is added" defaultChecked={false} />
+            <ToggleField label="Sync Failure Alerts" description="Notify when a source sync fails" checked={notifPrefs.sync_failures ?? true} onChange={(v) => setNotifPref("sync_failures", v)} />
+            <ToggleField label="Stale Source Warnings" description="Alert when a scheduled source hasn't synced in over 24 hours" checked={notifPrefs.stale_sources ?? true} onChange={(v) => setNotifPref("stale_sources", v)} />
+            <ToggleField label="New Source Notifications" description="Notify when a new data source is added" checked={notifPrefs.new_sources ?? false} onChange={(v) => setNotifPref("new_sources", v)} />
           </SettingsCard>
 
           <SettingsCard title="Usage Notifications" description="Alerts for system usage">
-            <ToggleField label="Rate Limit Warnings" description="Alert when users approach rate limits" defaultChecked={true} />
-            <ToggleField label="Weekly Usage Report" description="Send a weekly summary of queries and usage" defaultChecked={true} />
+            <ToggleField label="Rate Limit Warnings" description="Alert when you approach rate limits" checked={notifPrefs.rate_limits ?? true} onChange={(v) => setNotifPref("rate_limits", v)} />
+            <ToggleField label="Weekly Usage Report" description="Include a weekly summary of queries and usage" checked={notifPrefs.weekly_report ?? true} onChange={(v) => setNotifPref("weekly_report", v)} />
           </SettingsCard>
         </div>
       )}
@@ -414,8 +428,17 @@ function FormField({ label, children }: { label: string; children: React.ReactNo
   );
 }
 
-function ToggleField({ label, description, defaultChecked }: { label: string; description: string; defaultChecked: boolean }) {
-  const [checked, setChecked] = useState(defaultChecked);
+function ToggleField({
+  label,
+  description,
+  checked,
+  onChange,
+}: {
+  label: string;
+  description: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+}) {
   return (
     <div className="flex items-center justify-between gap-4">
       <div>
@@ -423,7 +446,10 @@ function ToggleField({ label, description, defaultChecked }: { label: string; de
         <p className="text-2xs text-muted-foreground">{description}</p>
       </div>
       <button
-        onClick={() => setChecked(!checked)}
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
         className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
           checked ? "bg-primary" : "bg-secondary"
         }`}
