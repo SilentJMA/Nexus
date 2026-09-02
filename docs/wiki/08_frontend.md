@@ -29,13 +29,13 @@ DieKG's frontend is built with Next.js 15 using the App Router. All pages are cl
 
 | Route | File | Description |
 |-------|------|-------------|
-| `/` | `page.tsx` | **Dashboard** — 4 stats cards (documents, sources, queries, response time), recent queries list, source health overview |
-| `/query` | `query/page.tsx` | **Knowledge Base** — Chat interface with conversation history, SSE streaming answers with inline markdown, status indicators (planning/searching/synthesizing), citation side panel |
-| `/sources` | `sources/page.tsx` | **Data Sources** — Metronic-style table with sortable headers, search/filter bar, checkbox selection, 3-dot action menus, pill status badges. Add Source modal with project assignment and file upload dropzone |
+| `/` | `page.tsx` | **Dashboard** — greeting + ask box, failing-source banner, stat cards (7-day questions with sparkline, documents, source health, projects), 7-day activity chart with most-asked questions, recent conversations, sources table with coverage and one-click sync (auto-refreshes) |
+| `/query` | `query/page.tsx` | **Knowledge Base** — persisted chat history sidebar (`ConversationList`: open, rename, delete), multi-project scope (`MultiProjectSelector`), GFM Markdown answers with numbered citation chips (`MarkdownMessage`), SSE status indicators, copy/retry, citation side panel. Deep links: `?q=<question>` asks, `?c=<conversation id>` opens |
+| `/sources` | `sources/page.tsx` | **Data Sources** — Metronic-style table with sortable headers, search/filter bar, checkbox selection, 3-dot action menus (sync/edit/delete), pill status badges. Add Source modal with project assignment and file upload dropzone |
 | `/projects` | `projects/page.tsx` | **Projects** — Card grid showing project name, description, member count, source count with create/edit modals |
-| `/analytics` | `analytics/page.tsx` | **Analytics** — Query volume, response times, and source usage metrics |
-| `/settings` | `settings/page.tsx` | **Settings** — 5 tabs: General, LLM Providers, Search, Auth, Notifications |
-| `/profile` | `profile/page.tsx` | **Profile** — 3 tabs: Personal Info, API Keys, Activity. Supports `?tab=api-keys` deep linking |
+| `/analytics` | `analytics/page.tsx` | **Analytics** — Query volume, top queries and source usage from `audit_log` (7/30/90-day ranges) |
+| `/settings` | `settings/page.tsx` | **Settings** — controlled form with side navigation (General, LLM Providers, Search, Authentication, Notifications), per-section dirty tracking, sticky save/discard bar, validation, per-capability "Test connection", equivalent-YAML preview, read-only for non-admins |
+| `/profile` | `profile/page.tsx` | **Profile** — loads `/api/me`; editable name, timezone, default project and results-per-query preferences; API Keys and Activity tabs. Supports `?tab=api-keys` deep linking |
 
 ### Layout Structure
 
@@ -139,31 +139,28 @@ Sources: [Sidebar.tsx](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c
 
 | Type | Key Fields | Notes |
 |------|-----------|-------|
-| `Source` | `id`, `name`, `source_type`, `status`, `documentCount`, `lastSync` | `status` is `"healthy" \| "warning" \| "error"` (never `"ok"`). Uses `documentCount` (not `embeddings`) |
+| `Source` | `id`, `name`, `type`, `status`, `documentCount`, `lastSync`, `lastError` | `status` is `"healthy" \| "warning" \| "error"` (never `"ok"`). Uses `documentCount` (not `embeddings`) |
 | `Project` | `id`, `name`, `description`, `memberCount`, `sourceCount` | |
-| `RecentQuery` | `id`, `query`, `timestamp`, `resultCount` | |
-| `DashboardStats` | `totalDocuments`, `activeSources`, `queriesThisWeek`, `avgResponseTime` | |
+| `ConversationSummary` / `ConversationDetail` | `id`, `title`, `project_ids`, `message_count`, `updated_at`, `messages[]` | Chat history |
+| `Citation` | `id`, `source_type`, `source_name`, `url`, `snippet` | Built from SSE `evidence` items |
+| `CurrentUser` | `id`, `email`, `name`, `role`, `preferences` | From `/api/me` |
+| `Notification` | `id`, `kind`, `title`, `description`, `created_at`, `read`, `href` | Header bell menu |
+| `AppSettings` | `general`, `llm_providers`, `search`, `auth`, `notifications` | Mirrors `/api/settings` |
 
-### Mock Data
-
-During development, the frontend uses mock data constants defined in `api.ts`:
-
-| Constant | Type | Description |
-|----------|------|-------------|
-| `MOCK_SOURCES` | `Source[]` | 4 sample sources (Slack, GitHub, Confluence, Notion) |
-| `MOCK_PROJECTS` | `Project[]` | 3 sample projects |
-| `MOCK_RECENT_QUERIES` | `RecentQuery[]` | 5 sample recent queries |
-| `MOCK_STATS` | `DashboardStats` | Dashboard metric values |
+All pages read live data; there is no mock data left in `api.ts`.
 
 ### API Functions
 
 | Function | Return Type | Description |
 |----------|------------|-------------|
-| `fetchSources()` | `Promise<Source[]>` | Lists all data sources |
-| `createSource(body)` | `Promise<Source>` | Creates a new data source |
-| `fetchProjects()` | `Promise<Project[]>` | Lists all projects |
-| `addSourceToProject(projectId, sourceId)` | `Promise<void>` | Links a source to a project |
-| `queryKnowledgeBase(query, projectId)` | `ReadableStream<Uint8Array>` | Opens SSE connection to `/api/query` |
+| `fetchSources()` / `createSource()` / `syncSource(id)` / `deleteSource(id)` | — | Source CRUD and on-demand sync |
+| `fetchProjects()` / `addSourceToProject(projectId, sourceId)` | — | Project scope management |
+| `queryKnowledgeBase(query, projectIds, conversationId?)` | `ReadableStream<Uint8Array>` | Opens SSE connection to `/api/query` |
+| `fetchConversations()` / `fetchConversation(id)` / `renameConversation(id, title)` / `deleteConversation(id)` | — | Chat history |
+| `fetchMe()` / `updateMe(body)` | `CurrentUser` | Profile and preferences |
+| `fetchNotifications()` / `markNotificationsRead()` | — | Header notifications (a failed poll returns `null` and keeps the previous list) |
+| `fetchSettings()` / `updateSettings(sections)` / `testProvider(body)` | — | Settings page |
+| `fetchAnalytics(days)` / `fetchDashboardStats()` | — | Dashboard and Analytics |
 | `uploadFile(file, tags?)` | `Promise<UploadedFile>` | Uploads a file via FormData POST to `/api/uploads` |
 
 Sources: [api.ts](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/frontend/src/lib/api.ts)

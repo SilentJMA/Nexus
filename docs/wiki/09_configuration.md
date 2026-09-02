@@ -35,75 +35,81 @@ providers:
 
 ### Full Configuration Structure
 
+The canonical, fully commented reference is `config.example.yaml` in the repository root. Every section except `database` and `encryption` can also be edited from **Settings** in the web UI (admins only); the UI writes back to `config.yaml` and hot-reloads the backend.
+
 ```yaml
-# Server settings
-server:
-  host: "0.0.0.0"
-  port: 8000
-  debug: false
+# Instance (Settings → General)
+app:
+  name: Nexus
+  url: ""                              # public URL used to build links
+  default_project_id: ""               # empty = all projects
+  query_log_retention_days: 90         # Analytics data purged after this
+  audit_log_retention_days: 365
+  stale_sync_timeout_minutes: 120      # watchdog resets syncs stuck in "running"
 
-# Database connection
-database:
-  url: ${DATABASE_URL:-postgresql+asyncpg://diekg:diekg@localhost:5432/diekg}
-
-# LLM Provider routing — each capability independently configurable
+# LLM capability routing (Settings → LLM Providers)
 providers:
-  embed:
-    provider: openai                    # Provider name (openai, anthropic, ollama)
-    model: text-embedding-3-small       # Model identifier
-    api_key: ${OPENAI_API_KEY}          # API key (use env var substitution)
-  distill:
-    provider: anthropic
-    model: claude-sonnet-4-20250514
-    api_key: ${ANTHROPIC_API_KEY}
-  rerank:
-    provider: openai
-    model: gpt-4o-mini
-    api_key: ${OPENAI_API_KEY}
-  synthesize:
-    provider: anthropic
-    model: claude-sonnet-4-20250514
-    api_key: ${ANTHROPIC_API_KEY}
+  embed:      { provider: openai,    model: text-embedding-3-small }
+  distill:    { provider: anthropic, model: claude-haiku-4-5-20251001 }
+  rerank:     { provider: openai,    model: gpt-4o-mini }
+  synthesize: { provider: anthropic, model: claude-sonnet-5 }
+  # per-capability api_key / base_url override the provider-level blocks below
 
-# Search pipeline tuning
-search:
-  top_k: 20                            # Candidates passed to reranker
-  rrf_k: 60                            # RRF fusion constant
-  retriever_weights:
-    vector: 1.0
-    fulltext: 0.8
-    thread_summary: 0.6
-    slack_fts: 0.5
-    wiki_vector: 0.9
-    code: 0.7
+anthropic: { api_key: ${ANTHROPIC_API_KEY} }
+openai:    { api_key: ${OPENAI_API_KEY} }
+ollama:    { base_url: http://localhost:11434 }
 
-# Authentication
+# Authentication (Settings → Authentication)
 auth:
-  api_key_enabled: true
-  oidc:
-    enabled: false
-    provider: google                    # google, okta, azure
-    client_id: ${OIDC_CLIENT_ID}
-    client_secret: ${OIDC_CLIENT_SECRET}
-    issuer_url: ${OIDC_ISSUER_URL}
+  oidc: { provider: google, client_id: ${OIDC_CLIENT_ID}, client_secret: ${OIDC_CLIENT_SECRET} }
+  oidc_issuer: ""                      # setting an issuer enables OIDC bearer auth
+  oidc_audience: ""
+  oidc_jwks_url: ""
+  default_role: member
+  allow_api_keys: true
+  require_project_scope: false
 
-# Redis cache
-redis:
-  url: ${REDIS_URL:-redis://localhost:6379/0}
+database:
+  url: ${DATABASE_URL:-postgresql+asyncpg://ck_user:ck_password@localhost:5432/nexus}
+  pool_size: 20
+  max_overflow: 10
+
+# Server (Settings → General → Server)
+server:
+  host: 0.0.0.0
+  port: 8000
+  log_level: info
+  cors_origins: [http://localhost:3000]
+
+# Search (Settings → Search)
+search:
+  rrf_k: 60
+  retriever_weights: { vector: 1.0, fulltext: 1.0, code: 1.0, wiki_vector: 1.0, slack_fts: 1.0, thread_summary: 1.0 }
+  rerank_enabled: true
+  rerank_top_n: 10
+  rerank_timeout_s: 4.0
+  max_results_per_source: 3
+  context_expansion_chunks: 2
+  age_decay: { slack_half_life_days: 90, wiki_half_life_days: 365, code_half_life_days: 180, custom_half_life_days: 365 }
+
+encryption:
+  key: ${ENCRYPTION_KEY}
 ```
 
 ### Pydantic Models
 
-The configuration is validated via Pydantic models ([config.py:32-70](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/config.py#L32-L70)):
+The configuration is validated via Pydantic models in `backend/app/config.py`:
 
 | Model | Fields | Description |
 |-------|--------|-------------|
-| `Settings` | `server`, `database`, `providers`, `auth`, `redis` | Top-level config container |
+| `Settings` | `app`, `providers`, `auth`, `database`, `server`, `search` | Top-level config container |
+| `AppConfig` | `name`, `url`, `default_project_id`, `query_log_retention_days`, `audit_log_retention_days`, `stale_sync_timeout_minutes` | Instance identity, retention and watchdog |
 | `ProviderModelConfig` | `provider`, `model`, `api_key`, `base_url` | Per-capability provider settings |
 | `ProvidersConfig` | `embed`, `distill`, `rerank`, `synthesize` | All 4 capability mappings |
-| `AuthConfig` | `api_key_enabled`, `oidc` | Auth method configuration |
-| `DatabaseConfig` | `url` | Database connection string |
-| `ServerConfig` | `host`, `port`, `debug` | Server binding |
+| `AuthConfig` | `oidc_provider`, `oidc_client_id`, `oidc_client_secret`, `oidc_issuer`, `oidc_audience`, `oidc_jwks_url`, `default_role`, `allow_api_keys`, `require_project_scope` | `auth.oidc.*` is flattened into these fields; unresolved `${VAR}` values become empty |
+| `SearchConfig` | `rrf_k`, `retriever_weights`, `rerank_enabled`, `rerank_top_n`, `rerank_timeout_s`, `max_results_per_source`, `context_expansion_chunks`, `age_decay` | Pipeline tuning |
+| `DatabaseConfig` | `url`, `pool_size`, `max_overflow` | Database connection |
+| `ServerConfig` | `host`, `port`, `log_level`, `cors_origins` | Server binding |
 
 Sources: [config.py:1-84](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/config.py#L1-L84), [config.example.yaml:1-62](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/config.example.yaml#L1-L62)
 <!-- END:AUTOGEN diekg_09_configuration_config-yaml -->

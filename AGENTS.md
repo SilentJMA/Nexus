@@ -150,14 +150,18 @@ All use `httpx.AsyncClient` with streaming. Reranking is stubbed across all prov
 - Complete frontend with 7 pages + 8 components
 - Dark mode, collapsible sidebar, responsive layout
 
+### Also Implemented
+- Persisted chat (`conversations`, `conversation_messages`), history-aware follow-ups, rename/delete, multi-project search
+- Search: source-type-aware planning, cached query embedding, concurrent retrievers, bounded LLM rerank (`rerank_enabled` / `rerank_timeout_s`)
+- Settings UI persisting `app`/`server`/`providers`/`search`/`auth` to `config.yaml` with hot reload; `POST /api/settings/test-provider`
+- Users: `/api/me` + JSONB `preferences`; derived notifications with read tracking; analytics from `audit_log` `query` rows
+- `SyncScheduler`: interval polling, on-demand sync, orphan reset on start-up, stale-sync watchdog (`app.stale_sync_timeout_minutes`, uses `data_sources.sync_started_at`)
+- Hourly retention purge of audit/query logs; MCP server with 7 tools
+
 ### Stubbed / TODO
-- All 6 search retrievers return empty results (need SQL queries against pgvector)
-- Reranking in all providers returns original order
-- OIDC JWT validation (`_validate_oidc_token` returns None)
-- No sync scheduler / background task runner
-- No MCP server implementation
-- No CLI implementation
-- Frontend uses mock data (no live API calls except `/api/query`)
+- OIDC JWT validation (`_validate_oidc_token` returns None — issuer/audience/JWKS are configurable but not verified)
+- Notification delivery outside the app (email/Slack, weekly report)
+- No CLI implementation; backend test suite
 
 ## Important Conventions
 

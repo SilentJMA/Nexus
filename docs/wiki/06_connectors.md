@@ -82,6 +82,19 @@ stateDiagram-v2
 5. **Watermark Update**: New watermark is written to `data_sources.watermark`
 6. **Complete**: `sync_status = idle`, `last_sync_at` updated ([schema.py:119-120](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L119-L120))
 
+### Scheduler and Watchdog
+
+`SyncScheduler` (`backend/app/sync/scheduler.py`) polls `data_sources` every 60 s and starts an `asyncio` task for each source whose `sync_schedule` interval has elapsed; `POST /api/sources/{id}/sync` starts the same task on demand. Each run sets `sync_status = running` and stamps `sync_started_at`.
+
+Two safeguards keep sources from getting stuck in `running`:
+
+| Safeguard | When | Effect |
+|-----------|------|--------|
+| Orphan reset | Scheduler start-up | Every row still `running` is set to `error` with "Sync was interrupted by a backend restart" — no task can survive a process restart |
+| Stale-sync watchdog | Every poll | Rows `running` longer than `app.stale_sync_timeout_minutes` (default 120) are set to `error` with a timeout message; in-process syncs are tracked in a set so a healthy long-running sync is never reset while its task is alive |
+
+Both outcomes surface in the header notifications ("Sync failed: …") and on the Dashboard/Sources pages, and the source can simply be synced again.
+
 ### Watermark Semantics by Source Type
 
 | Source Type | Watermark Key | Example Value | Meaning |

@@ -123,6 +123,7 @@ class DataSource(Base):
     sync_schedule: Mapped[str | None] = mapped_column(String(128), nullable=True)
     watermark: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sync_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     sync_status: Mapped[SyncStatus] = mapped_column(
         Enum(SyncStatus, name="sync_status"), default=SyncStatus.idle,

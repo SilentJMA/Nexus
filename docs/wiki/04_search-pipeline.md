@@ -53,7 +53,9 @@ graph TD
     C6 --> D
 ```
 
-The pipeline is instantiated per-request by the HTTP middleware, receiving a database session and the provider registry ([routes.py:89-93](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L89-L93)). The query endpoint accepts a POST with `query` and `project_id`, then streams results via Server-Sent Events ([routes.py:77-82](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L77-L82)).
+The pipeline is instantiated per-request by the HTTP middleware, receiving a database session, the provider registry and a session factory for concurrent retrievers. The query endpoint accepts a POST with `query`, `project_ids` (empty = all projects) and an optional `conversation_id`, then streams results via Server-Sent Events.
+
+**Query planning is rule-based, not an LLM call.** `SearchPipeline._plan()` looks up which source types exist in the selected projects and only runs matching retrievers (e.g. `wiki_vector` only when a wiki source is in scope). The query embedding is computed once and shared; retrievers then run concurrently, each on its own database session. Per-query stage timings are logged as `search timings: embed=… retrieve=… rerank=…`.
 
 Sources: [routes.py:77-93](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L77-L93)
 <!-- END:AUTOGEN diekg_04_search-pipeline_overview -->
@@ -76,7 +78,7 @@ DieKG runs six retrievers in parallel, each targeting a different signal:
 
 Each retriever returns a ranked list of `(document_id, score)` pairs. The retrievers query against project-scoped sources using the `project_sources` join table to filter embeddings to only those belonging to the active project.
 
-All six retrievers are currently stubbed and return empty results. The retriever interface expects each to execute a single async SQL query against the appropriate embedding table with the corresponding index type.
+Every retriever executes one async SQL query with the project filter `(:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))`, so a single query can span several projects or the whole knowledge base.
 
 Sources: [routes.py:89-93](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L89-L93)
 <!-- END:AUTOGEN diekg_04_search-pipeline_retrievers -->
@@ -138,7 +140,7 @@ sequenceDiagram
     P->>C: SSE event: done
 ```
 
-Currently, all three providers (Anthropic, OpenAI, Ollama) stub the reranking method by returning candidates in their original RRF order. A dedicated reranking implementation (e.g., Cohere Rerank, cross-encoder model) is planned.
+Reranking is prompt-based (`app/providers/rerank.py`, 0–10 relevance scores) and is deliberately bounded so it cannot dominate latency: it only runs when at least 5 fused results exist, it is wrapped in `search.rerank_timeout_s` (default 4 s) and falls back to RRF order on timeout, and it can be disabled entirely with `search.rerank_enabled: false` (Settings → Search).
 
 ### Evidence Synthesis
 
@@ -146,10 +148,13 @@ The synthesizer receives the query and the top reranked evidence chunks, then ge
 
 | Event | Data | Description |
 |-------|------|-------------|
-| `status` | `"searching"` | Pipeline has started |
-| `evidence` | JSON array of evidence objects | Top reranked results with metadata |
-| `token` | String (single token) | Streaming synthesis tokens |
-| `done` | `""` | Pipeline complete |
+| `conversation` | `{id, title}` | Conversation the exchange is stored in (created on first question) |
+| `status` | `{stage: "planning" \| "searching" \| "synthesizing"}` | Pipeline progress |
+| `evidence` | `{items: [...]}` | Top results with `source_name`, `source_url`, `source_type`, `score` |
+| `token` | `{text}` | Streaming synthesis tokens |
+| `done` / `error` | `{}` / `{message}` | Completion or failure |
+
+The synthesizer receives the last 6 turns of the conversation plus numbered evidence, and is prompted to answer directly, use Markdown, and cite with `[n]` markers that the UI turns into clickable chips. Both the user question and the finished answer (with its citations) are persisted to `conversation_messages`, and a `query` audit entry is recorded for Analytics.
 
 Sources: [routes.py:86-118](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L86-L118)
 <!-- END:AUTOGEN diekg_04_search-pipeline_reranking-synthesis -->

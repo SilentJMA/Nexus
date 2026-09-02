@@ -81,13 +81,56 @@ Runs the hybrid search pipeline and streams results via SSE ([routes.py:77-128](
 ```json
 {
   "query": "How does the auth middleware work?",
-  "project_id": "uuid-here"
+  "project_ids": ["uuid-1", "uuid-2"],
+  "conversation_id": "uuid-or-null"
 }
 ```
+
+`project_ids` may be empty to search every project. Omit `conversation_id` to start a new conversation; pass one to continue it (recent turns are fed to the synthesizer).
 
 **Response**: `200 OK` with `Content-Type: text/event-stream`
 
 See [SSE Streaming Protocol](#sse-streaming-protocol) below for event format.
+
+### Conversations (chat history)
+
+```
+GET    /api/conversations            # newest first: id, title, project_ids, message_count, updated_at
+GET    /api/conversations/{id}       # + messages[] with role, content, citations
+PATCH  /api/conversations/{id}       # {"title": "..."} rename
+DELETE /api/conversations/{id}
+```
+
+### Current User
+
+```
+GET /api/me                          # id, email, name, role, created_at, preferences
+PUT /api/me                          # {"name"?, "preferences"?} — preferences are merged (timezone, default_project_id, results_per_query, notifications)
+```
+
+### Notifications
+
+```
+GET  /api/notifications              # {items: [{id, kind, title, description, created_at, read, href}], unread}
+POST /api/notifications/read         # mark everything read
+```
+
+Notifications are derived on the fly from source sync state (failed, stale, completed) and the user's recent audit events, filtered by the user's notification preferences.
+
+### Settings
+
+```
+GET  /api/settings                   # general, llm_providers, search, auth, notifications (secrets redacted as ****)
+PUT  /api/settings                   # any of app | server | providers | search | auth (admin, written to config.yaml + hot reload) | notifications (per user)
+POST /api/settings/test-provider     # {capability, provider, model, api_key?, base_url?} → {ok, latency_ms, detail | error}
+```
+
+### Sync
+
+```
+POST /api/sources/{id}/sync          # start a background sync now
+POST /api/sources/test-connection    # validate a source config before saving (per-URL strategy for web sources)
+```
 
 ### List Sources
 
@@ -188,10 +231,12 @@ sequenceDiagram
 
 | Event | Data Format | Description |
 |-------|------------|-------------|
-| `status` | `string` | Pipeline stage: `"searching"`, `"reranking"`, `"synthesizing"` |
-| `evidence` | `JSON array` | Top evidence chunks with metadata, source info, and scores |
-| `token` | `string` | Single token from the streaming synthesis |
-| `done` | `""` | Empty string signaling pipeline completion |
+| `conversation` | `{"id": "...", "title": "..."}` | Sent first; the conversation this exchange belongs to |
+| `status` | `{"stage": "planning" \| "searching" \| "synthesizing"}` | Pipeline stage |
+| `evidence` | `{"items": [...]}` | Top evidence chunks with `source_name`, `source_url`, `source_type`, `score` |
+| `token` | `{"text": "..."}` | Chunk of the streaming answer (Markdown with `[n]` citations) |
+| `done` | `{}` | Pipeline completion |
+| `error` | `{"message": "..."}` | Synthesis failed |
 
 ### Client Example (JavaScript)
 

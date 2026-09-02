@@ -53,7 +53,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.search_pipeline = None
 
     # Background sync scheduler
-    scheduler = SyncScheduler(session_factory, registry)
+    from datetime import timedelta
+    scheduler = SyncScheduler(
+        session_factory, registry,
+        stale_sync_timeout=timedelta(minutes=settings.app.stale_sync_timeout_minutes),
+    )
     scheduler.start()
     app.state.scheduler = scheduler
 

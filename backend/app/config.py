@@ -69,6 +69,7 @@ class AppConfig(BaseModel):
     default_project_id: str = ""
     query_log_retention_days: int = 90
     audit_log_retention_days: int = 365
+    stale_sync_timeout_minutes: int = 120
 
 
 class DatabaseConfig(BaseModel):

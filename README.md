@@ -9,6 +9,10 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across six parallel r
 - **Hybrid Search** — Combines vector similarity (pgvector HNSW), full-text search (GIN/tsvector), IDF scoring, and configurable age decay into a single ranked result set via RRF fusion (K=60)
 - **Pluggable LLM Providers** — Four capabilities (embed, distill, rerank, synthesize) independently routable to Anthropic, OpenAI, or local models (Ollama/vLLM) through YAML configuration
 - **Multi-Source Ingestion** — Built-in connectors for Slack (Socket Mode), GitHub, Confluence, Notion, and arbitrary URLs, plus a unified web ingestion pipeline that auto-routes to the best extraction engine (trafilatura for static HTML/feeds/sitemaps, crawl4ai for JS-heavy pages/PDFs/deep crawls)
+- **Conversational Chat** — Persisted conversation history with history-aware follow-ups, rename/delete, Markdown answers with clickable numbered citations, and search across one, several, or all projects at once
+- **Fast Retrieval** — Source-type-aware retriever planning (no LLM planning call), cached query embeddings, concurrent retrievers, and a bounded LLM rerank that falls back to fusion order — search phase typically < 1 s
+- **Self-service Settings** — Every config section (instance, providers, search, auth, server) editable in the UI and hot-reloaded, with live provider connection tests and an equivalent-YAML preview
+- **Operations Built In** — Derived notifications (sync failures, stale sources) with per-user preferences, analytics from the query log, retention purge, and a watchdog that resets syncs stuck in `running`
 - **Three Interfaces** — Web UI, CLI, and MCP server for integration with Claude Code, Cursor, or any MCP-compatible client
 - **Project Scoping** — Organize sources into projects with role-based access (admin/member/viewer) and per-project API keys
 - **SSE Streaming** — Real-time query pipeline streams search results and synthesized answers token by token
@@ -108,6 +112,8 @@ providers:
     model: claude-sonnet-5
 ```
 
+Any OpenAI-compatible endpoint (vLLM, Groq, Together, Azure OpenAI…) works with `provider: openai` plus a `base_url`. Use **Settings → LLM Providers → Test connection** to verify a model before saving.
+
 ### Search Tuning (`config.yaml`)
 
 Fine-tune the hybrid search pipeline:
@@ -115,19 +121,38 @@ Fine-tune the hybrid search pipeline:
 ```yaml
 search:
   rrf_k: 60                    # RRF smoothing parameter
-  retriever_weights:            # Per-retriever weights for fusion
-    vector: 1.0
+  retriever_weights:            # Per-retriever weights for fusion (retrievers only run
+    vector: 1.0                 # when a matching source type is in scope)
     fulltext: 1.0
     thread_summary: 1.0
     slack_fts: 1.0
     wiki_vector: 1.0
     code: 1.0
-  rerank_top_n: 10              # Documents sent to LLM reranker
+  rerank_enabled: true          # LLM rerank of the top hits (only with 5+ results)
+  rerank_top_n: 10
+  rerank_timeout_s: 4.0         # fall back to fusion order if the model is slower
+  max_results_per_source: 3
+  context_expansion_chunks: 2
   age_decay:
     slack_half_life_days: 90    # Slack messages lose relevance faster
     wiki_half_life_days: 365    # Wiki pages stay relevant longer
     code_half_life_days: 180
+    custom_half_life_days: 365
 ```
+
+### Instance & Operations (`config.yaml`)
+
+```yaml
+app:
+  name: Nexus
+  url: https://kb.example.com   # used to build links
+  default_project_id: ""        # empty = all projects
+  query_log_retention_days: 90  # Analytics data, purged hourly
+  audit_log_retention_days: 365
+  stale_sync_timeout_minutes: 120  # watchdog resets syncs stuck in "running"
+```
+
+All of the above — plus authentication and server settings — can be edited from **Settings** in the web UI (admins only); the UI writes `config.yaml` and hot-reloads the backend. See `config.example.yaml` for the fully commented reference.
 
 ### Environment Variables (`.env`)
 
@@ -159,6 +184,24 @@ Use Nexus as a tool from Claude Code, Cursor, or any MCP client:
 ```
 
 **Available tools:** `search`, `search_slack`, `search_code`, `recent_prs`, `who_knows`, `subsystem_index`
+
+## Chat & History
+
+Every question in the Knowledge Base page is stored in a conversation (`conversations` / `conversation_messages`). Follow-ups ("what about the Austrian one?") are answered with the last turns as context, answers are Markdown with `[n]` citations that link to the source, and conversations can be renamed or deleted from the sidebar. The project picker searches one, several, or all projects in a single query.
+
+```bash
+# Ask via the API (SSE stream); omit conversation_id to start a new chat
+curl -N -X POST http://localhost:8000/api/query \
+  -H "DK-API-Key: dk_..." -H "Content-Type: application/json" \
+  -d '{"query": "What is the zalando.de channel id?", "project_ids": [], "conversation_id": null}'
+```
+
+## Sync, Notifications & Retention
+
+- **Scheduler** — sources with a schedule are polled every 60 s; `POST /api/sources/{id}/sync` runs one immediately.
+- **Watchdog** — on start-up any source still `running` is reset (nothing survives a restart), and every poll resets syncs older than `app.stale_sync_timeout_minutes` with a clear error message.
+- **Notifications** — the header bell shows sync failures, stale sources, completed syncs and recent account events, filtered by per-user preferences (Settings → Notifications).
+- **Retention** — an hourly task purges query/audit log rows beyond the configured retention.
 
 ## Web Ingestion Pipeline
 
@@ -210,7 +253,7 @@ async for doc in ingest_url("https://docs.example.com", config=config):
 
 Nexus uses separate embedding tables per source type (`slack_embeddings`, `code_embeddings`, `wiki_embeddings`, `custom_embeddings`) with identical schemas, unified via a Postgres VIEW for cross-source queries. Each table uses pgvector with HNSW indexes for sub-linear similarity search.
 
-Key tables: `users`, `projects`, `project_members`, `data_sources`, `api_keys`, `audit_log`, `term_stats` (for BM25/IDF scoring).
+Key tables: `users` (with JSONB `preferences`), `projects`, `project_members`, `project_sources`, `data_sources`, `conversations`, `conversation_messages`, `api_keys`, `audit_log`, `term_stats` (for BM25/IDF scoring).
 
 ## Project Structure
 

@@ -134,31 +134,29 @@ Sources: [Makefile:1-46](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc
 
 | Component | Status | Details |
 |-----------|--------|---------|
-| Database schema | Complete | 12 tables, 4 enums, 4 embedding tables, unified VIEW |
-| Alembic migrations | Complete | Initial migration with all tables and indexes |
-| FastAPI application | Complete | Lifespan, middleware, CORS, 6 endpoints |
-| Provider abstraction | Complete | Protocol + 3 implementations (Anthropic, OpenAI, Ollama) |
-| Search pipeline structure | Complete | RRF fusion framework with 6 retriever slots |
-| SSE streaming | Complete | Token-by-token streaming via `/api/query` |
-| API key auth | Complete | SHA-256 hashing, database lookup, role checking |
-| Frontend pages | Complete | Dashboard, Knowledge Base, Sources, Projects, Settings, Profile |
-| Component library | Complete | Sidebar, Header, StatsCard, SourcesTable, SearchBar, AnswerPanel, CitationPanel, ProjectSelector |
-| Dark mode | Complete | CSS variables, class-based toggle, localStorage persistence |
-| Responsive layout | Complete | Collapsible sidebar, mobile-friendly components |
+| Database schema | Complete | 14 tables (incl. `conversations`, `conversation_messages`), 4 enums, 4 embedding tables, unified VIEW; migrations 001–005 |
+| FastAPI application | Complete | Lifespan, per-request session middleware, CORS, rate limiting, hourly retention purge |
+| Provider abstraction | Complete | Protocol + Anthropic, OpenAI, OpenRouter, Ollama, LM Studio; live connection test endpoint |
+| Search pipeline | Complete | Source-type-aware planning, cached query embedding, concurrent retrievers, RRF fusion, age decay, diversity cap, bounded LLM rerank, context expansion |
+| Chat | Complete | Persisted conversations with history-aware follow-ups, rename/delete, multi-project scope, Markdown answers with citation chips |
+| SSE streaming | Complete | `conversation` / `status` / `evidence` / `token` / `done` events via `/api/query` |
+| Source connectors | Complete | Slack, GitHub, Confluence/Notion/URL wiki, custom files + unified web ingestion pipeline (trafilatura / crawl4ai, frameset resolution) |
+| Sync scheduler | Complete | Interval polling, on-demand sync, orphan reset on start-up, stale-sync watchdog |
+| Settings | Complete | Every config section editable from the UI and persisted to `config.yaml`; per-user notification prefs |
+| Users | Complete | `/api/me` profile + JSONB preferences, derived notifications with read tracking |
+| API key auth | Complete | SHA-256 hashing, database lookup, role checking, admin-configurable policy |
+| Frontend pages | Complete | Dashboard, Knowledge Base, Sources, Projects, Analytics, Settings, Profile — all on live data |
+| MCP server | Complete | search, search_slack, search_code, search_wiki, who_knows, recent_prs, ripgrep_code |
+| Dark mode / responsive | Complete | CSS variables, class-based toggle, collapsible sidebar |
 
 ### Stubbed / Planned
 
 | Component | Priority | Details |
 |-----------|----------|---------|
-| Search retrievers | High | All 6 retrievers return empty results — need SQL queries against pgvector/GIN indexes |
-| Reranking | High | All providers return original order — need Cohere Rerank or cross-encoder implementation |
-| OIDC JWT validation | High | `_validate_oidc_token()` returns `None` — need real JWT verification |
-| Source connectors | High | Only protocol defined — need Slack, GitHub, Confluence, Notion, Google Docs implementations |
-| Sync scheduler | Medium | No background task runner — need APScheduler or Celery integration |
-| Frontend live API | Medium | Pages use mock data — need live API integration |
-| MCP server | Medium | Not started — need MCP protocol implementation for Claude Code/Cursor integration |
+| OIDC JWT validation | High | `_validate_oidc_token()` returns `None` — issuer/audience/JWKS are configurable but tokens are not yet verified |
+| Notification delivery | Medium | Notifications are in-app only; email/Slack delivery and the weekly report are not sent |
 | CLI tool | Low | Not started — need Click/Typer CLI for terminal-based queries |
-| Test suite | Medium | No tests — need pytest for backend, Jest for frontend |
+| Test suite | Medium | Playwright E2E for the frontend exists; backend needs pytest coverage |
 
 Sources: [Makefile:1-46](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/Makefile#L1-L46), [package.json:1-24](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/frontend/package.json#L1-L24)
 <!-- END:AUTOGEN diekg_10_development_project-status -->

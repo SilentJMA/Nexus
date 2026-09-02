@@ -51,6 +51,7 @@ CONNECTOR_MAP: dict[str, type] = {
 }
 
 POLL_INTERVAL = 60
+DEFAULT_STALE_SYNC_TIMEOUT = timedelta(hours=2)
 
 
 class SyncScheduler:
@@ -60,11 +61,14 @@ class SyncScheduler:
         self,
         session_factory: async_sessionmaker[AsyncSession],
         registry: ProviderRegistry,
+        stale_sync_timeout: timedelta = DEFAULT_STALE_SYNC_TIMEOUT,
     ) -> None:
         self._session_factory = session_factory
         self._registry = registry
+        self._stale_sync_timeout = stale_sync_timeout
         self._task: asyncio.Task[None] | None = None
         self._running = False
+        self._active: set[UUID] = set()
 
     def start(self) -> None:
         if self._task is not None:
@@ -85,8 +89,15 @@ class SyncScheduler:
         logger.info("Sync scheduler stopped")
 
     async def _loop(self) -> None:
+        # Nothing can still be running after a restart: any `running` row is an orphan.
+        try:
+            await self._reset_orphaned_syncs()
+        except Exception:
+            logger.exception("Failed to reset orphaned syncs on startup")
+
         while self._running:
             try:
+                await self._reap_stale_syncs()
                 await self._poll()
             except Exception:
                 logger.exception("Scheduler poll error")
@@ -108,6 +119,57 @@ class SyncScheduler:
                 continue
             asyncio.create_task(self._sync_source(source.id, source.type.value))
 
+    # ------------------------------------------------------------------
+    # Watchdog
+    # ------------------------------------------------------------------
+
+    async def _reset_orphaned_syncs(self) -> None:
+        """On startup, mark every `running` source as errored — its task died with the old process."""
+        async with self._session_factory() as db:
+            result = await db.execute(
+                update(DataSource)
+                .where(DataSource.sync_status == SyncStatus.running)
+                .values(
+                    sync_status=SyncStatus.error,
+                    sync_started_at=None,
+                    last_error="Sync was interrupted by a backend restart. Run sync again.",
+                )
+            )
+            await db.commit()
+            if result.rowcount:
+                logger.warning("Reset %d orphaned sync(s) left in 'running' state", result.rowcount)
+
+    async def _reap_stale_syncs(self) -> None:
+        """Reset syncs that have been `running` longer than the timeout and are not tracked in-process."""
+        cutoff = datetime.now(timezone.utc) - self._stale_sync_timeout
+        async with self._session_factory() as db:
+            result = await db.execute(
+                select(DataSource.id, DataSource.name, DataSource.sync_started_at).where(
+                    DataSource.sync_status == SyncStatus.running,
+                )
+            )
+            stale: list[tuple[UUID, str]] = []
+            for sid, name, started in result.all():
+                if sid in self._active and started is not None and started >= cutoff:
+                    continue
+                if started is None or started < cutoff:
+                    stale.append((sid, name))
+            for sid, name in stale:
+                mins = int(self._stale_sync_timeout.total_seconds() // 60)
+                await db.execute(
+                    update(DataSource)
+                    .where(DataSource.id == sid, DataSource.sync_status == SyncStatus.running)
+                    .values(
+                        sync_status=SyncStatus.error,
+                        sync_started_at=None,
+                        last_error=f"Sync exceeded the {mins} min timeout and was reset by the watchdog.",
+                    )
+                )
+                self._active.discard(sid)
+                logger.warning("Watchdog reset stale sync for source %s (%s)", name, sid)
+            if stale:
+                await db.commit()
+
     def _is_due(self, source: DataSource, now: datetime) -> bool:
         interval = SCHEDULE_INTERVALS.get(source.sync_schedule or "")
         if interval is None:
@@ -124,6 +186,11 @@ class SyncScheduler:
         if connector_cls is None:
             logger.warning("No connector for source type: %s", source_type)
             return
+
+        if source_id in self._active:
+            logger.info("Sync already in progress for source %s", source_id)
+            return
+        self._active.add(source_id)
 
         async with self._session_factory() as db:
             try:
@@ -180,6 +247,8 @@ class SyncScheduler:
                 logger.exception("Sync failed for source %s", source_id)
                 await db.rollback()
                 await self._mark_status(db, source_id, SyncStatus.error, str(exc))
+            finally:
+                self._active.discard(source_id)
 
     async def _mark_status(
         self,
@@ -189,9 +258,13 @@ class SyncScheduler:
         error: str | None = None,
     ) -> None:
         values: dict[str, Any] = {"sync_status": status}
+        if status == SyncStatus.running:
+            values["sync_started_at"] = datetime.now(timezone.utc)
+        else:
+            values["sync_started_at"] = None
         if error is not None:
             values["last_error"] = error
-        elif status == SyncStatus.idle:
+        elif status in (SyncStatus.idle, SyncStatus.running):
             values["last_error"] = None
         await db.execute(
             update(DataSource).where(DataSource.id == source_id).values(**values)
