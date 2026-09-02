@@ -1,11 +1,43 @@
+# Nexus configuration
+#
+# Copy this file to config.yaml. Values in ${VAR} / ${VAR:-default} form are
+# read from the environment (.env) at startup.
+#
+# Everything under `app`, `providers`, `search`, `server` and `auth` can also
+# be edited from Settings in the web UI (admins only). The UI writes back to
+# this file and hot-reloads the backend, so keep it under version control
+# without secrets — put keys in .env and reference them with ${VAR}.
+
+# ---------------------------------------------------------------------------
+# Instance (Settings → General)
+# ---------------------------------------------------------------------------
+app:
+  name: Nexus                       # shown in the header and notifications
+  url: ""                           # public URL, used to build links (e.g. https://kb.example.com)
+  default_project_id: ""            # pre-selected project scope; empty = all projects
+  query_log_retention_days: 90      # rows powering Analytics are purged after this
+  audit_log_retention_days: 365     # key/source/settings changes are purged after this
+
+# ---------------------------------------------------------------------------
+# LLM capability routing (Settings → LLM Providers)
+#
+# Each stage of the pipeline can use a different provider and model:
+#   embed      turns text into vectors (changing it requires re-syncing sources)
+#   distill    summarises Slack threads / long docs during ingestion
+#   rerank     re-scores the top hits (only runs with 5+ results)
+#   synthesize writes the final answer — the biggest lever on quality/latency
+#
+# Providers: openai, anthropic, openrouter, ollama, lmstudio.
+# Any OpenAI-compatible API works with `provider: openai` + `base_url`.
+# `api_key` / `base_url` on a capability override the provider-level block below.
+# ---------------------------------------------------------------------------
 providers:
   embed:
     provider: openai
-    model: text-embedding-3-large
-    dimensions: 3072
+    model: text-embedding-3-small   # 1536 dims — matches the pgvector column size
   distill:
     provider: anthropic
-    model: claude-sonnet-5
+    model: claude-haiku-4-5-20251001
   rerank:
     provider: openai
     model: gpt-4o-mini
@@ -13,50 +45,75 @@ providers:
     provider: anthropic
     model: claude-sonnet-5
 
+# Provider-level credentials (applied to every capability using that provider)
 anthropic:
   api_key: ${ANTHROPIC_API_KEY}
 
 openai:
   api_key: ${OPENAI_API_KEY}
 
+# openrouter:
+#   api_key: ${OPENROUTER_API_KEY}
+
 ollama:
   base_url: http://localhost:11434
 
+# ---------------------------------------------------------------------------
+# Authentication (Settings → Authentication)
+# ---------------------------------------------------------------------------
 auth:
-  oidc:
-    provider: google
+  oidc:                             # single sign-on for the web UI; leave empty for API keys only
+    provider: google                # google | okta | azure | generic
     client_id: ${OIDC_CLIENT_ID}
     client_secret: ${OIDC_CLIENT_SECRET}
-  default_role: member
+  oidc_issuer: ""                   # e.g. https://accounts.google.com — enables OIDC when set
+  oidc_audience: ""
+  oidc_jwks_url: ""                 # optional; discovered from the issuer when blank
+  default_role: member              # role for first-time SSO users: admin | member | viewer
+  allow_api_keys: true              # users may create API keys (CLI, MCP, integrations)
+  require_project_scope: false      # new API keys must be bound to a project
   session_secret: ${SESSION_SECRET}
 
+# ---------------------------------------------------------------------------
+# Database
+# ---------------------------------------------------------------------------
 database:
   url: ${DATABASE_URL:-postgresql+asyncpg://ck_user:ck_password@localhost:5432/nexus}
   pool_size: 20
   max_overflow: 10
 
+# ---------------------------------------------------------------------------
+# Server (Settings → General → Server). Host/port apply on restart.
+# ---------------------------------------------------------------------------
 server:
   host: 0.0.0.0
   port: 8000
-  cors_origins:
+  log_level: info                   # debug | info | warning | error
+  cors_origins:                     # the web UI origin must be listed
     - http://localhost:3000
 
+# ---------------------------------------------------------------------------
+# Search (Settings → Search)
+# ---------------------------------------------------------------------------
 search:
-  rrf_k: 60
-  retriever_weights:
-    vector: 1.0
-    fulltext: 1.0
+  rrf_k: 60                         # Reciprocal Rank Fusion smoothing
+  retriever_weights:                # relative weight of each retriever during fusion
+    vector: 1.0                     # semantic search across all sources
+    fulltext: 1.0                   # keyword search with IDF boosting
+    code: 1.0                       # only runs when a code source is in scope
+    wiki_vector: 1.0                # only runs when a wiki source is in scope
+    slack_fts: 1.0                  # only runs when a Slack source is in scope
     thread_summary: 1.0
-    slack_fts: 1.0
-    wiki_vector: 1.0
-    code: 1.0
+  rerank_enabled: true              # LLM re-scoring of the top hits
   rerank_top_n: 10
-  max_results_per_source: 3
-  context_expansion_chunks: 2
-  age_decay:
+  rerank_timeout_s: 4.0             # fall back to fusion order if the model is slower
+  max_results_per_source: 3         # keeps one source from crowding out the rest
+  context_expansion_chunks: 2       # neighbouring chunks pulled in around each hit
+  age_decay:                        # half-life in days; older content scores lower
     slack_half_life_days: 90
     wiki_half_life_days: 365
     code_half_life_days: 180
+    custom_half_life_days: 365
 
 encryption:
-  key: ${ENCRYPTION_KEY}
+  key: ${ENCRYPTION_KEY}            # Fernet key for encrypting stored source credentials

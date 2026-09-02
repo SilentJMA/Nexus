@@ -530,6 +530,43 @@ export default function SettingsPage() {
                     Any OpenAI-compatible endpoint (vLLM, Groq, Together, Azure OpenAI…) works by choosing <strong>OpenAI</strong> and setting the base URL.
                     Use <strong>Test connection</strong> after editing to make a real call with the values above; leave the key blank to test with the stored key.
                   </Callout>
+                  <details className="group rounded-xl border border-border bg-card">
+                    <summary className="flex cursor-pointer items-center justify-between px-6 py-4 text-sm font-semibold text-card-foreground">
+                      <span>
+                        Equivalent <code className="rounded bg-secondary px-1 py-0.5 font-mono text-2xs">config.yaml</code>
+                        <span className="ml-2 text-2xs font-normal text-muted-foreground">what saving will write — keys are referenced from .env, never stored in the UI</span>
+                      </span>
+                      <svg className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" /></svg>
+                    </summary>
+                    <pre className="overflow-x-auto border-t border-border px-6 py-4 font-mono text-2xs leading-relaxed text-foreground">
+{`# Each stage of the pipeline can use a different provider and model.
+# api_key / base_url on a capability override the provider-level block.
+providers:
+${CAPABILITIES.map((cap) => {
+  const pf = form.providers[cap.id];
+  const meta = PROVIDER_META[pf.provider];
+  const lines = [
+    `  ${cap.id}:${" ".repeat(Math.max(1, 12 - cap.id.length))}# ${cap.desc}`,
+    `    provider: ${pf.provider}`,
+    `    model: ${pf.model || "<model name>"}`,
+  ];
+  if (pf.base_url) lines.push(`    base_url: ${pf.base_url}`);
+  if (meta?.needsKey) lines.push(`    api_key: \${${pf.provider.toUpperCase()}_API_KEY}${pf.has_key || pf.api_key ? "" : "   # not configured yet"}`);
+  return lines.join("\n");
+}).join("\n")}
+
+# Provider-level credentials (shared by every capability on that provider)
+${Array.from(new Set(CAPABILITIES.map((c) => form.providers[c.id].provider)))
+  .map((pv) => {
+    const meta = PROVIDER_META[pv];
+    if (!meta) return `${pv}: {}`;
+    return meta.needsKey
+      ? `${pv}:\n  api_key: \${${pv.toUpperCase()}_API_KEY}`
+      : `${pv}:\n  base_url: ${meta.defaultUrl}`;
+  })
+  .join("\n")}`}
+                    </pre>
+                  </details>
                 </>
               )}
 

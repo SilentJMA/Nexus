@@ -326,7 +326,9 @@ function QueryContent() {
   );
 
   useEffect(() => {
-    if (initialQuery) executeQuery(initialQuery);
+    const c = searchParams.get("c");
+    if (c) openConversation(c);
+    else if (initialQuery) executeQuery(initialQuery);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const questionCount = messages.filter((m) => m.role === "user").length;
