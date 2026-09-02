@@ -102,6 +102,8 @@ make clean           # Stop services + remove volumes
 | `/api/conversations/{id}` | GET / PATCH / DELETE | Yes | Fetch, rename (`{title}`), or delete a conversation |
 | `/api/me` | GET / PUT | Yes | Current user profile + JSONB `preferences` |
 | `/api/notifications` | GET | Yes | Derived notifications; `POST /api/notifications/read` marks all read |
+| `/api/settings` | GET / PUT | Yes | Instance config (app/server/providers/search/auth → config.yaml, admin only) + per-user notification prefs |
+| `/api/settings/test-provider` | POST | Yes | Live connectivity check for a provider/model/capability |
 | `/api/sources` | GET | Yes | List all data sources |
 | `/api/sources` | POST | Yes | Create a new data source |
 | `/api/projects` | GET | Yes | List all projects |

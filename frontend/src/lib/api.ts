@@ -508,10 +508,42 @@ export async function deleteUpload(id: string): Promise<void> {
 // Settings (update)
 // ---------------------------------------------------------------------------
 
+export interface ProviderTestResult {
+  ok: boolean;
+  latency_ms?: number;
+  detail?: string;
+  error?: string;
+}
+
+export async function testProvider(body: {
+  capability: string;
+  provider: string;
+  model: string;
+  api_key?: string;
+  base_url?: string;
+}): Promise<ProviderTestResult> {
+  try {
+    const res = await fetch(`${API_BASE}/api/settings/test-provider`, {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+      return { ok: false, error: err.detail || `HTTP ${res.status}` };
+    }
+    return await res.json();
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Request failed" };
+  }
+}
+
 export async function updateSettings(body: {
+  app?: Record<string, any>;
   providers?: Record<string, any>;
   search?: Record<string, any>;
   server?: Record<string, any>;
+  auth?: Record<string, any>;
   notifications?: Record<string, boolean>;
 }): Promise<AppSettings> {
   const res = await fetch(`${API_BASE}/api/settings`, {

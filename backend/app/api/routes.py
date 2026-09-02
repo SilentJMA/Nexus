@@ -1201,6 +1201,7 @@ class ApiKeyResponse(BaseModel):
 
 class ApiKeyCreateRequest(BaseModel):
     name: str
+    project_id: str | None = None
 
 
 class ApiKeyCreateResponse(BaseModel):
@@ -1242,6 +1243,11 @@ async def create_api_key(
     import secrets
 
     db: AsyncSession = request.state.db
+    auth_cfg = request.app.state.settings.auth
+    if not auth_cfg.allow_api_keys:
+        raise HTTPException(status_code=403, detail="API key authentication is disabled by an administrator")
+    if auth_cfg.require_project_scope and not getattr(body, "project_id", None):
+        raise HTTPException(status_code=400, detail="API keys must be scoped to a project")
     raw_key = f"dk_{secrets.token_urlsafe(32)}"
     key_hash = _hash_key(raw_key)
     prefix = raw_key[:8] + "..."
@@ -1251,6 +1257,7 @@ async def create_api_key(
         name=body.name,
         key_hash=key_hash,
         key_prefix=prefix,
+        project_id=UUID(body.project_id) if body.project_id else None,
     )
     db.add(api_key)
     await _record_audit(db, user.id, "create_key", f"api_keys/{api_key.id}", {"name": body.name})
@@ -1286,7 +1293,7 @@ async def revoke_api_key(
 
 
 # ---------------------------------------------------------------------------
-# Settings (read-only)
+# Settings
 # ---------------------------------------------------------------------------
 
 class SettingsResponse(BaseModel):
@@ -1297,10 +1304,13 @@ class SettingsResponse(BaseModel):
     notifications: dict[str, Any]
 
 
+ALL_RETRIEVERS = ["vector", "fulltext", "code", "thread_summary", "slack_fts", "wiki_vector"]
+
+
 def _redact(value: str) -> str:
     """Redact a sensitive value."""
     if not value:
-        return "not configured"
+        return ""
     return value[:4] + "****" if len(value) > 4 else "****"
 
 
@@ -1316,14 +1326,22 @@ async def get_settings(
             "provider": pmc.provider,
             "model": pmc.model,
             "api_key": _redact(pmc.api_key),
+            "has_key": bool(pmc.api_key),
             "base_url": pmc.base_url or "",
         }
 
     from app.providers.registry import AVAILABLE_PROVIDERS
 
+    auth = settings.auth
+    weights = {name: float(settings.search.retriever_weights.get(name, 1.0)) for name in ALL_RETRIEVERS}
+
     return SettingsResponse(
         general={
-            "app_name": "Nexus",
+            "instance_name": settings.app.name,
+            "instance_url": settings.app.url,
+            "default_project_id": settings.app.default_project_id,
+            "query_log_retention_days": settings.app.query_log_retention_days,
+            "audit_log_retention_days": settings.app.audit_log_retention_days,
             "host": settings.server.host,
             "port": settings.server.port,
             "log_level": settings.server.log_level,
@@ -1339,14 +1357,24 @@ async def get_settings(
         search={
             "rrf_k": settings.search.rrf_k,
             "rerank_top_n": settings.search.rerank_top_n,
+            "rerank_enabled": settings.search.rerank_enabled,
+            "rerank_timeout_s": settings.search.rerank_timeout_s,
             "max_results_per_source": settings.search.max_results_per_source,
             "context_expansion_chunks": settings.search.context_expansion_chunks,
-            "retriever_weights": settings.search.retriever_weights,
+            "retriever_weights": weights,
             "age_decay": settings.search.age_decay.model_dump(),
         },
         auth={
-            "oidc_issuer": settings.auth.oidc_issuer or "not configured",
-            "oidc_audience": settings.auth.oidc_audience or "not configured",
+            "mode": "oidc" if auth.oidc_issuer else "api_key",
+            "oidc_provider": auth.oidc_provider,
+            "oidc_issuer": auth.oidc_issuer,
+            "oidc_audience": auth.oidc_audience,
+            "oidc_jwks_url": auth.oidc_jwks_url,
+            "oidc_client_id": auth.oidc_client_id,
+            "has_client_secret": bool(auth.oidc_client_secret),
+            "default_role": auth.default_role,
+            "allow_api_keys": auth.allow_api_keys,
+            "require_project_scope": auth.require_project_scope,
         },
         notifications={
             "prefs": _notification_prefs(user),
@@ -1356,10 +1384,16 @@ async def get_settings(
 
 
 class SettingsUpdateRequest(BaseModel):
+    app: dict[str, Any] | None = None
     providers: dict[str, Any] | None = None
     search: dict[str, Any] | None = None
     server: dict[str, Any] | None = None
+    auth: dict[str, Any] | None = None
     notifications: dict[str, bool] | None = None
+
+
+def _is_secret_placeholder(val: Any) -> bool:
+    return not isinstance(val, str) or val == "" or "****" in val
 
 
 @router.put("/settings")
@@ -1368,10 +1402,15 @@ async def update_settings(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> SettingsResponse:
-    """Update config.yaml and reload in-memory settings. Admin only."""
+    """Persist settings to config.yaml (instance-wide) and the user row (notifications), then hot-reload."""
     import os
     from app.config import load_settings
     from app.providers.registry import ProviderRegistry
+
+    role = user.role.value if hasattr(user.role, "value") else str(user.role)
+    touches_config = any([body.app, body.providers, body.search, body.server, body.auth])
+    if touches_config and role != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can change instance settings")
 
     if body.notifications is not None:
         db: AsyncSession = request.state.db
@@ -1380,7 +1419,7 @@ async def update_settings(
         await db.commit()
         await db.refresh(user)
 
-    if not (body.providers or body.search or body.server):
+    if not touches_config:
         return await get_settings(request, user)
 
     config_path = Path(os.environ.get("DK_CONFIG_PATH", "../config.yaml")).resolve()
@@ -1390,42 +1429,80 @@ async def update_settings(
     with open(config_path) as f:
         raw = yaml.safe_load(f) or {}
 
+    if body.app:
+        existing_app = raw.get("app", {}) or {}
+        for key in ("name", "url", "default_project_id"):
+            if key in body.app:
+                existing_app[key] = str(body.app[key] or "")
+        for key in ("query_log_retention_days", "audit_log_retention_days"):
+            if key in body.app:
+                existing_app[key] = max(1, int(body.app[key]))
+        raw["app"] = existing_app
+
     if body.providers:
-        existing = raw.get("providers", {})
+        existing = raw.get("providers", {}) or {}
         for cap in ("embed", "distill", "rerank", "synthesize"):
             if cap in body.providers:
-                cap_update = body.providers[cap]
-                if cap not in existing:
-                    existing[cap] = {}
+                cap_update = body.providers[cap] or {}
+                existing.setdefault(cap, {})
                 for field in ("provider", "model", "api_key", "base_url"):
                     if field in cap_update:
                         val = cap_update[field]
-                        if field == "api_key" and "****" in str(val):
+                        if field == "api_key" and _is_secret_placeholder(val):
                             continue
                         existing[cap][field] = val
         raw["providers"] = existing
 
     if body.search:
-        existing_search = raw.get("search", {})
+        existing_search = raw.get("search", {}) or {}
         for key in ("rrf_k", "rerank_top_n", "max_results_per_source", "context_expansion_chunks"):
             if key in body.search:
-                existing_search[key] = body.search[key]
+                existing_search[key] = int(body.search[key])
+        if "rerank_enabled" in body.search:
+            existing_search["rerank_enabled"] = bool(body.search["rerank_enabled"])
+        if "rerank_timeout_s" in body.search:
+            existing_search["rerank_timeout_s"] = max(0.5, float(body.search["rerank_timeout_s"]))
         if "retriever_weights" in body.search:
-            existing_search["retriever_weights"] = body.search["retriever_weights"]
+            existing_search["retriever_weights"] = {
+                k: float(v) for k, v in (body.search["retriever_weights"] or {}).items() if k in ALL_RETRIEVERS
+            }
         if "age_decay" in body.search:
-            existing_decay = existing_search.get("age_decay", {})
-            existing_decay.update(body.search["age_decay"])
+            existing_decay = existing_search.get("age_decay", {}) or {}
+            existing_decay.update({k: int(v) for k, v in (body.search["age_decay"] or {}).items()})
             existing_search["age_decay"] = existing_decay
         raw["search"] = existing_search
 
     if body.server:
-        existing_server = raw.get("server", {})
-        for key in ("host", "port", "log_level"):
-            if key in body.server:
-                existing_server[key] = body.server[key]
+        existing_server = raw.get("server", {}) or {}
+        for key in ("host", "log_level"):
+            if key in body.server and body.server[key]:
+                existing_server[key] = str(body.server[key])
+        if "port" in body.server:
+            existing_server["port"] = int(body.server["port"])
         if "cors_origins" in body.server:
-            existing_server["cors_origins"] = body.server["cors_origins"]
+            origins = body.server["cors_origins"]
+            if isinstance(origins, str):
+                origins = [o.strip() for o in origins.replace("\n", ",").split(",") if o.strip()]
+            existing_server["cors_origins"] = list(origins)
         raw["server"] = existing_server
+
+    if body.auth:
+        existing_auth = raw.get("auth", {}) or {}
+        oidc = existing_auth.get("oidc", {}) or {}
+        if "oidc_provider" in body.auth:
+            oidc["provider"] = str(body.auth["oidc_provider"] or "")
+        if "oidc_client_id" in body.auth:
+            oidc["client_id"] = str(body.auth["oidc_client_id"] or "")
+        if "oidc_client_secret" in body.auth and not _is_secret_placeholder(body.auth["oidc_client_secret"]):
+            oidc["client_secret"] = str(body.auth["oidc_client_secret"])
+        existing_auth["oidc"] = oidc
+        for key in ("oidc_issuer", "oidc_audience", "oidc_jwks_url", "default_role"):
+            if key in body.auth:
+                existing_auth[key] = str(body.auth[key] or "")
+        for key in ("allow_api_keys", "require_project_scope"):
+            if key in body.auth:
+                existing_auth[key] = bool(body.auth[key])
+        raw["auth"] = existing_auth
 
     with open(config_path, "w") as f:
         yaml.dump(raw, f, default_flow_style=False, sort_keys=False)
@@ -1433,16 +1510,105 @@ async def update_settings(
     new_settings = load_settings()
     request.app.state.settings = new_settings
 
-    new_registry = ProviderRegistry(new_settings.providers)
-    old_registry = request.app.state.provider_registry
-    request.app.state.provider_registry = new_registry
-    session_factory = request.app.state.session_factory
-    request.app.state.search_pipeline_factory = lambda db: __import__(
-        "app.search.pipeline", fromlist=["SearchPipeline"]
-    ).SearchPipeline(db, new_registry, new_settings.search, session_factory=session_factory)
-    await old_registry.close()
+    if body.providers or body.search:
+        new_registry = ProviderRegistry(new_settings.providers)
+        old_registry = request.app.state.provider_registry
+        request.app.state.provider_registry = new_registry
+        session_factory = request.app.state.session_factory
+        request.app.state.search_pipeline_factory = lambda db: __import__(
+            "app.search.pipeline", fromlist=["SearchPipeline"]
+        ).SearchPipeline(db, new_registry, new_settings.search, session_factory=session_factory)
+        await old_registry.close()
+
+    await _record_audit(
+        request.state.db, user.id, "update_settings", "settings",
+        {"sections": [k for k in ("app", "providers", "search", "server", "auth") if getattr(body, k)]},
+    )
+    await request.state.db.commit()
 
     return await get_settings(request, user)
+
+
+class ProviderTestRequest(BaseModel):
+    capability: str = Field(pattern="^(embed|distill|rerank|synthesize)$")
+    provider: str
+    model: str
+    api_key: str = ""
+    base_url: str = ""
+
+
+@router.post("/settings/test-provider")
+async def test_provider(
+    body: ProviderTestRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Make a tiny real call against a provider/model to verify the configuration."""
+    import asyncio
+    import time
+
+    from app.providers.registry import _PROVIDER_CLASSES
+
+    cls = _PROVIDER_CLASSES.get(body.provider)
+    if cls is None:
+        return {"ok": False, "error": f"Unknown provider '{body.provider}'"}
+
+    settings = request.app.state.settings
+    api_key = body.api_key
+    if _is_secret_placeholder(api_key):
+        configured = getattr(settings.providers, body.capability)
+        api_key = configured.api_key if configured.provider == body.provider else ""
+        if not api_key:
+            for cap in ("embed", "distill", "rerank", "synthesize"):
+                pmc = getattr(settings.providers, cap)
+                if pmc.provider == body.provider and pmc.api_key:
+                    api_key = pmc.api_key
+                    break
+
+    provider = cls(model=body.model, api_key=api_key, base_url=body.base_url or "")
+    started = time.perf_counter()
+    try:
+        if body.capability == "embed":
+            vectors = await asyncio.wait_for(provider.embed(["connection test"]), timeout=25)
+            dims = len(vectors[0]) if vectors and vectors[0] else 0
+            if dims == 0 or all(v == 0 for v in vectors[0]):
+                return {"ok": False, "error": "Provider returned an empty embedding — it may not support embeddings"}
+            detail = f"{dims}-dimensional embedding"
+        else:
+            async def _collect() -> str:
+                parts: list[str] = []
+                async for chunk in provider.complete(
+                    [{"role": "user", "content": "Reply with the single word OK."}], max_tokens=8,
+                ):
+                    parts.append(chunk)
+                    if len("".join(parts)) > 40:
+                        break
+                return "".join(parts).strip()
+
+            text_out = await asyncio.wait_for(_collect(), timeout=30)
+            if not text_out:
+                return {"ok": False, "error": "Provider returned an empty completion"}
+            detail = f'Model replied "{text_out[:40]}"'
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        return {"ok": True, "latency_ms": latency_ms, "detail": detail}
+    except asyncio.TimeoutError:
+        return {"ok": False, "error": "Timed out waiting for the provider"}
+    except Exception as exc:
+        msg = str(exc).splitlines()[0] if str(exc) else exc.__class__.__name__
+        if "401" in msg or "403" in msg:
+            msg = "Authentication failed — check the API key"
+        elif "404" in msg:
+            msg = f"Model or endpoint not found ({body.model})"
+        elif "Connect" in msg or "connection" in msg.lower():
+            msg = f"Could not connect to {body.base_url or 'the provider endpoint'}"
+        return {"ok": False, "error": msg[:200]}
+    finally:
+        close = getattr(provider, "close", None)
+        if close:
+            try:
+                await close()
+            except Exception:
+                pass
 
 
 # ---------------------------------------------------------------------------

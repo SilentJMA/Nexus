@@ -1,120 +1,317 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { fetchSettings, updateSettings, type AppSettings } from "@/lib/api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  fetchSettings,
+  updateSettings,
+  testProvider,
+  fetchProjects,
+  fetchMe,
+  type AppSettings,
+  type ProviderTestResult,
+} from "@/lib/api";
+
+// ---------------------------------------------------------------------------
+// Static metadata
+// ---------------------------------------------------------------------------
 
 const FALLBACK_PROVIDERS = ["anthropic", "openai", "ollama", "openrouter", "lmstudio"];
 
-const PROVIDER_LABELS: Record<string, string> = {
-  anthropic: "Anthropic",
-  openai: "OpenAI",
-  ollama: "Ollama (local)",
-  openrouter: "OpenRouter",
-  lmstudio: "LM Studio (local)",
+const PROVIDER_META: Record<
+  string,
+  { label: string; needsKey: boolean; defaultUrl: string; keyPlaceholder: string; models: Partial<Record<Capability, string[]>> }
+> = {
+  anthropic: {
+    label: "Anthropic",
+    needsKey: true,
+    defaultUrl: "",
+    keyPlaceholder: "sk-ant-…",
+    models: {
+      distill: ["claude-sonnet-5", "claude-haiku-4-5-20251001"],
+      rerank: ["claude-haiku-4-5-20251001"],
+      synthesize: ["claude-sonnet-5", "claude-opus-5"],
+    },
+  },
+  openai: {
+    label: "OpenAI",
+    needsKey: true,
+    defaultUrl: "",
+    keyPlaceholder: "sk-…",
+    models: {
+      embed: ["text-embedding-3-small", "text-embedding-3-large"],
+      distill: ["gpt-4o-mini", "gpt-4.1-mini"],
+      rerank: ["gpt-4o-mini"],
+      synthesize: ["gpt-4o", "gpt-4.1"],
+    },
+  },
+  openrouter: {
+    label: "OpenRouter",
+    needsKey: true,
+    defaultUrl: "",
+    keyPlaceholder: "sk-or-v1-…",
+    models: {
+      embed: ["openai/text-embedding-3-small", "openai/text-embedding-3-large"],
+      distill: ["anthropic/claude-3.5-haiku", "openai/gpt-4o-mini"],
+      rerank: ["openai/gpt-4o-mini", "anthropic/claude-3.5-haiku"],
+      synthesize: ["anthropic/claude-sonnet-4", "openai/gpt-4o"],
+    },
+  },
+  ollama: {
+    label: "Ollama (local)",
+    needsKey: false,
+    defaultUrl: "http://localhost:11434",
+    keyPlaceholder: "not required",
+    models: {
+      embed: ["nomic-embed-text", "mxbai-embed-large"],
+      distill: ["llama3.1", "qwen2.5"],
+      rerank: ["llama3.1"],
+      synthesize: ["llama3.1", "qwen2.5"],
+    },
+  },
+  lmstudio: {
+    label: "LM Studio (local)",
+    needsKey: false,
+    defaultUrl: "http://localhost:1234/v1",
+    keyPlaceholder: "not required",
+    models: {},
+  },
 };
 
-const CAPABILITY_LABELS: Record<string, { label: string; desc: string }> = {
-  embed: { label: "Embedding", desc: "Converts text into vector representations for semantic search" },
-  distill: { label: "Distillation", desc: "Summarizes and condenses retrieved content" },
-  rerank: { label: "Reranking", desc: "Re-scores search results by relevance to the query" },
-  synthesize: { label: "Synthesis", desc: "Generates the final answer from evidence" },
+type Capability = "embed" | "distill" | "rerank" | "synthesize";
+
+const CAPABILITIES: { id: Capability; label: string; desc: string; hint: string }[] = [
+  { id: "embed", label: "Embedding", desc: "Turns text into vectors for semantic search.", hint: "Changing the embedding model requires re-syncing sources so stored vectors match." },
+  { id: "distill", label: "Distillation", desc: "Summarises Slack threads and long documents during ingestion.", hint: "A small, fast model is ideal here." },
+  { id: "rerank", label: "Reranking", desc: "Re-scores the top search hits for relevance.", hint: "Only runs when there are 5+ results; keep it fast or disable it in Search." },
+  { id: "synthesize", label: "Synthesis", desc: "Writes the final answer from the evidence.", hint: "This model determines answer quality and latency the most." },
+];
+
+const RETRIEVERS: { id: string; label: string; desc: string }[] = [
+  { id: "vector", label: "Vector", desc: "Semantic similarity across all sources" },
+  { id: "fulltext", label: "Full-text", desc: "Keyword match with IDF boosting" },
+  { id: "code", label: "Code", desc: "Semantic search scoped to repositories" },
+  { id: "wiki_vector", label: "Wiki", desc: "Semantic search scoped to wikis/docs" },
+  { id: "slack_fts", label: "Slack messages", desc: "Keyword search over Slack" },
+  { id: "thread_summary", label: "Slack threads", desc: "Distilled thread summaries" },
+];
+
+const OIDC_PRESETS: Record<string, { label: string; issuer: string; audienceHint: string }> = {
+  google: { label: "Google", issuer: "https://accounts.google.com", audienceHint: "Your OAuth client ID" },
+  okta: { label: "Okta", issuer: "https://<org>.okta.com/oauth2/default", audienceHint: "api://default" },
+  azure: { label: "Microsoft Entra ID", issuer: "https://login.microsoftonline.com/<tenant>/v2.0", audienceHint: "Application (client) ID" },
+  generic: { label: "Generic OIDC", issuer: "https://issuer.example.com", audienceHint: "Audience / client ID" },
 };
 
-const PROVIDER_DEFAULTS: Record<string, { needsKey: boolean; needsUrl: boolean; defaultUrl: string }> = {
-  anthropic: { needsKey: true, needsUrl: false, defaultUrl: "" },
-  openai: { needsKey: true, needsUrl: false, defaultUrl: "" },
-  ollama: { needsKey: false, needsUrl: true, defaultUrl: "http://localhost:11434" },
-  openrouter: { needsKey: true, needsUrl: false, defaultUrl: "" },
-  lmstudio: { needsKey: false, needsUrl: true, defaultUrl: "http://localhost:1234/v1" },
-};
+// ---------------------------------------------------------------------------
+// Form model
+// ---------------------------------------------------------------------------
+
+interface ProviderForm { provider: string; model: string; api_key: string; base_url: string; has_key: boolean }
+
+interface SettingsForm {
+  app: { name: string; url: string; default_project_id: string; query_log_retention_days: number; audit_log_retention_days: number };
+  server: { host: string; port: number; log_level: string; cors_origins: string };
+  providers: Record<Capability, ProviderForm>;
+  search: {
+    rrf_k: number; rerank_top_n: number; rerank_enabled: boolean; rerank_timeout_s: number;
+    max_results_per_source: number; context_expansion_chunks: number;
+    retriever_weights: Record<string, number>;
+    age_decay: Record<string, number>;
+  };
+  auth: {
+    oidc_provider: string; oidc_issuer: string; oidc_audience: string; oidc_jwks_url: string;
+    oidc_client_id: string; oidc_client_secret: string; has_client_secret: boolean;
+    default_role: string; allow_api_keys: boolean; require_project_scope: boolean; mode: string;
+  };
+  notifications: Record<string, boolean>;
+}
+
+type Section = keyof SettingsForm;
+
+function toForm(s: AppSettings): SettingsForm {
+  const g = s.general || {};
+  const p = s.llm_providers || {};
+  const q = s.search || {};
+  const a = s.auth || {};
+  const cap = (c: Capability): ProviderForm => ({
+    provider: p[c]?.provider || "openai",
+    model: p[c]?.model || "",
+    api_key: "",
+    base_url: p[c]?.base_url || "",
+    has_key: Boolean(p[c]?.has_key),
+  });
+  return {
+    app: {
+      name: g.instance_name || "Nexus",
+      url: g.instance_url || "",
+      default_project_id: g.default_project_id || "",
+      query_log_retention_days: Number(g.query_log_retention_days || 90),
+      audit_log_retention_days: Number(g.audit_log_retention_days || 365),
+    },
+    server: {
+      host: g.host || "0.0.0.0",
+      port: Number(g.port || 8000),
+      log_level: g.log_level || "info",
+      cors_origins: (g.cors_origins || []).join("\n"),
+    },
+    providers: { embed: cap("embed"), distill: cap("distill"), rerank: cap("rerank"), synthesize: cap("synthesize") },
+    search: {
+      rrf_k: Number(q.rrf_k ?? 60),
+      rerank_top_n: Number(q.rerank_top_n ?? 10),
+      rerank_enabled: q.rerank_enabled ?? true,
+      rerank_timeout_s: Number(q.rerank_timeout_s ?? 4),
+      max_results_per_source: Number(q.max_results_per_source ?? 3),
+      context_expansion_chunks: Number(q.context_expansion_chunks ?? 2),
+      retriever_weights: Object.fromEntries(RETRIEVERS.map((r) => [r.id, Number(q.retriever_weights?.[r.id] ?? 1)])),
+      age_decay: {
+        slack_half_life_days: Number(q.age_decay?.slack_half_life_days ?? 90),
+        wiki_half_life_days: Number(q.age_decay?.wiki_half_life_days ?? 365),
+        code_half_life_days: Number(q.age_decay?.code_half_life_days ?? 180),
+        custom_half_life_days: Number(q.age_decay?.custom_half_life_days ?? 365),
+      },
+    },
+    auth: {
+      oidc_provider: a.oidc_provider || "",
+      oidc_issuer: a.oidc_issuer || "",
+      oidc_audience: a.oidc_audience || "",
+      oidc_jwks_url: a.oidc_jwks_url || "",
+      oidc_client_id: a.oidc_client_id || "",
+      oidc_client_secret: "",
+      has_client_secret: Boolean(a.has_client_secret),
+      default_role: a.default_role || "member",
+      allow_api_keys: a.allow_api_keys ?? true,
+      require_project_scope: a.require_project_scope ?? false,
+      mode: a.mode || "api_key",
+    },
+    notifications: { ...(s.notifications?.prefs || {}) },
+  };
+}
+
+function sectionPayload(section: Section, f: SettingsForm): Record<string, any> {
+  switch (section) {
+    case "app":
+      return { app: f.app };
+    case "server":
+      return { server: { ...f.server, cors_origins: f.server.cors_origins.split(/[\n,]/).map((x) => x.trim()).filter(Boolean) } };
+    case "providers":
+      return {
+        providers: Object.fromEntries(
+          (Object.keys(f.providers) as Capability[]).map((c) => [
+            c,
+            { provider: f.providers[c].provider, model: f.providers[c].model, base_url: f.providers[c].base_url, api_key: f.providers[c].api_key },
+          ]),
+        ),
+      };
+    case "search":
+      return { search: f.search };
+    case "auth": {
+      const { has_client_secret: _h, mode: _m, ...rest } = f.auth;
+      return { auth: rest };
+    }
+    case "notifications":
+      return { notifications: f.notifications };
+  }
+}
+
+const TABS: { id: string; label: string; sections: Section[]; icon: string }[] = [
+  { id: "general", label: "General", sections: ["app", "server"], icon: "M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z" },
+  { id: "providers", label: "LLM Providers", sections: ["providers"], icon: "M8.25 3v1.5M4.5 8.25H3m18 0h-1.5M4.5 12H3m18 0h-1.5m-15 3.75H3m18 0h-1.5M8.25 19.5V21M12 3v1.5m0 15V21m3.75-18v1.5m0 15V21m-9-1.5h10.5a2.25 2.25 0 0 0 2.25-2.25V6.75a2.25 2.25 0 0 0-2.25-2.25H6.75A2.25 2.25 0 0 0 4.5 6.75v10.5a2.25 2.25 0 0 0 2.25 2.25Z" },
+  { id: "search", label: "Search", sections: ["search"], icon: "m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" },
+  { id: "auth", label: "Authentication", sections: ["auth"], icon: "M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" },
+  { id: "notifications", label: "Notifications", sections: ["notifications"], icon: "M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0" },
+];
+
+// ---------------------------------------------------------------------------
+// Page
+// ---------------------------------------------------------------------------
 
 export default function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<"general" | "providers" | "search" | "auth" | "notifications">("general");
-  const [saved, setSaved] = useState(false);
-  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [activeTab, setActiveTab] = useState("general");
+  const [baseline, setBaseline] = useState<SettingsForm | null>(null);
+  const [form, setForm] = useState<SettingsForm | null>(null);
   const [loading, setLoading] = useState(true);
-
-  const [notifPrefs, setNotifPrefs] = useState<Record<string, boolean>>({});
-  const [authToggles, setAuthToggles] = useState({ allow_api_keys: true, require_project_scope: false });
-  const setNotifPref = (key: string, value: boolean) => setNotifPrefs((p) => ({ ...p, [key]: value }));
-
-  useEffect(() => {
-    fetchSettings()
-      .then((data) => {
-        setSettings(data);
-        if (data?.notifications?.prefs) setNotifPrefs(data.notifications.prefs);
-      })
-      .finally(() => setLoading(false));
-  }, []);
-
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  const [isAdmin, setIsAdmin] = useState(true);
+  const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
+  const [tests, setTests] = useState<Partial<Record<Capability, { running: boolean; result?: ProviderTestResult }>>>({});
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    const data = await fetchSettings();
+    if (!data) {
+      setLoadError("Could not load settings from the backend.");
+    } else {
+      const f = toForm(data);
+      setBaseline(f);
+      setForm(f);
+    }
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    load();
+    fetchProjects().then((p) => setProjects(p.map((x) => ({ id: x.id, name: x.name })))).catch(() => undefined);
+    fetchMe().then((u) => u && setIsAdmin(u.role === "admin"));
+  }, [load]);
+
+  const dirtySections = useMemo(() => {
+    if (!form || !baseline) return new Set<Section>();
+    const dirty = new Set<Section>();
+    (Object.keys(form) as Section[]).forEach((k) => {
+      if (JSON.stringify(form[k]) !== JSON.stringify(baseline[k])) dirty.add(k);
+    });
+    return dirty;
+  }, [form, baseline]);
+  const isDirty = dirtySections.size > 0;
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isDirty]);
+
+  const update = <K extends Section>(section: K, patch: Partial<SettingsForm[K]>) =>
+    setForm((f) => (f ? { ...f, [section]: { ...f[section], ...patch } } : f));
+
+  const validation = useMemo(() => {
+    const errors: string[] = [];
+    if (!form) return errors;
+    if (form.server.port < 1 || form.server.port > 65535) errors.push("Server port must be between 1 and 65535.");
+    if (form.search.rrf_k < 1) errors.push("RRF K must be at least 1.");
+    if (form.search.rerank_top_n < 1) errors.push("Rerank top N must be at least 1.");
+    if (form.providers.embed.provider === "anthropic") errors.push("Anthropic does not offer embeddings — pick another provider for Embedding.");
+    (Object.keys(form.providers) as Capability[]).forEach((c) => {
+      if (!form.providers[c].model.trim()) errors.push(`${CAPABILITIES.find((x) => x.id === c)?.label} needs a model name.`);
+    });
+    if (form.app.url && !/^https?:\/\//.test(form.app.url)) errors.push("Instance URL must start with http:// or https://.");
+    return errors;
+  }, [form]);
 
   const handleSave = async () => {
+    if (!form || !isDirty) return;
+    if (validation.length) {
+      setSaveError(validation[0]);
+      return;
+    }
     setSaving(true);
     setSaveError(null);
-
     try {
-      const formRoot = document.querySelector("[data-settings-form]") as HTMLElement | null;
-      if (!formRoot) return;
-
-      const getValue = (name: string): string => {
-        const el = formRoot.querySelector(`[data-field="${name}"]`) as HTMLInputElement | HTMLSelectElement | null;
-        return el?.value ?? "";
-      };
-
       const payload: Record<string, any> = {};
-
-      if (activeTab === "providers") {
-        const providers: Record<string, any> = {};
-        for (const cap of ["embed", "distill", "rerank", "synthesize"]) {
-          providers[cap] = {
-            provider: getValue(`${cap}-provider`),
-            model: getValue(`${cap}-model`),
-            base_url: getValue(`${cap}-base_url`),
-          };
-        }
-        payload.providers = providers;
-      }
-
-      if (activeTab === "search") {
-        payload.search = {
-          rrf_k: Number(getValue("rrf_k")) || 60,
-          rerank_top_n: Number(getValue("rerank_top_n")) || 10,
-          max_results_per_source: Number(getValue("max_results_per_source")) || 3,
-          context_expansion_chunks: Number(getValue("context_expansion_chunks")) || 2,
-          retriever_weights: Object.fromEntries(
-            ["vector", "fulltext", "code"].map((name) => [name, Number(getValue(`weight-${name}`)) || 1.0])
-          ),
-          age_decay: {
-            slack_half_life_days: Number(getValue("decay-slack")) || 90,
-            wiki_half_life_days: Number(getValue("decay-wiki")) || 365,
-            code_half_life_days: Number(getValue("decay-code")) || 180,
-            custom_half_life_days: Number(getValue("decay-custom")) || 365,
-          },
-        };
-      }
-
-      if (activeTab === "general") {
-        payload.server = {
-          host: getValue("server-host") || "0.0.0.0",
-          port: Number(getValue("server-port")) || 8000,
-        };
-      }
-
-      if (activeTab === "notifications") {
-        payload.notifications = notifPrefs;
-      }
-
-      await updateSettings(payload);
-      const refreshed = await fetchSettings();
-      if (refreshed) {
-        setSettings(refreshed);
-        if (refreshed.notifications?.prefs) setNotifPrefs(refreshed.notifications.prefs);
-      }
-
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
+      dirtySections.forEach((s) => Object.assign(payload, sectionPayload(s, form)));
+      const refreshed = await updateSettings(payload);
+      const f = toForm(refreshed);
+      setBaseline(f);
+      setForm(f);
+      setSavedAt(Date.now());
+      setTimeout(() => setSavedAt(null), 2500);
     } catch (err) {
       setSaveError((err as Error).message);
     } finally {
@@ -122,323 +319,442 @@ export default function SettingsPage() {
     }
   };
 
-  const g = settings?.general || {};
-  const p = settings?.llm_providers || {};
-  const s = settings?.search || {};
-  const a = settings?.auth || {};
-  const n = settings?.notifications || {};
+  const handleReset = () => baseline && setForm(baseline);
 
-  const providers: string[] = p.available_providers || FALLBACK_PROVIDERS;
-  const decay = s.age_decay || {};
-  const weights = s.retriever_weights || {};
+  const runTest = async (cap: Capability) => {
+    if (!form) return;
+    const pf = form.providers[cap];
+    setTests((t) => ({ ...t, [cap]: { running: true } }));
+    const result = await testProvider({ capability: cap, provider: pf.provider, model: pf.model, api_key: pf.api_key, base_url: pf.base_url });
+    setTests((t) => ({ ...t, [cap]: { running: false, result } }));
+  };
 
-  const tabs = [
-    { id: "general" as const, label: "General" },
-    { id: "providers" as const, label: "LLM Providers" },
-    { id: "search" as const, label: "Search" },
-    { id: "auth" as const, label: "Authentication" },
-    { id: "notifications" as const, label: "Notifications" },
-  ];
+  const tabIsDirty = (tabId: string) => TABS.find((t) => t.id === tabId)?.sections.some((s) => dirtySections.has(s)) ?? false;
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6" data-settings-form>
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">Settings</h1>
-        <p className="mt-1 text-2sm text-muted-foreground">Configure your Nexus instance</p>
+    <div className="mx-auto max-w-6xl">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">Settings</h1>
+          <p className="mt-1 text-2sm text-muted-foreground">
+            Instance-wide configuration is written to <code className="rounded bg-secondary px-1 py-0.5 font-mono text-2xs">config.yaml</code> and applied immediately. Notification preferences are per user.
+          </p>
+        </div>
+        {!isAdmin && (
+          <span className="rounded-md bg-warning/10 px-2.5 py-1 text-2xs font-medium text-warning">
+            Read-only — only admins can change instance settings
+          </span>
+        )}
       </div>
 
-      {/* Tabs */}
-      <div className="flex gap-1 rounded-lg border border-border bg-card p-1">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`rounded-md px-4 py-2 text-2sm font-medium transition-colors ${
-              activeTab === tab.id
-                ? "bg-primary text-primary-foreground"
-                : "text-muted-foreground hover:bg-secondary hover:text-foreground"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      {loading && (
-        <div className="rounded-xl border border-border bg-card px-6 py-8 text-center text-2sm text-muted-foreground">Loading settings...</div>
-      )}
-
-      {/* General */}
-      {activeTab === "general" && !loading && (
-        <div className="space-y-6">
-          <SettingsCard title="Instance Information" description="Basic configuration for your Nexus deployment">
-            <FormField label="Instance Name">
-              <input type="text" defaultValue={g.instance_name || "Nexus"} className="form-input" />
-            </FormField>
-            <FormField label="Instance URL">
-              <input type="url" defaultValue={g.instance_url || "https://kb.example.com"} className="form-input" />
-            </FormField>
-            <FormField label="Default Project">
-              <select defaultValue={g.default_project || "proj-1"} className="form-input">
-                <option value="proj-1">Backend API</option>
-                <option value="proj-2">HR Docs</option>
-                <option value="proj-3">DevOps</option>
-                <option value="proj-4">Engineering Wiki</option>
-              </select>
-            </FormField>
-          </SettingsCard>
-
-          <SettingsCard title="Data Retention" description="Control how long data is stored">
-            <FormField label="Query Log Retention">
-              <select defaultValue={String(g.query_log_retention_days || 90)} className="form-input">
-                <option value="30">30 days</option>
-                <option value="60">60 days</option>
-                <option value="90">90 days</option>
-                <option value="180">180 days</option>
-                <option value="365">1 year</option>
-              </select>
-            </FormField>
-            <FormField label="Audit Log Retention">
-              <select defaultValue={String(g.audit_log_retention_days || 365)} className="form-input">
-                <option value="90">90 days</option>
-                <option value="180">180 days</option>
-                <option value="365">1 year</option>
-                <option value="730">2 years</option>
-              </select>
-            </FormField>
-          </SettingsCard>
+      {loadError && (
+        <div className="mb-6 flex items-center justify-between rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-2sm text-destructive">
+          {loadError}
+          <button onClick={load} className="font-medium underline">Retry</button>
         </div>
       )}
 
-      {/* LLM Providers */}
-      {activeTab === "providers" && !loading && (
-        <div className="space-y-6">
-          <SettingsCard title="Provider Routing" description="Map each AI capability to a provider, model, and optional base URL">
-            {Object.entries(CAPABILITY_LABELS).map(([cap, { label, desc }]) => {
-              const capConfig = p[cap] || {};
-              return (
-                <div key={cap} className="space-y-2 rounded-lg border border-border/50 p-4">
-                  <div>
-                    <p className="text-2sm font-semibold text-card-foreground">{label}</p>
-                    <p className="text-2xs text-muted-foreground">{desc}</p>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <div>
-                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">Provider</label>
-                      <select defaultValue={capConfig.provider || "openai"} data-field={`${cap}-provider`} className="form-input">
-                        {providers.map((pv) => (
-                          <option key={pv} value={pv}>{PROVIDER_LABELS[pv] || pv}</option>
-                        ))}
+      <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
+        {/* Side nav */}
+        <nav className="flex gap-1 overflow-x-auto rounded-xl border border-border bg-card p-1.5 lg:flex-col lg:self-start">
+          {TABS.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-left text-2sm font-medium transition-colors ${
+                  active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-secondary hover:text-foreground"
+                }`}
+              >
+                <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d={tab.icon} />
+                </svg>
+                <span className="flex-1">{tab.label}</span>
+                {tabIsDirty(tab.id) && <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-primary-foreground" : "bg-warning"}`} title="Unsaved changes" />}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Content */}
+        <div className="min-w-0 space-y-6 pb-24">
+          {loading || !form ? (
+            <div className="space-y-4">
+              {[0, 1].map((i) => (
+                <div key={i} className="h-40 animate-pulse rounded-xl border border-border bg-card" />
+              ))}
+            </div>
+          ) : (
+            <fieldset disabled={!isAdmin && activeTab !== "notifications"} className="space-y-6 disabled:opacity-80">
+              {activeTab === "general" && (
+                <>
+                  <Card title="Instance" description="How this deployment identifies itself.">
+                    <Field label="Instance name" help="Shown in the header and in notification emails.">
+                      <input className="form-input" value={form.app.name} onChange={(e) => update("app", { name: e.target.value })} />
+                    </Field>
+                    <Field label="Public URL" help="Used to build links in notifications and MCP responses.">
+                      <input className="form-input" type="url" placeholder="https://kb.example.com" value={form.app.url} onChange={(e) => update("app", { url: e.target.value })} />
+                    </Field>
+                    <Field label="Default project" help="Pre-selected scope for new users and the MCP server.">
+                      <select className="form-input" value={form.app.default_project_id} onChange={(e) => update("app", { default_project_id: e.target.value })}>
+                        <option value="">All projects</option>
+                        {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                       </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">Model</label>
-                      <input type="text" defaultValue={capConfig.model || ""} placeholder="Model name" data-field={`${cap}-model`} className="form-input" />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">Base URL (optional)</label>
-                      <input type="url" defaultValue={capConfig.base_url || ""} placeholder="Override default endpoint" data-field={`${cap}-base_url`} className="form-input" />
-                    </div>
-                  </div>
-                  {cap === "embed" && capConfig.provider === "anthropic" && (
-                    <p className="text-2xs text-amber-500">
-                      Anthropic does not provide embeddings. Choose openai, ollama, lmstudio, or openrouter.
-                    </p>
-                  )}
-                </div>
-              );
-            })}
-          </SettingsCard>
+                    </Field>
+                  </Card>
 
-          <SettingsCard title="Provider Credentials" description="API keys and endpoints for each provider">
-            <FormField label="OpenAI API Key">
-              <input type="password" placeholder="sk-..." className="form-input" />
-            </FormField>
-            <FormField label="Anthropic API Key">
-              <input type="password" placeholder="sk-ant-..." className="form-input" />
-            </FormField>
-            <FormField label="OpenRouter API Key">
-              <input type="password" placeholder="sk-or-v1-..." className="form-input" />
-            </FormField>
-            <FormField label="Ollama Base URL">
-              <input type="url" defaultValue="http://localhost:11434" className="form-input" />
-            </FormField>
-            <FormField label="LM Studio Base URL">
-              <input type="url" defaultValue="http://localhost:1234/v1" className="form-input" />
-            </FormField>
-          </SettingsCard>
+                  <Card title="Data retention" description="Rows older than these limits are purged hourly by the backend.">
+                    <Field label="Query log" help="Powers the Analytics page.">
+                      <select className="form-input" value={form.app.query_log_retention_days} onChange={(e) => update("app", { query_log_retention_days: Number(e.target.value) })}>
+                        {[30, 60, 90, 180, 365].map((d) => <option key={d} value={d}>{d === 365 ? "1 year" : `${d} days`}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Audit log" help="Key creation, source changes, settings updates.">
+                      <select className="form-input" value={form.app.audit_log_retention_days} onChange={(e) => update("app", { audit_log_retention_days: Number(e.target.value) })}>
+                        {[90, 180, 365, 730].map((d) => <option key={d} value={d}>{d >= 365 ? `${d / 365} year${d > 365 ? "s" : ""}` : `${d} days`}</option>)}
+                      </select>
+                    </Field>
+                  </Card>
 
-          <SettingsCard title="Embedding Dimensions" description="Vector size for pgvector storage">
-            <FormField label="Dimensions">
-              <input type="number" defaultValue={p.embedding_dimensions || 1536} min={256} max={4096} className="form-input" />
-            </FormField>
-          </SettingsCard>
+                  <Card title="Server" description="Network settings for the FastAPI backend. Host and port take effect on the next restart.">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Field label="Bind host" stacked>
+                        <input className="form-input font-mono" value={form.server.host} onChange={(e) => update("server", { host: e.target.value })} />
+                      </Field>
+                      <Field label="Port" stacked>
+                        <input className="form-input font-mono" type="number" min={1} max={65535} value={form.server.port} onChange={(e) => update("server", { port: Number(e.target.value) })} />
+                      </Field>
+                    </div>
+                    <Field label="Log level" stacked>
+                      <select className="form-input sm:max-w-xs" value={form.server.log_level} onChange={(e) => update("server", { log_level: e.target.value })}>
+                        {["debug", "info", "warning", "error"].map((l) => <option key={l} value={l}>{l}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Allowed origins (CORS)" help="One origin per line. The web UI origin must be listed." stacked>
+                      <textarea className="form-input min-h-[80px] font-mono text-2sm" value={form.server.cors_origins} onChange={(e) => update("server", { cors_origins: e.target.value })} />
+                    </Field>
+                  </Card>
+                </>
+              )}
 
-          <div className="rounded-lg border border-border/50 bg-card/50 px-4 py-3">
-            <p className="text-2xs text-muted-foreground">
-              <span className="font-medium text-card-foreground">Supported providers:</span>{" "}
-              OpenAI, Anthropic, Ollama (local), LM Studio (local), and OpenRouter (multi-model aggregator).
-              Any OpenAI-compatible API can be used by selecting OpenAI and overriding the Base URL.
-            </p>
+              {activeTab === "providers" && (
+                <>
+                  <Card title="Capability routing" description="Each stage of the pipeline can use a different provider and model. Keys are stored in config.yaml and never returned to the browser.">
+                    <div className="space-y-4">
+                      {CAPABILITIES.map((cap) => {
+                        const pf = form.providers[cap.id];
+                        const meta = PROVIDER_META[pf.provider] || PROVIDER_META.openai;
+                        const suggestions = meta.models[cap.id] || [];
+                        const test = tests[cap.id];
+                        const embedWarning = cap.id === "embed" && pf.provider === "anthropic";
+                        return (
+                          <div key={cap.id} className="rounded-xl border border-border bg-background/40 p-4">
+                            <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+                              <div>
+                                <p className="text-sm font-semibold text-card-foreground">{cap.label}</p>
+                                <p className="text-2xs text-muted-foreground">{cap.desc}</p>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {test?.result && !test.running && (
+                                  <span className={`max-w-[260px] truncate rounded-md px-2 py-1 text-2xs font-medium ${test.result.ok ? "bg-success/10 text-success" : "bg-destructive/10 text-destructive"}`} title={test.result.detail || test.result.error}>
+                                    {test.result.ok ? `OK · ${test.result.latency_ms} ms · ${test.result.detail}` : test.result.error}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => runTest(cap.id)}
+                                  disabled={test?.running || !pf.model}
+                                  className="rounded-lg border border-border bg-card px-3 py-1.5 text-2xs font-medium text-foreground hover:border-primary/40 disabled:opacity-50"
+                                >
+                                  {test?.running ? "Testing…" : "Test connection"}
+                                </button>
+                              </div>
+                            </div>
+                            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+                              <Labeled label="Provider">
+                                <select
+                                  className="form-input"
+                                  value={pf.provider}
+                                  onChange={(e) => {
+                                    const next = e.target.value;
+                                    const m = PROVIDER_META[next];
+                                    update("providers", {
+                                      [cap.id]: { ...pf, provider: next, base_url: m && !m.needsKey ? m.defaultUrl : pf.base_url, has_key: false },
+                                    } as Partial<SettingsForm["providers"]>);
+                                  }}
+                                >
+                                  {FALLBACK_PROVIDERS.map((pv) => <option key={pv} value={pv}>{PROVIDER_META[pv]?.label || pv}</option>)}
+                                </select>
+                              </Labeled>
+                              <Labeled label="Model">
+                                <input
+                                  className="form-input font-mono"
+                                  list={`models-${cap.id}`}
+                                  value={pf.model}
+                                  placeholder={suggestions[0] || "model name"}
+                                  onChange={(e) => update("providers", { [cap.id]: { ...pf, model: e.target.value } } as Partial<SettingsForm["providers"]>)}
+                                />
+                                <datalist id={`models-${cap.id}`}>
+                                  {suggestions.map((m) => <option key={m} value={m} />)}
+                                </datalist>
+                              </Labeled>
+                              <Labeled label={meta.needsKey ? "API key" : "API key (optional)"}>
+                                <input
+                                  className="form-input font-mono"
+                                  type="password"
+                                  autoComplete="off"
+                                  placeholder={pf.has_key ? "•••••••• configured — enter to replace" : meta.keyPlaceholder}
+                                  value={pf.api_key}
+                                  onChange={(e) => update("providers", { [cap.id]: { ...pf, api_key: e.target.value } } as Partial<SettingsForm["providers"]>)}
+                                />
+                              </Labeled>
+                              <Labeled label="Base URL">
+                                <input
+                                  className="form-input font-mono"
+                                  placeholder={meta.defaultUrl || "provider default"}
+                                  value={pf.base_url}
+                                  onChange={(e) => update("providers", { [cap.id]: { ...pf, base_url: e.target.value } } as Partial<SettingsForm["providers"]>)}
+                                />
+                              </Labeled>
+                            </div>
+                            <p className={`mt-2 text-2xs ${embedWarning ? "text-destructive" : "text-muted-foreground"}`}>
+                              {embedWarning ? "Anthropic does not provide embeddings — choose OpenAI, OpenRouter, Ollama or LM Studio." : cap.hint}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </Card>
+                  <Callout>
+                    Any OpenAI-compatible endpoint (vLLM, Groq, Together, Azure OpenAI…) works by choosing <strong>OpenAI</strong> and setting the base URL.
+                    Use <strong>Test connection</strong> after editing to make a real call with the values above; leave the key blank to test with the stored key.
+                  </Callout>
+                </>
+              )}
+
+              {activeTab === "search" && (
+                <>
+                  <Card title="Fusion & reranking" description="How results from the retrievers are combined and re-scored.">
+                    <NumberField label="RRF K (smoothing)" help="Higher values flatten the rank contribution; 60 is the standard default." value={form.search.rrf_k} min={1} max={200} onChange={(v) => update("search", { rrf_k: v })} />
+                    <NumberField label="Max results per source" help="Caps hits from one source so a single wiki cannot crowd out others." value={form.search.max_results_per_source} min={1} max={20} onChange={(v) => update("search", { max_results_per_source: v })} />
+                    <NumberField label="Context expansion (chunks)" help="Neighbouring chunks pulled in around each hit so answers see full paragraphs." value={form.search.context_expansion_chunks} min={0} max={10} onChange={(v) => update("search", { context_expansion_chunks: v })} />
+                    <Toggle label="LLM reranking" description="Re-score the top hits with the Reranking model. Only runs when 5+ results are found." checked={form.search.rerank_enabled} onChange={(v) => update("search", { rerank_enabled: v })} />
+                    {form.search.rerank_enabled && (
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <NumberField label="Rerank top N" stacked value={form.search.rerank_top_n} min={1} max={50} onChange={(v) => update("search", { rerank_top_n: v })} />
+                        <NumberField label="Rerank timeout (s)" stacked help="Falls back to fusion order if the model is slower than this." value={form.search.rerank_timeout_s} min={0.5} max={60} step={0.5} onChange={(v) => update("search", { rerank_timeout_s: v })} />
+                      </div>
+                    )}
+                  </Card>
+
+                  <Card title="Retriever weights" description="Relative importance of each strategy during fusion. Retrievers are only run when a matching source type exists in scope.">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {RETRIEVERS.map((r) => (
+                        <div key={r.id} className="rounded-lg border border-border/60 p-3">
+                          <div className="mb-2 flex items-center justify-between">
+                            <div>
+                              <p className="text-2sm font-medium text-card-foreground">{r.label}</p>
+                              <p className="text-2xs text-muted-foreground">{r.desc}</p>
+                            </div>
+                            <span className="font-mono text-2sm text-foreground">{form.search.retriever_weights[r.id].toFixed(1)}</span>
+                          </div>
+                          <input
+                            type="range" min={0} max={3} step={0.1}
+                            value={form.search.retriever_weights[r.id]}
+                            onChange={(e) => update("search", { retriever_weights: { ...form.search.retriever_weights, [r.id]: Number(e.target.value) } })}
+                            className="w-full accent-[var(--primary)]"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </Card>
+
+                  <Card title="Freshness (age decay)" description="Half-life in days: a document loses half its score after this many days.">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {[
+                        ["slack_half_life_days", "Slack"],
+                        ["wiki_half_life_days", "Wiki"],
+                        ["code_half_life_days", "Code"],
+                        ["custom_half_life_days", "Documents / URLs"],
+                      ].map(([key, label]) => (
+                        <NumberField key={key} label={`${label} (days)`} stacked value={form.search.age_decay[key]} min={7} max={3650} onChange={(v) => update("search", { age_decay: { ...form.search.age_decay, [key]: v } })} />
+                      ))}
+                    </div>
+                  </Card>
+                </>
+              )}
+
+              {activeTab === "auth" && (
+                <>
+                  <Card title="Status" description="How users currently authenticate.">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className={`rounded-md px-2.5 py-1 text-2xs font-medium ${form.auth.mode === "oidc" ? "bg-success/10 text-success" : "bg-primary/10 text-primary"}`}>
+                        {form.auth.mode === "oidc" ? "Single sign-on (OIDC) + API keys" : "API keys only"}
+                      </span>
+                      <span className="text-2xs text-muted-foreground">
+                        {form.auth.mode === "oidc" ? "Bearer tokens are validated against the issuer below." : "Configure an OIDC issuer to enable SSO for the web UI."}
+                      </span>
+                    </div>
+                  </Card>
+
+                  <Card title="Single sign-on (OIDC)" description="Connect your identity provider. Secrets are write-only.">
+                    <Field label="Provider">
+                      <select
+                        className="form-input"
+                        value={form.auth.oidc_provider}
+                        onChange={(e) => {
+                          const preset = OIDC_PRESETS[e.target.value];
+                          update("auth", { oidc_provider: e.target.value, oidc_issuer: form.auth.oidc_issuer || preset?.issuer || "" });
+                        }}
+                      >
+                        <option value="">Not configured</option>
+                        {Object.entries(OIDC_PRESETS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Issuer URL" help="Discovery document is read from <issuer>/.well-known/openid-configuration.">
+                      <input className="form-input font-mono" placeholder={OIDC_PRESETS[form.auth.oidc_provider]?.issuer || "https://issuer.example.com"} value={form.auth.oidc_issuer} onChange={(e) => update("auth", { oidc_issuer: e.target.value })} />
+                    </Field>
+                    <Field label="Audience" help={OIDC_PRESETS[form.auth.oidc_provider]?.audienceHint}>
+                      <input className="form-input font-mono" value={form.auth.oidc_audience} onChange={(e) => update("auth", { oidc_audience: e.target.value })} />
+                    </Field>
+                    <Field label="JWKS URL" help="Leave blank to use the URL from the discovery document.">
+                      <input className="form-input font-mono" value={form.auth.oidc_jwks_url} onChange={(e) => update("auth", { oidc_jwks_url: e.target.value })} />
+                    </Field>
+                    <Field label="Client ID">
+                      <input className="form-input font-mono" value={form.auth.oidc_client_id} onChange={(e) => update("auth", { oidc_client_id: e.target.value })} />
+                    </Field>
+                    <Field label="Client secret">
+                      <input className="form-input font-mono" type="password" autoComplete="off" placeholder={form.auth.has_client_secret ? "•••••••• configured — enter to replace" : "client secret"} value={form.auth.oidc_client_secret} onChange={(e) => update("auth", { oidc_client_secret: e.target.value })} />
+                    </Field>
+                    <Field label="Default role" help="Assigned to users on their first SSO login.">
+                      <select className="form-input" value={form.auth.default_role} onChange={(e) => update("auth", { default_role: e.target.value })}>
+                        <option value="admin">Admin</option>
+                        <option value="member">Member</option>
+                        <option value="viewer">Viewer</option>
+                      </select>
+                    </Field>
+                  </Card>
+
+                  <Card title="API keys" description="Programmatic access for the CLI, MCP server and integrations.">
+                    <Toggle label="Allow API key authentication" description="When off, users can no longer create new keys." checked={form.auth.allow_api_keys} onChange={(v) => update("auth", { allow_api_keys: v })} />
+                    <Toggle label="Require project scope" description="New keys must be bound to a specific project." checked={form.auth.require_project_scope} onChange={(v) => update("auth", { require_project_scope: v })} />
+                  </Card>
+                </>
+              )}
+
+              {activeTab === "notifications" && (
+                <>
+                  <Card title="Sync notifications" description="Shown in the bell menu in the header. These preferences are yours only.">
+                    <Toggle label="Sync failure alerts" description="A source's last sync attempt returned an error." checked={form.notifications.sync_failures ?? true} onChange={(v) => update("notifications", { sync_failures: v })} />
+                    <Toggle label="Stale source warnings" description="A scheduled source hasn't synced in over 24 hours." checked={form.notifications.stale_sources ?? true} onChange={(v) => update("notifications", { stale_sources: v })} />
+                    <Toggle label="New source notifications" description="A data source was added to the knowledge base." checked={form.notifications.new_sources ?? false} onChange={(v) => update("notifications", { new_sources: v })} />
+                  </Card>
+                  <Card title="Usage notifications" description="Account-level signals.">
+                    <Toggle label="Rate limit warnings" description="You are approaching your query or token budget." checked={form.notifications.rate_limits ?? true} onChange={(v) => update("notifications", { rate_limits: v })} />
+                    <Toggle label="Weekly usage report" description="A weekly summary of questions asked and sources used." checked={form.notifications.weekly_report ?? true} onChange={(v) => update("notifications", { weekly_report: v })} />
+                  </Card>
+                </>
+              )}
+            </fieldset>
+          )}
+        </div>
+      </div>
+
+      {/* Save bar */}
+      {form && (
+        <div className={`fixed inset-x-0 bottom-0 z-20 border-t border-border bg-background/95 backdrop-blur transition-transform lg:start-[280px] ${isDirty || savedAt ? "translate-y-0" : "translate-y-full"}`}>
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-6 py-3">
+            <div className="text-2sm">
+              {savedAt && !isDirty ? (
+                <span className="flex items-center gap-1.5 text-success">
+                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" /></svg>
+                  Settings saved and applied
+                </span>
+              ) : saveError || validation[0] ? (
+                <span className="text-destructive">{saveError || validation[0]}</span>
+              ) : (
+                <span className="text-muted-foreground">
+                  Unsaved changes in {Array.from(dirtySections).map((s) => TABS.find((t) => t.sections.includes(s))?.label).filter((v, i, a) => a.indexOf(v) === i).join(", ")}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button onClick={handleReset} disabled={!isDirty || saving} className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary disabled:opacity-50">
+                Discard
+              </button>
+              <button onClick={handleSave} disabled={!isDirty || saving || validation.length > 0} className="rounded-lg bg-primary px-5 py-2 text-2sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
+                {saving ? "Saving…" : "Save changes"}
+              </button>
+            </div>
           </div>
         </div>
       )}
-
-      {/* Search */}
-      {activeTab === "search" && !loading && (
-        <div className="space-y-6">
-          <SettingsCard title="RRF Fusion" description="Reciprocal Rank Fusion parameters">
-            <FormField label="RRF K (smoothing)">
-              <input type="number" defaultValue={s.rrf_k || 60} min={1} max={200} data-field="rrf_k" className="form-input" />
-            </FormField>
-            <FormField label="Rerank Top N">
-              <input type="number" defaultValue={s.rerank_top_n || 10} min={1} max={50} data-field="rerank_top_n" className="form-input" />
-            </FormField>
-            <FormField label="Max Results Per Source">
-              <input type="number" defaultValue={s.max_results_per_source || 3} min={1} max={20} data-field="max_results_per_source" className="form-input" />
-            </FormField>
-            <FormField label="Context Expansion Chunks">
-              <input type="number" defaultValue={s.context_expansion_chunks || 2} min={0} max={10} data-field="context_expansion_chunks" className="form-input" />
-            </FormField>
-          </SettingsCard>
-
-          <SettingsCard title="Retriever Weights" description="Relative importance of each retrieval strategy">
-            {["vector", "fulltext", "code"].map((name) => (
-              <FormField key={name} label={name.replace(/_/g, " ")}>
-                <input type="number" defaultValue={weights[name] ?? 1.0} min={0} max={5} step={0.1} data-field={`weight-${name}`} className="form-input" />
-              </FormField>
-            ))}
-          </SettingsCard>
-
-          <SettingsCard title="Age Decay" description="Half-life in days — older content scores lower">
-            <FormField label="Slack (days)">
-              <input type="number" defaultValue={decay.slack_half_life_days || 90} min={7} max={730} data-field="decay-slack" className="form-input" />
-            </FormField>
-            <FormField label="Wiki (days)">
-              <input type="number" defaultValue={decay.wiki_half_life_days || 365} min={30} max={1825} data-field="decay-wiki" className="form-input" />
-            </FormField>
-            <FormField label="Code (days)">
-              <input type="number" defaultValue={decay.code_half_life_days || 180} min={30} max={1825} data-field="decay-code" className="form-input" />
-            </FormField>
-            <FormField label="Custom / Documents (days)">
-              <input type="number" defaultValue={decay.custom_half_life_days || 365} min={30} max={1825} data-field="decay-custom" className="form-input" />
-            </FormField>
-          </SettingsCard>
-        </div>
-      )}
-
-      {/* Authentication */}
-      {activeTab === "auth" && !loading && (
-        <div className="space-y-6">
-          <SettingsCard title="OIDC Configuration" description="Single sign-on via OpenID Connect">
-            <FormField label="Provider">
-              <select defaultValue="google" className="form-input">
-                <option value="google">Google</option>
-                <option value="okta">Okta</option>
-                <option value="azure">Azure AD</option>
-                <option value="generic">Generic OIDC</option>
-              </select>
-            </FormField>
-            <FormField label="Client ID">
-              <input type="text" placeholder="your-client-id" className="form-input" />
-            </FormField>
-            <FormField label="Client Secret">
-              <input type="password" placeholder="your-client-secret" className="form-input" />
-            </FormField>
-            <FormField label="Default Role">
-              <select defaultValue="member" className="form-input">
-                <option value="admin">Admin</option>
-                <option value="member">Member</option>
-                <option value="viewer">Viewer</option>
-              </select>
-            </FormField>
-          </SettingsCard>
-
-          <SettingsCard title="API Key Settings" description="Configure API key authentication">
-            <ToggleField label="Allow API Key Authentication" description="Users can create API keys for programmatic access" checked={authToggles.allow_api_keys} onChange={(v) => setAuthToggles((t) => ({ ...t, allow_api_keys: v }))} />
-            <ToggleField label="Require Project Scope" description="API keys must be scoped to a specific project" checked={authToggles.require_project_scope} onChange={(v) => setAuthToggles((t) => ({ ...t, require_project_scope: v }))} />
-          </SettingsCard>
-        </div>
-      )}
-
-      {/* Notifications */}
-      {activeTab === "notifications" && !loading && (
-        <div className="space-y-6">
-          <SettingsCard title="Sync Notifications" description="Alerts for data source sync issues">
-            <ToggleField label="Sync Failure Alerts" description="Notify when a source sync fails" checked={notifPrefs.sync_failures ?? true} onChange={(v) => setNotifPref("sync_failures", v)} />
-            <ToggleField label="Stale Source Warnings" description="Alert when a scheduled source hasn't synced in over 24 hours" checked={notifPrefs.stale_sources ?? true} onChange={(v) => setNotifPref("stale_sources", v)} />
-            <ToggleField label="New Source Notifications" description="Notify when a new data source is added" checked={notifPrefs.new_sources ?? false} onChange={(v) => setNotifPref("new_sources", v)} />
-          </SettingsCard>
-
-          <SettingsCard title="Usage Notifications" description="Alerts for system usage">
-            <ToggleField label="Rate Limit Warnings" description="Alert when you approach rate limits" checked={notifPrefs.rate_limits ?? true} onChange={(v) => setNotifPref("rate_limits", v)} />
-            <ToggleField label="Weekly Usage Report" description="Include a weekly summary of queries and usage" checked={notifPrefs.weekly_report ?? true} onChange={(v) => setNotifPref("weekly_report", v)} />
-          </SettingsCard>
-        </div>
-      )}
-
-      {/* Save bar */}
-      <div className="sticky bottom-4 flex items-center justify-end gap-3">
-        {saveError && (
-          <p className="text-2sm text-red-500">{saveError}</p>
-        )}
-        <button
-          onClick={handleSave}
-          disabled={saving}
-          className={`inline-flex items-center gap-2 rounded-lg px-6 py-2.5 text-2sm font-medium text-primary-foreground shadow-lg transition-all ${
-            saved ? "bg-success" : saving ? "bg-primary/70" : "bg-primary hover:opacity-90"
-          }`}
-        >
-          {saved ? (
-            <>
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" />
-              </svg>
-              Saved
-            </>
-          ) : saving ? (
-            "Saving..."
-          ) : (
-            "Save Changes"
-          )}
-        </button>
-      </div>
     </div>
   );
 }
 
-function SettingsCard({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
+// ---------------------------------------------------------------------------
+// Building blocks
+// ---------------------------------------------------------------------------
+
+function Card({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
   return (
-    <div className="rounded-xl border border-border bg-card">
+    <section className="rounded-xl border border-border bg-card">
       <div className="border-b border-border px-6 py-4">
         <h2 className="text-sm font-semibold text-card-foreground">{title}</h2>
         <p className="mt-0.5 text-2xs text-muted-foreground">{description}</p>
       </div>
       <div className="space-y-5 px-6 py-5">{children}</div>
+    </section>
+  );
+}
+
+function Callout({ children }: { children: React.ReactNode }) {
+  return <div className="rounded-lg border border-border/60 bg-card/60 px-4 py-3 text-2xs leading-relaxed text-muted-foreground">{children}</div>;
+}
+
+function Field({ label, help, stacked, children }: { label: string; help?: string; stacked?: boolean; children: React.ReactNode }) {
+  if (stacked) {
+    return (
+      <div className="space-y-1.5">
+        <label className="block text-2sm font-medium text-card-foreground">{label}</label>
+        {children}
+        {help && <p className="text-2xs text-muted-foreground">{help}</p>}
+      </div>
+    );
+  }
+  return (
+    <div className="grid gap-1.5 sm:grid-cols-[220px_1fr] sm:items-start">
+      <div className="sm:pt-2.5">
+        <label className="text-2sm font-medium text-card-foreground">{label}</label>
+      </div>
+      <div className="space-y-1">
+        {children}
+        {help && <p className="text-2xs text-muted-foreground">{help}</p>}
+      </div>
     </div>
   );
 }
 
-function FormField({ label, children }: { label: string; children: React.ReactNode }) {
+function Labeled({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="grid gap-1.5 sm:grid-cols-[200px_1fr] sm:items-center">
-      <label className="text-2sm font-medium capitalize text-card-foreground">{label}</label>
+    <div>
+      <label className="mb-1 block text-2xs font-medium text-muted-foreground">{label}</label>
       {children}
     </div>
   );
 }
 
-function ToggleField({
-  label,
-  description,
-  checked,
-  onChange,
-}: {
-  label: string;
-  description: string;
-  checked: boolean;
-  onChange: (next: boolean) => void;
-}) {
+function NumberField({ label, help, value, min, max, step, stacked, onChange }: { label: string; help?: string; value: number; min?: number; max?: number; step?: number; stacked?: boolean; onChange: (v: number) => void }) {
+  return (
+    <Field label={label} help={help} stacked={stacked}>
+      <input type="number" className="form-input sm:max-w-xs" value={value} min={min} max={max} step={step} onChange={(e) => onChange(Number(e.target.value))} />
+    </Field>
+  );
+}
+
+function Toggle({ label, description, checked, onChange }: { label: string; description: string; checked: boolean; onChange: (next: boolean) => void }) {
   return (
     <div className="flex items-center justify-between gap-4">
       <div>
@@ -450,15 +766,11 @@ function ToggleField({
         role="switch"
         aria-checked={checked}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-primary/40 disabled:cursor-not-allowed ${
           checked ? "bg-primary" : "bg-secondary"
         }`}
       >
-        <span
-          className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow ring-0 transition-transform ${
-            checked ? "translate-x-5" : "translate-x-0"
-          }`}
-        />
+        <span className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${checked ? "translate-x-5" : "translate-x-0"}`} />
       </button>
     </div>
   );

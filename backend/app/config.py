@@ -47,10 +47,28 @@ class ProvidersConfig(BaseModel):
 
 
 class AuthConfig(BaseModel):
+    model_config = {"extra": "ignore"}
+
     api_key: str = ""
+    oidc_provider: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
     oidc_issuer: str = ""
     oidc_audience: str = ""
     oidc_jwks_url: str = ""
+    default_role: str = "member"
+    allow_api_keys: bool = True
+    require_project_scope: bool = False
+
+
+class AppConfig(BaseModel):
+    model_config = {"extra": "ignore"}
+
+    name: str = "Nexus"
+    url: str = ""
+    default_project_id: str = ""
+    query_log_retention_days: int = 90
+    audit_log_retention_days: int = 365
 
 
 class DatabaseConfig(BaseModel):
@@ -87,6 +105,7 @@ class ServerConfig(BaseModel):
 
 
 class Settings(BaseSettings):
+    app: AppConfig = Field(default_factory=AppConfig)
     providers: ProvidersConfig = Field(default_factory=ProvidersConfig)
     auth: AuthConfig = Field(default_factory=AuthConfig)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
@@ -118,9 +137,16 @@ def load_settings() -> Settings:
 
     if isinstance(raw.get("auth"), dict):
         auth_raw = raw["auth"]
-        auth_raw.pop("oidc", None)
-        auth_raw.pop("default_role", None)
+        oidc = auth_raw.pop("oidc", None)
+        if isinstance(oidc, dict):
+            auth_raw.setdefault("oidc_provider", oidc.get("provider", "") or "")
+            auth_raw.setdefault("oidc_client_id", oidc.get("client_id", "") or "")
+            auth_raw.setdefault("oidc_client_secret", oidc.get("client_secret", "") or "")
         auth_raw.pop("session_secret", None)
+        # Unresolved ${VAR} placeholders mean "not configured"
+        for key, val in list(auth_raw.items()):
+            if isinstance(val, str) and val.startswith("${"):
+                auth_raw[key] = ""
 
     providers = raw.get("providers", {})
     if isinstance(providers, dict):

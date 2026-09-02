@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
@@ -55,14 +57,47 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     scheduler.start()
     app.state.scheduler = scheduler
 
+    retention_task = asyncio.create_task(_retention_loop(app))
+
     yield
 
     # Shutdown
+    retention_task.cancel()
     await scheduler.stop()
     await registry.close()
     await engine.dispose()
     from app.api.ratelimit import close_redis
     await close_redis()
+
+
+async def _retention_loop(app: FastAPI) -> None:
+    """Purge audit/query log rows past the configured retention, once an hour."""
+    from sqlalchemy import text as sql_text
+
+    while True:
+        try:
+            cfg = app.state.settings.app
+            async with app.state.session_factory() as session:
+                await session.execute(
+                    sql_text(
+                        "DELETE FROM audit_log WHERE action = 'query' "
+                        "AND created_at < NOW() - make_interval(days => :d)"
+                    ),
+                    {"d": int(cfg.query_log_retention_days)},
+                )
+                await session.execute(
+                    sql_text(
+                        "DELETE FROM audit_log WHERE action <> 'query' "
+                        "AND created_at < NOW() - make_interval(days => :d)"
+                    ),
+                    {"d": int(cfg.audit_log_retention_days)},
+                )
+                await session.commit()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logging.getLogger(__name__).exception("Retention cleanup failed")
+        await asyncio.sleep(3600)
 
 
 def create_app() -> FastAPI:
