@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.connectors.github import GitHubConnector
 from app.connectors.custom import CustomConnector
 from app.connectors.slack import SlackConnector
+from app.connectors.wiki import WikiConnector
 from app.models.schema import (
     CodeEmbedding,
     CustomEmbedding,
@@ -46,6 +47,7 @@ CONNECTOR_MAP: dict[str, type] = {
     "code": GitHubConnector,
     "custom": CustomConnector,
     "slack": SlackConnector,
+    "wiki": WikiConnector,
 }
 
 POLL_INTERVAL = 60

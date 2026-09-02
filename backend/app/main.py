@@ -59,6 +59,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await scheduler.stop()
     await registry.close()
     await engine.dispose()
+    from app.api.ratelimit import close_redis
+    await close_redis()
 
 
 def create_app() -> FastAPI:

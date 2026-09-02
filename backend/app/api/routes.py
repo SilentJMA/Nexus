@@ -18,6 +18,7 @@ import yaml
 from pathlib import Path
 
 from app.api.auth import get_current_user, _hash_key
+from app.api.ratelimit import check_rate_limit, check_token_budget, track_token_usage, get_usage_stats
 from app.models.schema import (
     ApiKey,
     AuditLog,
@@ -184,6 +185,9 @@ async def query(
     user: User = Depends(get_current_user),
 ) -> StreamingResponse:
     """Execute the planner + executor + synthesis pipeline, streaming results via SSE."""
+    await check_rate_limit(request, str(user.id))
+    await check_token_budget(request, str(user.id), user.role.value if hasattr(user.role, 'value') else str(user.role))
+
     pipeline = request.app.state.search_pipeline
 
     async def _stream():
@@ -922,3 +926,100 @@ async def update_settings(
     await old_registry.close()
 
     return await get_settings(request, user)
+
+
+# ---------------------------------------------------------------------------
+# Analytics
+# ---------------------------------------------------------------------------
+
+@router.get("/analytics")
+async def get_analytics(
+    request: Request,
+    user: User = Depends(get_current_user),
+    days: int = 30,
+) -> dict[str, Any]:
+    """Return aggregated analytics for the dashboard."""
+    db: AsyncSession = request.state.db
+
+    query_volume = await db.execute(
+        text("""
+            SELECT DATE(created_at) AS day, COUNT(*) AS count
+            FROM audit_log
+            WHERE action = 'query'
+              AND created_at >= NOW() - INTERVAL :days_str
+            GROUP BY DATE(created_at)
+            ORDER BY day
+        """),
+        {"days_str": f"{days} days"},
+    )
+    volume_data = [
+        {"date": row.day.isoformat(), "count": row.count}
+        for row in query_volume.fetchall()
+    ]
+
+    top_queries_result = await db.execute(
+        text("""
+            SELECT details->>'query' AS query_text, COUNT(*) AS count
+            FROM audit_log
+            WHERE action = 'query'
+              AND created_at >= NOW() - INTERVAL :days_str
+              AND details->>'query' IS NOT NULL
+            GROUP BY details->>'query'
+            ORDER BY count DESC
+            LIMIT 10
+        """),
+        {"days_str": f"{days} days"},
+    )
+    top_queries = [
+        {"query": row.query_text, "count": row.count}
+        for row in top_queries_result.fetchall()
+    ]
+
+    source_usage = []
+    for tbl in _EMBEDDING_TABLES:
+        result = await db.execute(
+            select(
+                DataSource.name,
+                DataSource.type,
+                func.count(tbl.id).label("doc_count"),
+            )
+            .join(DataSource, DataSource.id == tbl.source_id)
+            .group_by(DataSource.name, DataSource.type)
+        )
+        for row in result.fetchall():
+            source_usage.append({
+                "source_name": row.name,
+                "source_type": row.type.value if hasattr(row.type, "value") else str(row.type),
+                "document_count": row.doc_count,
+            })
+
+    total_queries_result = await db.execute(
+        text("""
+            SELECT COUNT(*) FROM audit_log
+            WHERE action = 'query'
+              AND created_at >= NOW() - INTERVAL :days_str
+        """),
+        {"days_str": f"{days} days"},
+    )
+    total_queries = total_queries_result.scalar() or 0
+
+    return {
+        "period_days": days,
+        "total_queries": total_queries,
+        "query_volume": volume_data,
+        "top_queries": top_queries,
+        "source_usage": source_usage,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Usage / Rate Limit Stats
+# ---------------------------------------------------------------------------
+
+@router.get("/usage")
+async def get_user_usage(
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Return rate limit and token budget stats for the current user."""
+    return await get_usage_stats(request, str(user.id))

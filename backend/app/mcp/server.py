@@ -9,7 +9,7 @@ import logging
 import subprocess
 from typing import Any
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.fastmcp import FastMCP
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -22,9 +22,9 @@ logger = logging.getLogger(__name__)
 TOP_K = 20
 
 
-def _create_mcp_server() -> MCPServer:
-    """Build and return a configured MCPServer with all retrieval tools."""
-    mcp = MCPServer(
+def _create_mcp_server() -> FastMCP:
+    """Build and return a configured FastMCP server with all retrieval tools."""
+    mcp = FastMCP(
         name="nexus",
         instructions="Nexus knowledge base retrieval tools. Use these to search across code, Slack, wikis, and documents.",
     )

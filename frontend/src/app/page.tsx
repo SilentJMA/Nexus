@@ -3,9 +3,11 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import StatsCard from "@/components/StatsCard";
+import OnboardingWizard from "@/components/OnboardingWizard";
 import {
   fetchDashboardStats,
   fetchSources,
+  fetchProjects,
   fetchRecentQueries,
   type DashboardStats,
   type Source,
@@ -18,18 +20,33 @@ export default function Dashboard() {
   const [sources, setSources] = useState<Source[]>([]);
   const [recentQueries, setRecentQueries] = useState<RecentQuery[]>([]);
   const [loading, setLoading] = useState(true);
+  const [showOnboarding, setShowOnboarding] = useState(false);
 
   useEffect(() => {
-    Promise.all([fetchDashboardStats(), fetchSources(), fetchRecentQueries()])
-      .then(([statsData, sourcesData, queriesData]) => {
+    loadDashboard();
+  }, []);
+
+  function loadDashboard() {
+    setLoading(true);
+    Promise.all([fetchDashboardStats(), fetchSources(), fetchProjects(), fetchRecentQueries()])
+      .then(([statsData, sourcesData, projects, queriesData]) => {
         setStats(statsData);
         setSources(sourcesData);
         setRecentQueries(queriesData);
+        let onboardingDone = false;
+        try { onboardingDone = localStorage.getItem("nexus-onboarding-complete") === "true"; } catch {}
+        if (projects.length === 0 && sourcesData.length === 0 && !onboardingDone) {
+          setShowOnboarding(true);
+        }
       })
       .finally(() => setLoading(false));
-  }, []);
+  }
 
   const healthSources = sources.slice(0, 4);
+
+  if (showOnboarding) {
+    return <OnboardingWizard onComplete={() => { setShowOnboarding(false); loadDashboard(); }} />;
+  }
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">

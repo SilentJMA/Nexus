@@ -505,6 +505,28 @@ export async function updateSettings(body: {
 }
 
 // ---------------------------------------------------------------------------
+// Analytics
+// ---------------------------------------------------------------------------
+
+export interface AnalyticsData {
+  period_days: number;
+  total_queries: number;
+  query_volume: Array<{ date: string; count: number }>;
+  top_queries: Array<{ query: string; count: number }>;
+  source_usage: Array<{ source_name: string; source_type: string; document_count: number }>;
+}
+
+export async function fetchAnalytics(days = 30): Promise<AnalyticsData | null> {
+  try {
+    const res = await fetch(`${API_BASE}/api/analytics?days=${days}`, { headers: apiHeaders() });
+    if (!res.ok) throw new Error(`${res.status}`);
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Query (SSE streaming)
 // ---------------------------------------------------------------------------
 
