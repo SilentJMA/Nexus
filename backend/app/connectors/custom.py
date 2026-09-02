@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import logging
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator
 from uuid import UUID
 
-import httpx
-
 from app.connectors.base import EmbeddingRow, RawDocument
+from app.connectors.web_pipeline import CrawlConfig, ingest_url
 
 logger = logging.getLogger(__name__)
 
@@ -28,28 +26,28 @@ class CustomConnector:
         self._urls: list[str] = []
         self._paths: list[str] = []
         self._tags: dict[str, str] = {}
-        self._client: httpx.AsyncClient | None = None
+        self._crawl_config: CrawlConfig = CrawlConfig()
 
     async def configure(self, config: dict[str, Any]) -> None:
         self._urls = config.get("urls", [])
         self._paths = config.get("paths", [])
         self._tags = config.get("tags", {})
-        self._client = httpx.AsyncClient(
-            timeout=httpx.Timeout(30.0, connect=10.0),
-            follow_redirects=True,
+        self._crawl_config = CrawlConfig(
+            deep_crawl=config.get("deep_crawl", False),
+            max_pages=config.get("max_pages", 50),
+            crawl_strategy=config.get("crawl_strategy", "bfs"),
+            force_browser=config.get("force_browser", False),
+            allowed_domains=config.get("allowed_domains", []),
         )
 
     async def fetch(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:
-        if not self._client:
-            raise RuntimeError("Connector not configured")
-
         last_sync = None
         if watermark and watermark.get("since"):
             last_sync = datetime.fromisoformat(watermark["since"])
 
         for url in self._urls:
-            doc = await self._fetch_url(url, last_sync)
-            if doc is not None:
+            async for doc in self._fetch_url(url, last_sync):
+                doc.metadata.update(self._tags)
                 yield doc
 
         for path_str in self._paths:
@@ -58,30 +56,11 @@ class CustomConnector:
 
     async def _fetch_url(
         self, url: str, since: datetime | None
-    ) -> RawDocument | None:
-        """Fetch a document from a URL."""
-        try:
-            response = await self._client.get(url)
-            response.raise_for_status()
-        except httpx.HTTPError:
-            logger.warning("Failed to fetch URL: %s", url)
-            return None
-
-        content_type = response.headers.get("content-type", "")
-        text = self._extract_text(response.text, content_type)
-        if not text or len(text) > MAX_FILE_SIZE:
-            return None
-
-        return RawDocument(
-            source_ref=url,
-            content=text,
-            metadata={
-                "type": "url",
-                "content_type": content_type.split(";")[0].strip(),
-                **self._tags,
-            },
-            updated_at=datetime.now(timezone.utc),
-        )
+    ) -> AsyncIterator[RawDocument]:
+        """Fetch documents from a URL using the web ingestion pipeline."""
+        async for doc in ingest_url(url, config=self._crawl_config):
+            doc.metadata["type"] = "url"
+            yield doc
 
     async def _fetch_path(
         self, path_str: str, since: datetime | None
@@ -126,12 +105,6 @@ class CustomConnector:
                 updated_at=mtime,
             )
 
-    def _extract_text(self, raw: str, content_type: str) -> str:
-        """Extract plain text from HTML or return as-is for text types."""
-        if "html" in content_type:
-            return _strip_html(raw)
-        return raw
-
     async def transform(self, doc: RawDocument) -> list[EmbeddingRow]:
         """Split a document into chunks for embedding."""
         chunks = _chunk_text(doc.content, CHUNK_SIZE, CHUNK_OVERLAP)
@@ -154,17 +127,7 @@ class CustomConnector:
         return {"since": datetime.now(timezone.utc).isoformat()}
 
     async def close(self) -> None:
-        if self._client:
-            await self._client.aclose()
-
-
-def _strip_html(html: str) -> str:
-    """Remove HTML tags and collapse whitespace."""
-    text = re.sub(r"<script[^>]*>.*?</script>", "", html, flags=re.DOTALL | re.IGNORECASE)
-    text = re.sub(r"<style[^>]*>.*?</style>", "", text, flags=re.DOTALL | re.IGNORECASE)
-    text = re.sub(r"<[^>]+>", " ", text)
-    text = re.sub(r"\s+", " ", text)
-    return text.strip()
+        pass
 
 
 def _chunk_text(text: str, size: int, overlap: int) -> list[str]:

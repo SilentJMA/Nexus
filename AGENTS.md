@@ -29,7 +29,9 @@ docs/research → Architecture decision records
 
 4. **Connector Protocol** — Data sources implement `Connector` in `backend/app/connectors/base.py` with `configure()`, `fetch(watermark)`, `transform()` methods. Watermark-based incremental sync.
 
-5. **Metronic Design System** — Frontend uses CSS custom properties mapped to Tailwind tokens via `@theme inline`. Dark mode via `.dark` class on `<html>`. Sidebar collapses from 280px → 80px with hover-expand.
+5. **Web Ingestion Pipeline** — Unified pipeline in `backend/app/connectors/web_pipeline.py` auto-routes URLs to the best extraction engine: trafilatura for static HTML/feeds/sitemaps, crawl4ai (headless browser) for JS-heavy pages/PDFs/deep crawls. Configurable via `CrawlConfig` dataclass.
+
+6. **Metronic Design System** — Frontend uses CSS custom properties mapped to Tailwind tokens via `@theme inline`. Dark mode via `.dark` class on `<html>`. Sidebar collapses from 280px → 80px with hover-expand.
 
 ## Commands
 
@@ -146,7 +148,6 @@ All use `httpx.AsyncClient` with streaming. Reranking is stubbed across all prov
 - All 6 search retrievers return empty results (need SQL queries against pgvector)
 - Reranking in all providers returns original order
 - OIDC JWT validation (`_validate_oidc_token` returns None)
-- No source connector implementations (only protocol defined)
 - No sync scheduler / background task runner
 - No MCP server implementation
 - No CLI implementation
@@ -163,6 +164,31 @@ All use `httpx.AsyncClient` with streaming. Reranking is stubbed across all prov
 - **Async everywhere** — All backend database queries and HTTP calls use `async/await`
 - **SQLAlchemy 2.0 style** — Use `select()` queries, not legacy `session.query()`
 - **Suspense boundaries** — Wrap `useSearchParams()` usage in `<Suspense>` for Next.js
+
+### Connectors (`backend/app/connectors/`)
+
+| File | Connector | Description |
+|------|-----------|-------------|
+| `custom.py` | `CustomConnector` | URLs (via web pipeline) + local files/directories |
+| `github.py` | `GitHubConnector` | GitHub repos via REST API |
+| `wiki.py` | `WikiConnector` | Confluence, Notion, or URL-based wiki crawl |
+| `slack.py` | `SlackConnector` | Slack workspace via Socket Mode |
+| `web_pipeline.py` | (shared) | Unified ingestion: auto-routes to trafilatura or crawl4ai |
+
+### Web Ingestion Pipeline (`backend/app/connectors/web_pipeline.py`)
+
+Auto-routes URLs to the best extraction engine:
+
+| Content Type | Engine | Detection |
+|---|---|---|
+| Static HTML | trafilatura | Default (higher extraction quality) |
+| JS-rendered SPA | crawl4ai | `force_browser: true` or trafilatura fallback |
+| PDF | crawl4ai | `.pdf` extension or `application/pdf` content-type |
+| RSS/ATOM feed | trafilatura | `.rss`/`.atom`/`.xml` extension or feed XML |
+| Sitemap | trafilatura | `sitemap` in path or sitemap XML |
+| Deep crawl | crawl4ai | `deep_crawl: true` in config (BFS/DFS) |
+
+Key exports: `CrawlConfig` (dataclass), `ingest_url()` (async iterator), `detect_strategy()`.
 
 ## Documentation
 

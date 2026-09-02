@@ -11,6 +11,7 @@ from uuid import UUID
 import httpx
 
 from app.connectors.base import EmbeddingRow, RawDocument
+from app.connectors.web_pipeline import CrawlConfig, ingest_url
 
 logger = logging.getLogger(__name__)
 
@@ -236,32 +237,14 @@ class WikiConnector:
     # ------------------------------------------------------------------
 
     async def _fetch_urls(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:
+        crawl_config = CrawlConfig(
+            deep_crawl=bool(self._urls and len(self._urls) == 1),
+            max_pages=50,
+        )
         for url in self._urls:
-            try:
-                resp = await self._client.get(url)
-                resp.raise_for_status()
-            except httpx.HTTPError:
-                logger.warning("Failed to fetch wiki URL: %s", url)
-                continue
-
-            content_type = resp.headers.get("content-type", "")
-            if "html" in content_type:
-                content = _strip_html(resp.text)
-            else:
-                content = resp.text
-
-            if not content.strip():
-                continue
-
-            yield RawDocument(
-                source_ref=url,
-                content=content,
-                metadata={
-                    "platform": "url",
-                    "content_type": content_type.split(";")[0].strip(),
-                },
-                updated_at=datetime.now(timezone.utc),
-            )
+            async for doc in ingest_url(url, config=crawl_config):
+                doc.metadata["platform"] = "url"
+                yield doc
 
     # ------------------------------------------------------------------
     # Transform

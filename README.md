@@ -8,7 +8,7 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across six parallel r
 
 - **Hybrid Search** — Combines vector similarity (pgvector HNSW), full-text search (GIN/tsvector), IDF scoring, and configurable age decay into a single ranked result set via RRF fusion (K=60)
 - **Pluggable LLM Providers** — Four capabilities (embed, distill, rerank, synthesize) independently routable to Anthropic, OpenAI, or local models (Ollama/vLLM) through YAML configuration
-- **Multi-Source Ingestion** — Built-in connectors for Slack (Socket Mode), GitHub, Confluence, Notion, and Google Docs, plus a `Connector` protocol for custom sources
+- **Multi-Source Ingestion** — Built-in connectors for Slack (Socket Mode), GitHub, Confluence, Notion, and arbitrary URLs, plus a unified web ingestion pipeline that auto-routes to the best extraction engine (trafilatura for static HTML/feeds/sitemaps, crawl4ai for JS-heavy pages/PDFs/deep crawls)
 - **Three Interfaces** — Web UI, CLI, and MCP server for integration with Claude Code, Cursor, or any MCP-compatible client
 - **Project Scoping** — Organize sources into projects with role-based access (admin/member/viewer) and per-project API keys
 - **SSE Streaming** — Real-time query pipeline streams search results and synthesized answers token by token
@@ -160,6 +160,21 @@ Use Nexus as a tool from Claude Code, Cursor, or any MCP client:
 
 **Available tools:** `search`, `search_slack`, `search_code`, `recent_prs`, `who_knows`, `subsystem_index`
 
+## Web Ingestion Pipeline
+
+The unified web pipeline (`backend/app/connectors/web_pipeline.py`) auto-detects URL types and routes to the best extraction engine:
+
+| Content Type | Engine | How it's detected |
+|---|---|---|
+| Static HTML | trafilatura | Default — higher quality text extraction with metadata |
+| JS-rendered SPA | crawl4ai | `force_browser: true` in source config, or trafilatura fallback |
+| PDF | crawl4ai | `.pdf` extension or `application/pdf` content-type |
+| RSS/ATOM feed | trafilatura | `.rss`/`.atom`/`.xml` extension or feed XML |
+| Sitemap | trafilatura | `sitemap` in path or sitemap XML |
+| Deep crawl | crawl4ai | `deep_crawl: true` in source config (BFS/DFS strategies) |
+
+Source config keys: `deep_crawl`, `max_pages`, `crawl_strategy` (bfs/dfs), `force_browser`, `allowed_domains`.
+
 ## Custom Connectors
 
 Add a data source by implementing the `Connector` protocol:
@@ -181,7 +196,15 @@ class MyConnector(Connector):
         ...
 ```
 
-Register the connector in `config.yaml` under a new source type.
+You can also use the web pipeline directly for URL-based ingestion:
+
+```python
+from app.connectors.web_pipeline import CrawlConfig, ingest_url
+
+config = CrawlConfig(deep_crawl=True, max_pages=100)
+async for doc in ingest_url("https://docs.example.com", config=config):
+    print(doc.source_ref, len(doc.content))
+```
 
 ## Database Schema
 
@@ -195,7 +218,7 @@ Key tables: `users`, `projects`, `project_members`, `data_sources`, `api_keys`, 
 ├── backend/
 │   ├── app/
 │   │   ├── api/            # FastAPI routes + auth middleware
-│   │   ├── connectors/     # Source connector protocol + implementations
+│   │   ├── connectors/     # Source connectors + web ingestion pipeline
 │   │   ├── models/         # SQLAlchemy models (users, projects, sources, embeddings)
 │   │   ├── providers/      # LLM provider abstraction (Anthropic, OpenAI, Ollama)
 │   │   └── search/         # Hybrid search pipeline (RRF fusion, reranking)

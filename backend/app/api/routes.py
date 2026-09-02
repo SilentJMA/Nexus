@@ -225,9 +225,25 @@ async def query(
 
         try:
             synthesizer = request.app.state.provider_registry.get_synthesize_provider()
+
+            if evidence:
+                system_prompt = (
+                    "You are a knowledge base assistant. Answer the question using the provided evidence. "
+                    "Cite sources when possible. If the evidence is insufficient, say so and suggest what information might help."
+                )
+                user_content = f"Evidence:\n{json.dumps(evidence, indent=2)}\n\nQuestion: {body.query}"
+            else:
+                system_prompt = (
+                    "You are a knowledge base assistant. No relevant documents were found in the knowledge base for this query. "
+                    "Let the user know that no matching content was found, and suggest they might need to: "
+                    "1) Add data sources and sync them, 2) Check that the right project is selected, "
+                    "or 3) Try rephrasing their question. Be helpful and concise."
+                )
+                user_content = f"Question: {body.query}"
+
             messages = [
-                {"role": "system", "content": "You are a knowledge base assistant. Answer the question using only the provided evidence."},
-                {"role": "user", "content": f"Evidence:\n{json.dumps(evidence, indent=2)}\n\nQuestion: {body.query}"},
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
             ]
 
             async for chunk in synthesizer.complete(messages):
@@ -360,6 +376,119 @@ async def sync_source(
     import asyncio
     asyncio.create_task(scheduler._sync_source(source.id, source.type.value))
     return {"status": "started"}
+
+
+class TestConnectionRequest(BaseModel):
+    type: str
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/sources/test-connection")
+async def test_source_connection(
+    body: TestConnectionRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Test a source connection before saving."""
+    import httpx as _httpx
+
+    source_type = body.type
+    config = body.config
+
+    if source_type == "slack":
+        bot_token = config.get("bot_token", "") or config.get("user_token", "")
+        channels = config.get("channels", [])
+        if not bot_token:
+            return {"ok": False, "error": "A Slack token is required (bot or user)"}
+
+        async with _httpx.AsyncClient(timeout=10.0) as client:
+            # Test auth
+            auth_resp = await client.get(
+                "https://slack.com/api/auth.test",
+                headers={"Authorization": f"Bearer {bot_token}"},
+            )
+            auth_data = auth_resp.json()
+            if not auth_data.get("ok"):
+                return {"ok": False, "error": f"Auth failed: {auth_data.get('error', 'unknown')}"}
+
+            team_name = auth_data.get("team", "")
+            bot_user = auth_data.get("user", "")
+
+            # Test channel access if channels provided
+            channel_results = []
+            for ch_id in channels[:5]:
+                ch_id = ch_id.strip()
+                if not ch_id:
+                    continue
+                hist_resp = await client.get(
+                    "https://slack.com/api/conversations.history",
+                    headers={"Authorization": f"Bearer {bot_token}"},
+                    params={"channel": ch_id, "limit": 1},
+                )
+                hist_data = hist_resp.json()
+                if hist_data.get("ok"):
+                    msg_count = len(hist_data.get("messages", []))
+                    channel_results.append({"channel": ch_id, "ok": True, "has_messages": msg_count > 0})
+                else:
+                    channel_results.append({"channel": ch_id, "ok": False, "error": hist_data.get("error", "unknown")})
+
+            all_channels_ok = all(c["ok"] for c in channel_results) if channel_results else True
+            return {
+                "ok": all_channels_ok,
+                "team": team_name,
+                "bot_user": bot_user,
+                "channels": channel_results,
+                "error": None if all_channels_ok else "Some channels failed — check scopes and bot membership",
+            }
+
+    elif source_type == "code":
+        repos = config.get("repos", [])
+        token = config.get("token", "")
+        if not repos:
+            return {"ok": False, "error": "At least one repository is required"}
+
+        async with _httpx.AsyncClient(timeout=10.0) as client:
+            headers = {"Accept": "application/vnd.github.v3+json"}
+            if token:
+                headers["Authorization"] = f"token {token}"
+
+            repo_results = []
+            for repo in repos[:5]:
+                resp = await client.get(f"https://api.github.com/repos/{repo}", headers=headers)
+                if resp.status_code == 200:
+                    repo_results.append({"repo": repo, "ok": True})
+                else:
+                    repo_results.append({"repo": repo, "ok": False, "error": f"HTTP {resp.status_code}"})
+
+            all_ok = all(r["ok"] for r in repo_results)
+            return {"ok": all_ok, "repos": repo_results, "error": None if all_ok else "Some repos are not accessible"}
+
+    elif source_type == "custom":
+        urls = config.get("urls", [])
+        if not urls:
+            return {"ok": True, "message": "No URLs to test (file-only source)"}
+
+        from app.connectors.web_pipeline import detect_strategy
+
+        async with _httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            url_results = []
+            for url in urls[:5]:
+                try:
+                    resp = await client.head(url)
+                    strategy = await detect_strategy(url)
+                    url_results.append({
+                        "url": url,
+                        "ok": resp.status_code < 400,
+                        "status": resp.status_code,
+                        "strategy": strategy.value,
+                    })
+                except Exception as exc:
+                    url_results.append({"url": url, "ok": False, "error": str(exc)})
+
+            all_ok = all(u["ok"] for u in url_results)
+            return {"ok": all_ok, "urls": url_results, "error": None if all_ok else "Some URLs are not reachable"}
+
+    return {"ok": True, "message": f"No test available for source type: {source_type}"}
 
 
 @router.delete("/sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)

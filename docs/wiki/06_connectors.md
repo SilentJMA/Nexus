@@ -97,59 +97,118 @@ Sources: [schema.py:70-132](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e38
 
 ---
 
+<!-- BEGIN:AUTOGEN diekg_06_connectors_web-pipeline -->
+## Web Ingestion Pipeline
+
+The unified web pipeline (`backend/app/connectors/web_pipeline.py`) auto-detects URL types and routes to the best extraction engine. It is used by `CustomConnector` and `WikiConnector` for all URL-based ingestion.
+
+### Strategy Auto-Detection
+
+The `detect_strategy(url)` function probes each URL via HTTP HEAD request and path analysis:
+
+| Content Type | Engine | Detection Method |
+|---|---|---|
+| Static HTML | trafilatura | Default — higher quality extraction with rich metadata |
+| JS-rendered SPA | crawl4ai | `force_browser: true` in config, or trafilatura fallback |
+| PDF | crawl4ai | `.pdf` extension or `application/pdf` content-type |
+| RSS/ATOM feed | trafilatura | `.rss`/`.atom`/`.xml` extension or feed XML detected |
+| Sitemap | trafilatura | `sitemap` in URL path or sitemap XML detected |
+| Deep crawl (full site) | crawl4ai | `deep_crawl: true` in config (BFS/DFS with `max_pages` limit) |
+
+### CrawlConfig
+
+Per-source crawl settings passed to `ingest_url()`:
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `deep_crawl` | `bool` | `False` | Enable multi-page site crawl |
+| `max_pages` | `int` | `50` | Maximum pages for deep crawl or sitemap |
+| `crawl_strategy` | `str` | `"bfs"` | Deep crawl traversal: `"bfs"` or `"dfs"` |
+| `force_browser` | `bool` | `False` | Always use crawl4ai's headless browser |
+| `allowed_domains` | `list[str]` | `[]` | Restrict deep crawl to these domains |
+
+### Extraction Engines
+
+**trafilatura** — Lightweight text extraction with superior quality (ROUGE-benchmarked). Extracts metadata: title, author, date, site name, categories, tags. Also handles native RSS/ATOM feed parsing and XML sitemap discovery.
+
+**crawl4ai** — Playwright-based headless browser. Produces `fit_markdown` (BM25-filtered clean markdown). Handles JavaScript-rendered pages, PDFs, and deep crawls with BFS/DFS strategies and checkpoint recovery.
+
+### Fallback Behavior
+
+For static HTML pages, the pipeline tries trafilatura first. If trafilatura returns insufficient content (< 50 characters), it automatically falls back to crawl4ai's headless browser extraction.
+
+### Usage
+
+```python
+from app.connectors.web_pipeline import CrawlConfig, ingest_url
+
+# Single page (auto-detected strategy)
+async for doc in ingest_url("https://example.com/page"):
+    print(doc.content, doc.metadata)
+
+# Deep crawl with BFS
+config = CrawlConfig(deep_crawl=True, max_pages=100, crawl_strategy="bfs")
+async for doc in ingest_url("https://docs.example.com", config=config):
+    print(doc.source_ref)
+```
+
+Sources: [web_pipeline.py](https://github.com/SilentJMA/DieKG/blob/main/cerebras-knowledge/backend/app/connectors/web_pipeline.py)
+<!-- END:AUTOGEN diekg_06_connectors_web-pipeline -->
+
+---
+
+<!-- BEGIN:AUTOGEN diekg_06_connectors_implementations -->
+## Built-in Connectors
+
+| Connector | Source Type | File | Description |
+|-----------|-----------|------|-------------|
+| `CustomConnector` | `custom` | `custom.py` | URLs (via web pipeline) + local files and directories |
+| `GitHubConnector` | `code` | `github.py` | GitHub repositories via REST API |
+| `WikiConnector` | `wiki` | `wiki.py` | Confluence, Notion, or URL-based wiki crawl |
+| `SlackConnector` | `slack` | `slack.py` | Slack workspace via Socket Mode |
+<!-- END:AUTOGEN diekg_06_connectors_implementations -->
+
+---
+
 <!-- BEGIN:AUTOGEN diekg_06_connectors_building-connectors -->
 ## Building a Custom Connector
 
-Here is a complete example of a custom connector for an RSS feed:
+Implement the `Connector` protocol to add a new data source:
 
 ```python
-from datetime import datetime
-from typing import AsyncIterator
-from dataclasses import dataclass
-import httpx
+from app.connectors.base import Connector, RawDocument, EmbeddingRow
 
-from .base import Connector, RawDocument, EmbeddingRow
+class MyConnector:
+    async def configure(self, config: dict) -> None:
+        self.api_url = config["api_url"]
 
-
-class RSSConnector:
-    """Connector for RSS/Atom feeds."""
-
-    def configure(self, config: dict) -> None:
-        self.feed_url = config["feed_url"]
-        self.client = httpx.AsyncClient()
-
-    async def fetch(self, watermark: dict) -> AsyncIterator[RawDocument]:
-        last_seen = watermark.get("last_published")
-        response = await self.client.get(self.feed_url)
-        entries = parse_feed(response.text)  # your XML parser
-
-        for entry in entries:
-            if last_seen and entry.published <= last_seen:
-                continue
-            yield RawDocument(
-                id=entry.link,
-                content=entry.summary,
-                metadata={
-                    "title": entry.title,
-                    "author": entry.author,
-                    "feed_url": self.feed_url,
-                },
-                updated_at=entry.published,
-            )
-
-    def transform(self, doc: RawDocument) -> EmbeddingRow:
-        return EmbeddingRow(
-            content=f"{doc.metadata['title']}\n\n{doc.content}",
-            metadata=doc.metadata,
-            document_id=doc.id,
-            chunk_index=0,
+    async def fetch(self, watermark: dict | None) -> AsyncIterator[RawDocument]:
+        yield RawDocument(
+            source_ref="https://example.com/doc/1",
+            content="Document text...",
+            metadata={"title": "Example"},
+            updated_at=datetime.now(timezone.utc),
         )
+
+    async def transform(self, doc: RawDocument) -> list[EmbeddingRow]:
+        # Chunk and return embedding-ready rows
+        ...
+```
+
+For URL-based connectors, use the web pipeline instead of writing extraction logic:
+
+```python
+from app.connectors.web_pipeline import CrawlConfig, ingest_url
+
+async def fetch(self, watermark):
+    async for doc in ingest_url(url, config=CrawlConfig()):
+        yield doc
 ```
 
 ### Registration
 
 1. Place your connector in `backend/app/connectors/`
-2. Add a new value to the `SourceType` enum in `schema.py` if needed ([schema.py:14-15](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L14-L15))
+2. Add a new value to the `SourceType` enum in `schema.py` if needed
 3. Register the connector class in the connector manager's type map
 4. Create a data source via `POST /api/sources` with the appropriate `source_type` and `config`
 
@@ -160,7 +219,7 @@ class RSSConnector:
 - **Error handling**: Let exceptions propagate to the sync runner, which will set `sync_status = error`. Don't silently swallow errors.
 - **Rate limiting**: Implement backoff in `fetch()` for APIs with rate limits. Use `httpx.AsyncClient` with timeout and retry configuration.
 
-Sources: [base.py:1-51](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/connectors/base.py#L1-L51), [schema.py:14-15](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L14-L15)
+Sources: [base.py](https://github.com/SilentJMA/DieKG/blob/main/cerebras-knowledge/backend/app/connectors/base.py)
 <!-- END:AUTOGEN diekg_06_connectors_building-connectors -->
 
 ---

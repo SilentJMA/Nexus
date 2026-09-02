@@ -37,32 +37,33 @@ class SlackConnector:
     """Connector for Slack channels using the Web API.
 
     Config shape:
-        bot_token: str        — xoxb-... Bot User OAuth Token
+        bot_token: str        — xoxb-... Bot User OAuth Token (use one of bot_token / user_token)
+        user_token: str       — xoxp-... User OAuth Token
         channels: list[str]   — channel IDs to ingest
         team_id: str          — Slack team/workspace ID (optional, for dedup)
     """
 
     def __init__(self, source_id: UUID, distill_provider: Any = None) -> None:
         self._source_id = source_id
-        self._bot_token = ""
+        self._token = ""
         self._channels: list[str] = []
         self._team_id = ""
         self._client: httpx.AsyncClient | None = None
         self._distill = distill_provider
 
     async def configure(self, config: dict[str, Any]) -> None:
-        self._bot_token = config.get("bot_token", "")
+        self._token = config.get("bot_token", "") or config.get("user_token", "")
         self._channels = config.get("channels", [])
         self._team_id = config.get("team_id", "")
 
-        if not self._bot_token:
-            raise ValueError("Slack bot_token is required")
+        if not self._token:
+            raise ValueError("A Slack token is required (bot_token or user_token)")
         if not self._channels:
             raise ValueError("At least one Slack channel ID is required")
 
         self._client = httpx.AsyncClient(
             base_url="https://slack.com/api",
-            headers={"Authorization": f"Bearer {self._bot_token}"},
+            headers={"Authorization": f"Bearer {self._token}"},
             timeout=httpx.Timeout(30.0, connect=10.0),
         )
 
@@ -97,8 +98,9 @@ class SlackConnector:
             resp = await self._client.get("/conversations.history", params=params)
             data = resp.json()
             if not data.get("ok"):
-                logger.warning("Slack API error for channel %s: %s", channel_id, data.get("error"))
-                break
+                error = data.get("error", "unknown_error")
+                logger.error("Slack API error for channel %s: %s", channel_id, error)
+                raise RuntimeError(f"Slack API error for channel {channel_id}: {error}")
 
             messages = data.get("messages", [])
             for msg in messages:
@@ -145,7 +147,8 @@ class SlackConnector:
         )
         data = resp.json()
         if not data.get("ok"):
-            logger.warning("Failed to fetch thread %s in %s", thread_ts, channel_id)
+            error = data.get("error", "unknown_error")
+            logger.warning("Failed to fetch thread %s in %s: %s", thread_ts, channel_id, error)
             return None
 
         messages = data.get("messages", [])

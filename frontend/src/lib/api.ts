@@ -211,6 +211,27 @@ export async function deleteSource(id: string): Promise<void> {
   if (!res.ok) throw new Error("Failed to delete source");
 }
 
+export interface TestConnectionResult {
+  ok: boolean;
+  error?: string | null;
+  team?: string;
+  bot_user?: string;
+  channels?: { channel: string; ok: boolean; error?: string; has_messages?: boolean }[];
+  repos?: { repo: string; ok: boolean; error?: string }[];
+  urls?: { url: string; ok: boolean; status?: number; error?: string }[];
+  message?: string;
+}
+
+export async function testConnection(type: string, config: Record<string, any>): Promise<TestConnectionResult> {
+  const res = await fetch(`${API_BASE}/api/sources/test-connection`, {
+    method: "POST",
+    headers: apiHeaders(),
+    body: JSON.stringify({ type, config }),
+  });
+  if (!res.ok) throw new Error("Failed to test connection");
+  return res.json();
+}
+
 // ---------------------------------------------------------------------------
 // Projects CRUD
 // ---------------------------------------------------------------------------

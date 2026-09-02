@@ -11,9 +11,11 @@ import {
   syncSource,
   uploadFile,
   addSourceToProject,
+  testConnection,
   type Source,
   type Project,
   type SourceConfig,
+  type TestConnectionResult,
 } from "@/lib/api";
 
 export default function SourcesPage() {
@@ -169,8 +171,8 @@ export default function SourcesPage() {
 
       {toast && (
         <div className={`fixed bottom-6 end-6 z-50 flex items-center gap-3 rounded-lg border px-4 py-3 shadow-lg ${
-          toast.type === "error" ? "border-destructive/30 bg-destructive/10 text-destructive" :
-          toast.type === "success" ? "border-green-500/30 bg-green-500/10 text-green-400" :
+          toast.type === "error" ? "border-red-300 bg-red-50 text-red-700 dark:border-destructive/30 dark:bg-destructive/10 dark:text-destructive" :
+          toast.type === "success" ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-400" :
           "border-border bg-card text-card-foreground"
         }`}>
           {toast.type === "info" && (
@@ -281,11 +283,33 @@ function SourceModal({
   };
 
   // Slack config
-  const [slackToken, setSlackToken] = useState((source?.config as any)?.bot_token || "");
+  const [slackTokenType, setSlackTokenType] = useState<"bot" | "user">(
+    (source?.config as any)?.user_token ? "user" : "bot"
+  );
+  const [slackToken, setSlackToken] = useState(
+    (source?.config as any)?.bot_token || (source?.config as any)?.user_token || ""
+  );
   const [slackChannels, setSlackChannels] = useState(((source?.config as any)?.channels || []).join(", ") || "");
 
   // Wiki config
   const [wikiUrls, setWikiUrls] = useState((source?.config?.urls || []).join("\n") || "");
+
+  // Test connection
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<TestConnectionResult | null>(null);
+
+  const handleTestConnection = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const config = buildConfig();
+      const result = await testConnection(type, config);
+      setTestResult(result);
+    } catch {
+      setTestResult({ ok: false, error: "Failed to reach the server" });
+    }
+    setTesting(false);
+  };
 
   const buildConfig = (): SourceConfig => {
     if (type === "code") {
@@ -295,8 +319,9 @@ function SourceModal({
       return config;
     }
     if (type === "slack") {
+      const tokenKey = slackTokenType === "user" ? "user_token" : "bot_token";
       return {
-        bot_token: slackToken.trim(),
+        [tokenKey]: slackToken.trim(),
         channels: slackChannels.split(",").map((c: string) => c.trim()).filter(Boolean),
       };
     }
@@ -466,14 +491,50 @@ function SourceModal({
               <>
                 <div>
                   <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
-                    Bot User OAuth Token
+                    Token Type
+                  </label>
+                  <div className="mt-1 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSlackTokenType("bot")}
+                      className={`flex-1 rounded-lg border px-3 py-2 text-2sm font-medium transition-colors ${
+                        slackTokenType === "bot"
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border bg-muted/30 text-muted-foreground hover:bg-muted/50"
+                      }`}
+                    >
+                      Bot Token
+                      <span className="ml-1 text-2xs opacity-60">xoxb-</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSlackTokenType("user")}
+                      className={`flex-1 rounded-lg border px-3 py-2 text-2sm font-medium transition-colors ${
+                        slackTokenType === "user"
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border bg-muted/30 text-muted-foreground hover:bg-muted/50"
+                      }`}
+                    >
+                      User Token
+                      <span className="ml-1 text-2xs opacity-60">xoxp-</span>
+                    </button>
+                  </div>
+                  <p className="mt-1 text-2xs text-muted-foreground">
+                    {slackTokenType === "bot"
+                      ? "Bot tokens require the bot to be invited to each channel"
+                      : "User tokens access channels the installing user is a member of"}
+                  </p>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                    {slackTokenType === "bot" ? "Bot User OAuth Token" : "User OAuth Token"}
                     <span className="ml-1 text-destructive">*</span>
                   </label>
                   <input
                     type="password"
                     value={slackToken}
                     onChange={(e) => setSlackToken(e.target.value)}
-                    placeholder="xoxb-..."
+                    placeholder={slackTokenType === "bot" ? "xoxb-..." : "xoxp-..."}
                     className="form-input"
                   />
                 </div>
@@ -590,11 +651,55 @@ function SourceModal({
                   )}
                 </div>
                 {!customUrls.trim() && uploadedFiles.length === 0 && (
-                  <p className="text-2xs text-amber-400">Provide at least one URL or upload a file.</p>
+                  <p className="text-2xs text-amber-600 dark:text-amber-400">Provide at least one URL or upload a file.</p>
                 )}
               </>
             )}
           </div>
+
+          {/* Test Connection Result */}
+          {testResult && (
+            <div className={`rounded-lg border p-3 text-2sm ${
+              testResult.ok
+                ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-300"
+                : "border-red-300 bg-red-50 text-red-800 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300"
+            }`}>
+              <div className="flex items-center gap-2 font-medium">
+                {testResult.ok ? (
+                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                ) : (
+                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                )}
+                {testResult.ok ? "Connection successful" : "Connection failed"}
+              </div>
+              {testResult.error && <p className="mt-1 text-2xs">{testResult.error}</p>}
+              {testResult.team && <p className="mt-1 text-2xs">Workspace: {testResult.team} (bot: {testResult.bot_user})</p>}
+              {testResult.channels && testResult.channels.length > 0 && (
+                <ul className="mt-1 space-y-0.5 text-2xs">
+                  {testResult.channels.map((ch) => (
+                    <li key={ch.channel} className="flex items-center gap-1.5">
+                      <span className={`inline-block h-1.5 w-1.5 rounded-full ${ch.ok ? "bg-emerald-500" : "bg-red-500"}`} />
+                      {ch.channel}: {ch.ok ? "accessible" : ch.error}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {testResult.repos && testResult.repos.length > 0 && (
+                <ul className="mt-1 space-y-0.5 text-2xs">
+                  {testResult.repos.map((r) => (
+                    <li key={r.repo} className="flex items-center gap-1.5">
+                      <span className={`inline-block h-1.5 w-1.5 rounded-full ${r.ok ? "bg-emerald-500" : "bg-red-500"}`} />
+                      {r.repo}: {r.ok ? "accessible" : r.error}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           {/* Sync Schedule */}
           <div>
@@ -614,20 +719,39 @@ function SourceModal({
         </div>
 
         {/* Footer */}
-        <div className="flex justify-end gap-3 border-t border-border px-6 py-4">
+        <div className="flex items-center justify-between border-t border-border px-6 py-4">
           <button
-            onClick={onClose}
-            className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary"
+            onClick={handleTestConnection}
+            disabled={!isValid() || testing}
+            className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary disabled:opacity-50"
           >
-            Cancel
+            {testing ? (
+              <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+              </svg>
+            ) : (
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9.348 14.652a3.75 3.75 0 0 1 0-5.304m5.304 0a3.75 3.75 0 0 1 0 5.304m-7.425 2.121a6.75 6.75 0 0 1 0-9.546m9.546 0a6.75 6.75 0 0 1 0 9.546M5.106 18.894c-3.808-3.807-3.808-9.98 0-13.788m13.788 0c3.808 3.808 3.808 9.981 0 13.788M12 12h.008v.008H12V12Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
+              </svg>
+            )}
+            {testing ? "Testing..." : "Test Connection"}
           </button>
-          <button
-            onClick={() => isValid() && onSubmit(name.trim(), type, schedule, buildConfig(), selectedProjectId || undefined)}
-            disabled={!isValid()}
-            className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-          >
-            {mode === "add" ? "Create Source" : "Save Changes"}
-          </button>
+          <div className="flex gap-3">
+            <button
+              onClick={onClose}
+              className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={() => isValid() && onSubmit(name.trim(), type, schedule, buildConfig(), selectedProjectId || undefined)}
+              disabled={!isValid()}
+              className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+            >
+              {mode === "add" ? "Create Source" : "Save Changes"}
+            </button>
+          </div>
         </div>
       </div>
     </div>
