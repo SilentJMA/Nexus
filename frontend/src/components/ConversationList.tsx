@@ -1,0 +1,93 @@
+"use client";
+
+import type { ConversationSummary } from "@/lib/api";
+
+interface ConversationListProps {
+  conversations: ConversationSummary[];
+  activeId: string | null;
+  onSelect: (id: string) => void;
+  onNew: () => void;
+  onDelete: (id: string) => void;
+}
+
+function groupLabel(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  const days = Math.floor((now.setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86_400_000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return "This week";
+  if (days < 30) return "This month";
+  return "Older";
+}
+
+export default function ConversationList({ conversations, activeId, onSelect, onNew, onDelete }: ConversationListProps) {
+  const groups: { label: string; items: ConversationSummary[] }[] = [];
+  for (const c of conversations) {
+    const label = groupLabel(c.updated_at || c.created_at);
+    const g = groups.find((x) => x.label === label);
+    if (g) g.items.push(c);
+    else groups.push({ label, items: [c] });
+  }
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="p-3">
+        <button
+          onClick={onNew}
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 text-2sm font-medium text-primary-foreground hover:opacity-90"
+        >
+          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+          </svg>
+          New chat
+        </button>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {conversations.length === 0 && (
+          <p className="px-2 py-6 text-center text-2sm text-muted-foreground">
+            Your past conversations will appear here.
+          </p>
+        )}
+        {groups.map((g) => (
+          <div key={g.label} className="mb-3">
+            <p className="px-2 pb-1 pt-2 text-2xs font-semibold uppercase tracking-wide text-muted-foreground">{g.label}</p>
+            <ul className="space-y-0.5">
+              {g.items.map((c) => {
+                const active = c.id === activeId;
+                return (
+                  <li key={c.id} className="group relative">
+                    <button
+                      onClick={() => onSelect(c.id)}
+                      className={`w-full rounded-lg px-2.5 py-2 pr-8 text-left text-2sm transition-colors ${
+                        active ? "bg-primary/10 font-medium text-primary" : "text-foreground hover:bg-secondary"
+                      }`}
+                    >
+                      <span className="block truncate">{c.title}</span>
+                      <span className="block text-2xs text-muted-foreground">
+                        {Math.ceil(c.message_count / 2)} {c.message_count > 2 ? "questions" : "question"}
+                      </span>
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDelete(c.id);
+                      }}
+                      title="Delete conversation"
+                      className="absolute right-1.5 top-2 hidden rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive group-hover:block"
+                    >
+                      <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
+                      </svg>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

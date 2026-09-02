@@ -57,7 +57,7 @@ class SearchPipeline:
     async def search(
         self,
         query: str,
-        project_id: str,
+        project_ids: list[str] | None = None,
         tools: list[str] | None = None,
     ) -> list[EvidenceRow]:
         available_retrievers = {
@@ -76,7 +76,7 @@ class SearchPipeline:
             retriever = available_retrievers.get(name)
             if retriever is not None:
                 try:
-                    results = await retriever(query, project_id)
+                    results = await retriever(query, project_ids or [])
                     all_results.append((name, results))
                 except Exception as exc:
                     logger.exception("Retriever %s failed: %s", name, exc)
@@ -112,7 +112,7 @@ class SearchPipeline:
     # Retrievers
     # ------------------------------------------------------------------
 
-    async def _vector_search(self, query: str, project_id: str) -> list[EvidenceRow]:
+    async def _vector_search(self, query: str, project_ids: list[str]) -> list[EvidenceRow]:
         query_embedding = await self._embed_query(query)
         embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
 
@@ -129,13 +129,13 @@ class SearchPipeline:
                 FROM embeddings_unified eu
                 JOIN data_sources ds ON ds.id = eu.source_id
                 JOIN project_sources ps ON ps.source_id = ds.id
-                WHERE ps.project_id = CAST(:project_id AS uuid)
+                WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
                 ORDER BY eu.embedding <=> CAST(:embedding AS vector)
                 LIMIT :top_k
             """),
             {
                 "embedding": embedding_literal,
-                "project_id": project_id,
+                "project_ids": project_ids, "no_filter": not project_ids,
                 "top_k": TOP_K,
             },
         )
@@ -154,7 +154,7 @@ class SearchPipeline:
             for row in rows
         ]
 
-    async def _fulltext_search(self, query: str, project_id: str) -> list[EvidenceRow]:
+    async def _fulltext_search(self, query: str, project_ids: list[str]) -> list[EvidenceRow]:
         result = await self._db.execute(
             text("""
                 WITH query_idf AS (
@@ -188,7 +188,7 @@ class SearchPipeline:
                 FROM embeddings_unified eu
                 JOIN data_sources ds ON ds.id = eu.source_id
                 JOIN project_sources ps ON ps.source_id = ds.id
-                WHERE ps.project_id = CAST(:project_id AS uuid)
+                WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
                   AND (
                       to_tsvector('english', eu.content) @@ plainto_tsquery('english', :query)
                       OR similarity(eu.content, :query) > 0.1
@@ -198,7 +198,7 @@ class SearchPipeline:
             """),
             {
                 "query": query,
-                "project_id": project_id,
+                "project_ids": project_ids, "no_filter": not project_ids,
                 "top_k": TOP_K,
             },
         )
@@ -217,7 +217,7 @@ class SearchPipeline:
             for row in rows
         ]
 
-    async def _code_search(self, query: str, project_id: str) -> list[EvidenceRow]:
+    async def _code_search(self, query: str, project_ids: list[str]) -> list[EvidenceRow]:
         query_embedding = await self._embed_query(query)
         embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
 
@@ -233,13 +233,13 @@ class SearchPipeline:
                 FROM code_embeddings ce
                 JOIN data_sources ds ON ds.id = ce.source_id
                 JOIN project_sources ps ON ps.source_id = ds.id
-                WHERE ps.project_id = CAST(:project_id AS uuid)
+                WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
                 ORDER BY ce.embedding <=> CAST(:embedding AS vector)
                 LIMIT :top_k
             """),
             {
                 "embedding": embedding_literal,
-                "project_id": project_id,
+                "project_ids": project_ids, "no_filter": not project_ids,
                 "top_k": TOP_K,
             },
         )
@@ -258,7 +258,7 @@ class SearchPipeline:
             for row in rows
         ]
 
-    async def _thread_summary_search(self, query: str, project_id: str) -> list[EvidenceRow]:
+    async def _thread_summary_search(self, query: str, project_ids: list[str]) -> list[EvidenceRow]:
         """Search over distilled Slack thread summaries stored in raw_summary."""
         query_embedding = await self._embed_query(query)
         embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
@@ -276,14 +276,14 @@ class SearchPipeline:
                 FROM slack_embeddings se
                 JOIN data_sources ds ON ds.id = se.source_id
                 JOIN project_sources ps ON ps.source_id = ds.id
-                WHERE ps.project_id = CAST(:project_id AS uuid)
+                WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
                   AND se.raw_summary != ''
                 ORDER BY se.embedding <=> CAST(:embedding AS vector)
                 LIMIT :top_k
             """),
             {
                 "embedding": embedding_literal,
-                "project_id": project_id,
+                "project_ids": project_ids, "no_filter": not project_ids,
                 "top_k": TOP_K,
             },
         )
@@ -302,7 +302,7 @@ class SearchPipeline:
             for row in rows
         ]
 
-    async def _slack_fts_search(self, query: str, project_id: str) -> list[EvidenceRow]:
+    async def _slack_fts_search(self, query: str, project_ids: list[str]) -> list[EvidenceRow]:
         """Slack-specific full-text search optimized for message content."""
         result = await self._db.execute(
             text("""
@@ -319,14 +319,14 @@ class SearchPipeline:
                 FROM slack_embeddings se
                 JOIN data_sources ds ON ds.id = se.source_id
                 JOIN project_sources ps ON ps.source_id = ds.id
-                WHERE ps.project_id = CAST(:project_id AS uuid)
+                WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
                   AND to_tsvector('english', se.content) @@ plainto_tsquery('english', :query)
                 ORDER BY rank_score DESC
                 LIMIT :top_k
             """),
             {
                 "query": query,
-                "project_id": project_id,
+                "project_ids": project_ids, "no_filter": not project_ids,
                 "top_k": TOP_K,
             },
         )
@@ -345,7 +345,7 @@ class SearchPipeline:
             for row in rows
         ]
 
-    async def _wiki_vector_search(self, query: str, project_id: str) -> list[EvidenceRow]:
+    async def _wiki_vector_search(self, query: str, project_ids: list[str]) -> list[EvidenceRow]:
         """Vector search scoped to wiki_embeddings table."""
         query_embedding = await self._embed_query(query)
         embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
@@ -362,13 +362,13 @@ class SearchPipeline:
                 FROM wiki_embeddings we
                 JOIN data_sources ds ON ds.id = we.source_id
                 JOIN project_sources ps ON ps.source_id = ds.id
-                WHERE ps.project_id = CAST(:project_id AS uuid)
+                WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
                 ORDER BY we.embedding <=> CAST(:embedding AS vector)
                 LIMIT :top_k
             """),
             {
                 "embedding": embedding_literal,
-                "project_id": project_id,
+                "project_ids": project_ids, "no_filter": not project_ids,
                 "top_k": TOP_K,
             },
         )

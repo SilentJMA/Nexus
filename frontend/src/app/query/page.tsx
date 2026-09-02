@@ -4,8 +4,17 @@ import React, { useState, useEffect, useCallback, useRef, Suspense } from "react
 import { useSearchParams } from "next/navigation";
 import SearchBar from "@/components/SearchBar";
 import CitationPanel from "@/components/CitationPanel";
-import ProjectSelector from "@/components/ProjectSelector";
-import { queryKnowledgeBase, type Citation } from "@/lib/api";
+import MultiProjectSelector from "@/components/MultiProjectSelector";
+import ConversationList from "@/components/ConversationList";
+import MarkdownMessage from "@/components/MarkdownMessage";
+import {
+  queryKnowledgeBase,
+  fetchConversations,
+  fetchConversation,
+  deleteConversation,
+  type Citation,
+  type ConversationSummary,
+} from "@/lib/api";
 
 interface ChatMessage {
   id: string;
@@ -16,12 +25,27 @@ interface ChatMessage {
   status?: string;
 }
 
+type RawEvidence = { source_url?: string; source_name?: string; source_type?: string; content?: string; score?: number };
+
+function toCitations(items: RawEvidence[]): Citation[] {
+  return items.map((item, idx) => ({
+    id: String(idx),
+    source_type: (item.source_type === "custom" ? "document" : item.source_type || "other") as Citation["source_type"],
+    source_name: item.source_name || "Source",
+    url: item.source_url || "",
+    snippet: (item.content || "").slice(0, 200),
+  }));
+}
+
 function parseSSE(
   stream: ReadableStream<Uint8Array>,
-  onToken: (text: string) => void,
-  onEvidence: (citations: Citation[]) => void,
-  onStatus: (stage: string) => void,
-  onError: (message: string) => void,
+  handlers: {
+    onConversation: (id: string, title: string) => void;
+    onToken: (text: string) => void;
+    onEvidence: (citations: Citation[]) => void;
+    onStatus: (stage: string) => void;
+    onError: (message: string) => void;
+  },
 ) {
   return (async () => {
     const reader = stream.getReader();
@@ -48,30 +72,16 @@ function parseSSE(
 
         try {
           const parsed = JSON.parse(data);
-
-          if (currentEvent === "token" && parsed.text) {
-            onToken(parsed.text);
+          if (currentEvent === "conversation" && parsed.id) {
+            handlers.onConversation(parsed.id, parsed.title || "");
+          } else if (currentEvent === "token" && parsed.text) {
+            handlers.onToken(parsed.text);
           } else if (currentEvent === "evidence" && parsed.items) {
-            const mapped: Citation[] = parsed.items.map(
-              (item: { source_url?: string; source_name?: string; source_type?: string; content?: string; score?: number }, idx: number) => ({
-                id: String(idx),
-                source_type: (item.source_type === "custom" ? "document" : item.source_type || "other") as Citation["source_type"],
-                source_name: item.source_name || "Source",
-                url: item.source_url || "",
-                snippet: (item.content || "").slice(0, 200),
-              })
-            );
-            onEvidence(mapped);
+            handlers.onEvidence(toCitations(parsed.items));
           } else if (currentEvent === "status" && parsed.stage) {
-            onStatus(parsed.stage);
+            handlers.onStatus(parsed.stage);
           } else if (currentEvent === "error" && parsed.message) {
-            onError(parsed.message);
-          }
-
-          if (parsed.type === "token" && parsed.content) {
-            onToken(parsed.content);
-          } else if (parsed.type === "citations") {
-            onEvidence(parsed.citations);
+            handlers.onError(parsed.message);
           }
         } catch {
           // skip malformed
@@ -81,282 +91,351 @@ function parseSSE(
   })();
 }
 
-function renderInlineMarkdown(text: string): React.ReactNode[] {
-  const parts: React.ReactNode[] = [];
-  const regex = /(\*\*(.+?)\*\*|`(.+?)`|_(.+?)_)/g;
-  let lastIndex = 0;
-  let match;
-  let key = 0;
-
-  while ((match = regex.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      parts.push(text.slice(lastIndex, match.index));
-    }
-    if (match[2]) {
-      parts.push(<strong key={key++} className="font-semibold">{match[2]}</strong>);
-    } else if (match[3]) {
-      parts.push(<code key={key++} className="rounded bg-secondary px-1 py-0.5 text-2sm font-mono">{match[3]}</code>);
-    } else if (match[4]) {
-      parts.push(<em key={key++}>{match[4]}</em>);
-    }
-    lastIndex = match.index + match[0].length;
-  }
-  if (lastIndex < text.length) {
-    parts.push(text.slice(lastIndex));
-  }
-  return parts;
-}
+const STATUS_LABELS: Record<string, string> = {
+  planning: "Planning search strategy…",
+  searching: "Searching your knowledge base…",
+  synthesizing: "Writing the answer…",
+};
 
 function StatusIndicator({ stage }: { stage: string }) {
-  const labels: Record<string, string> = {
-    planning: "Planning search strategy...",
-    searching: "Searching knowledge base...",
-    synthesizing: "Generating answer...",
-  };
   return (
     <div className="flex items-center gap-2 text-xs text-muted-foreground">
-      <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
-      {labels[stage] || stage}
+      <span className="flex gap-0.5">
+        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary [animation-delay:-0.3s]" />
+        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary [animation-delay:-0.15s]" />
+        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary" />
+      </span>
+      {STATUS_LABELS[stage] || stage}
     </div>
   );
 }
 
-function MessageBubble({ message, isStreaming }: { message: ChatMessage; isStreaming: boolean }) {
-  const isUser = message.role === "user";
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        } catch {
+          // clipboard unavailable
+        }
+      }}
+      className="rounded-md px-2 py-1 text-2xs text-muted-foreground hover:bg-secondary hover:text-foreground"
+    >
+      {copied ? "Copied" : "Copy"}
+    </button>
+  );
+}
 
-  if (isUser) {
+function MessageBubble({
+  message,
+  isStreaming,
+  onFollowUp,
+}: {
+  message: ChatMessage;
+  isStreaming: boolean;
+  onFollowUp: (q: string) => void;
+}) {
+  if (message.role === "user") {
     return (
       <div className="flex justify-end">
-        <div className="max-w-[75%] rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm text-primary-foreground">
+        <div className="max-w-[75%] rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm text-primary-foreground shadow-sm">
           {message.content}
         </div>
       </div>
     );
   }
 
+  const hasBody = Boolean(message.content) || Boolean(message.error);
+
   return (
     <div className="flex justify-start">
-      <div className="max-w-[85%] space-y-3">
-        <div className="flex items-start gap-3">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xs font-bold text-primary">
-            N
-          </div>
-          <div className="min-w-0 space-y-2">
-            {message.error ? (
-              <div className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-2.5 text-sm text-destructive">
-                {message.error}
-              </div>
-            ) : message.content ? (
-              <div className="rounded-2xl rounded-bl-md bg-card border border-border px-4 py-3 text-sm leading-relaxed text-card-foreground">
-                {message.content.split("\n").map((paragraph, i) => (
-                  <p key={i} className={paragraph ? "mb-2 last:mb-0" : "mb-2"}>
-                    {paragraph ? renderInlineMarkdown(paragraph) : " "}
-                  </p>
-                ))}
-                {isStreaming && (
-                  <span className="inline-block h-4 w-1.5 animate-pulse bg-primary align-middle rounded-sm" />
-                )}
-              </div>
-            ) : isStreaming && message.status ? (
-              <div className="rounded-2xl rounded-bl-md bg-card border border-border px-4 py-3">
-                <StatusIndicator stage={message.status} />
-              </div>
-            ) : isStreaming ? (
-              <div className="rounded-2xl rounded-bl-md bg-card border border-border px-4 py-3">
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
-                  Thinking...
+      <div className="flex max-w-[85%] items-start gap-3">
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xs font-bold text-primary">
+          N
+        </div>
+        <div className="min-w-0 flex-1 space-y-2">
+          {message.error ? (
+            <div className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+              <p className="font-medium">Something went wrong</p>
+              <p className="mt-1 text-2sm opacity-90">{message.error}</p>
+              <button
+                onClick={() => onFollowUp("__retry__")}
+                className="mt-2 text-2sm font-medium underline"
+              >
+                Try again
+              </button>
+            </div>
+          ) : message.content ? (
+            <div className="group rounded-2xl rounded-bl-md border border-border bg-card px-4 py-3 text-card-foreground shadow-sm">
+              <MarkdownMessage content={message.content} citations={message.citations} />
+              {isStreaming && (
+                <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-primary align-middle" />
+              )}
+              {!isStreaming && (
+                <div className="mt-2 flex items-center justify-end gap-1 border-t border-border/60 pt-2 opacity-0 transition-opacity group-hover:opacity-100">
+                  <CopyButton text={message.content} />
                 </div>
-              </div>
-            ) : null}
+              )}
+            </div>
+          ) : isStreaming ? (
+            <div className="rounded-2xl rounded-bl-md border border-border bg-card px-4 py-3">
+              <StatusIndicator stage={message.status || "planning"} />
+            </div>
+          ) : null}
 
-            {message.citations.length > 0 && (
-              <CitationPanel citations={message.citations} collapsible />
-            )}
-          </div>
+          {hasBody && !isStreaming && message.citations.length > 0 && (
+            <CitationPanel citations={message.citations} collapsible />
+          )}
         </div>
       </div>
     </div>
   );
 }
 
+const STORAGE_PROJECTS = "nexus-query-projects";
+
 function QueryContent() {
   const searchParams = useSearchParams();
   const initialQuery = searchParams.get("q") || "";
 
-  const [projectId, setProjectId] = useState(() => {
+  const [projectIds, setProjectIds] = useState<string[]>(() => {
     try {
-      return localStorage.getItem("nexus-project") || "";
+      const raw = localStorage.getItem(STORAGE_PROJECTS);
+      if (raw) return JSON.parse(raw);
+      const legacy = localStorage.getItem("nexus-project");
+      return legacy ? [legacy] : [];
     } catch {
-      return "";
+      return [];
     }
   });
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [selectedCitations, setSelectedCitations] = useState<Citation[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const lastQueryRef = useRef<string>("");
 
-  const scrollToBottom = useCallback(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_PROJECTS, JSON.stringify(projectIds));
+    } catch {
+      // ignore
+    }
+  }, [projectIds]);
+
+  const refreshConversations = useCallback(async () => {
+    setConversations(await fetchConversations());
   }, []);
 
   useEffect(() => {
-    scrollToBottom();
-  }, [messages, scrollToBottom]);
+    refreshConversations();
+  }, [refreshConversations]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  const startNewChat = useCallback(() => {
+    setConversationId(null);
+    setMessages([]);
+    setSelectedCitations([]);
+  }, []);
+
+  const openConversation = useCallback(async (id: string) => {
+    const detail = await fetchConversation(id);
+    if (!detail) return;
+    setConversationId(id);
+    if (detail.project_ids.length) setProjectIds(detail.project_ids);
+    const loaded: ChatMessage[] = detail.messages.map((m) => ({
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      citations: toCitations(m.citations),
+    }));
+    setMessages(loaded);
+    const lastAssistant = [...loaded].reverse().find((m) => m.role === "assistant");
+    setSelectedCitations(lastAssistant?.citations ?? []);
+  }, []);
+
+  const removeConversation = useCallback(
+    async (id: string) => {
+      try {
+        await deleteConversation(id);
+        setConversations((prev) => prev.filter((c) => c.id !== id));
+        if (id === conversationId) startNewChat();
+      } catch {
+        // surface silently; list refresh will reconcile
+      }
+    },
+    [conversationId, startNewChat],
+  );
 
   const executeQuery = useCallback(
     async (query: string) => {
-      const userMsg: ChatMessage = {
-        id: `user-${Date.now()}`,
-        role: "user",
-        content: query,
-        citations: [],
-      };
-      const assistantId = `assistant-${Date.now()}`;
-      const assistantMsg: ChatMessage = {
-        id: assistantId,
-        role: "assistant",
-        content: "",
-        citations: [],
-        status: "planning",
-      };
+      if (query === "__retry__") query = lastQueryRef.current;
+      if (!query) return;
+      lastQueryRef.current = query;
 
-      setMessages((prev) => [...prev, userMsg, assistantMsg]);
+      const userMsg: ChatMessage = { id: `user-${Date.now()}`, role: "user", content: query, citations: [] };
+      const assistantId = `assistant-${Date.now()}`;
+      const assistantMsg: ChatMessage = { id: assistantId, role: "assistant", content: "", citations: [], status: "planning" };
+
+      setMessages((prev) => [...prev.filter((m) => !m.error), userMsg, assistantMsg]);
       setIsLoading(true);
       setSelectedCitations([]);
 
-      try {
-        const stream = queryKnowledgeBase(query, projectId);
+      const patch = (fn: (m: ChatMessage) => ChatMessage) =>
+        setMessages((prev) => prev.map((m) => (m.id === assistantId ? fn(m) : m)));
 
-        await parseSSE(
-          stream,
-          (text) => {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId ? { ...m, content: m.content + text } : m
-              )
-            );
-          },
-          (citations) => {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId ? { ...m, citations } : m
-              )
-            );
+      try {
+        const stream = queryKnowledgeBase(query, projectIds, conversationId);
+        await parseSSE(stream, {
+          onConversation: (id) => setConversationId(id),
+          onToken: (text) => patch((m) => ({ ...m, content: m.content + text })),
+          onEvidence: (citations) => {
+            patch((m) => ({ ...m, citations }));
             setSelectedCitations(citations);
           },
-          (stage) => {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId ? { ...m, status: stage } : m
-              )
-            );
-          },
-          (message) => {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId ? { ...m, error: message } : m
-              )
-            );
-          },
-        );
+          onStatus: (stage) => patch((m) => ({ ...m, status: stage })),
+          onError: (message) => patch((m) => ({ ...m, error: message })),
+        });
       } catch (err) {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId
-              ? { ...m, error: err instanceof Error ? err.message : "Failed to get answer" }
-              : m
-          )
-        );
+        patch((m) => ({ ...m, error: err instanceof Error ? err.message : "Failed to get answer" }));
       } finally {
         setIsLoading(false);
+        refreshConversations();
       }
     },
-    [projectId]
+    [projectIds, conversationId, refreshConversations],
   );
 
   useEffect(() => {
-    if (initialQuery) {
-      executeQuery(initialQuery);
-    }
+    if (initialQuery) executeQuery(initialQuery);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return (
-    <div className="flex h-[calc(100vh-64px)] flex-col">
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-border px-6 py-3">
-        <div className="flex items-center gap-2">
-          <h1 className="text-sm font-semibold text-foreground">Knowledge Base</h1>
-          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary">
-            {messages.filter((m) => m.role === "user").length} questions
-          </span>
-        </div>
-        <ProjectSelector value={projectId} onChange={setProjectId} />
-      </div>
+  const questionCount = messages.filter((m) => m.role === "user").length;
 
-      <div className="flex min-h-0 flex-1">
-        {/* Chat area */}
-        <div className="flex min-w-0 flex-1 flex-col">
-          {/* Messages */}
-          <div className="flex-1 overflow-y-auto px-6 py-4">
-            {messages.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center gap-4">
-                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10">
-                  <svg className="h-7 w-7 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.076-4.076a1.526 1.526 0 0 1 1.037-.443 48.282 48.282 0 0 0 5.68-.494c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" />
-                  </svg>
-                </div>
-                <div className="text-center">
-                  <p className="text-sm font-medium text-foreground">Ask your knowledge base</p>
-                  <p className="mt-1 text-2sm text-muted-foreground">
-                    Search across all your documents, code, and conversations
-                  </p>
-                </div>
-                <div className="mt-2 flex flex-wrap justify-center gap-2">
-                  {["What is the architecture?", "How does authentication work?", "What APIs are available?"].map((q) => (
-                    <button
-                      key={q}
-                      onClick={() => executeQuery(q)}
-                      className="rounded-full border border-border bg-card px-3 py-1.5 text-2sm text-muted-foreground transition-colors hover:border-primary/30 hover:text-foreground"
-                    >
-                      {q}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div className="mx-auto max-w-3xl space-y-4">
-                {messages.map((msg) => (
-                  <MessageBubble
-                    key={msg.id}
-                    message={msg}
-                    isStreaming={isLoading && msg.id === messages[messages.length - 1]?.id}
-                  />
-                ))}
-                <div ref={messagesEndRef} />
-              </div>
+  return (
+    <div className="flex h-[calc(100vh-64px)]">
+      {/* History sidebar */}
+      <aside
+        className={`hidden shrink-0 border-r border-border bg-card/40 transition-all md:block ${historyOpen ? "w-64" : "w-0 overflow-hidden border-r-0"}`}
+      >
+        <ConversationList
+          conversations={conversations}
+          activeId={conversationId}
+          onSelect={openConversation}
+          onNew={startNewChat}
+          onDelete={removeConversation}
+        />
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-border px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setHistoryOpen((o) => !o)}
+              title={historyOpen ? "Hide history" : "Show history"}
+              className="hidden rounded-lg p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground md:block"
+            >
+              <svg className="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
+              </svg>
+            </button>
+            <h1 className="text-sm font-semibold text-foreground">Knowledge Base</h1>
+            {questionCount > 0 && (
+              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary">
+                {questionCount} {questionCount === 1 ? "question" : "questions"}
+              </span>
             )}
           </div>
-
-          {/* Input */}
-          <div className="border-t border-border bg-background px-6 py-4">
-            <div className="mx-auto max-w-3xl">
-              <SearchBar
-                onSubmit={executeQuery}
-                disabled={isLoading}
-                placeholder="Ask a follow-up question..."
-                variant="chat"
-              />
-            </div>
-          </div>
+          <MultiProjectSelector value={projectIds} onChange={setProjectIds} />
         </div>
 
-        {/* Side panel for latest citations */}
-        {selectedCitations.length > 0 && (
-          <div className="hidden w-72 shrink-0 overflow-y-auto border-l border-border p-4 xl:block">
-            <CitationPanel citations={selectedCitations} />
+        <div className="flex min-h-0 flex-1">
+          {/* Chat area */}
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+              {messages.length === 0 ? (
+                <EmptyState onAsk={executeQuery} />
+              ) : (
+                <div className="mx-auto max-w-3xl space-y-5">
+                  {messages.map((msg, i) => (
+                    <MessageBubble
+                      key={msg.id}
+                      message={msg}
+                      isStreaming={isLoading && i === messages.length - 1}
+                      onFollowUp={executeQuery}
+                    />
+                  ))}
+                  <div ref={messagesEndRef} />
+                </div>
+              )}
+            </div>
+
+            <div className="border-t border-border bg-background px-4 py-4 sm:px-6">
+              <div className="mx-auto max-w-3xl">
+                <SearchBar
+                  onSubmit={executeQuery}
+                  disabled={isLoading}
+                  placeholder={messages.length ? "Ask a follow-up question…" : "Ask anything about your knowledge base…"}
+                  variant="chat"
+                />
+                <p className="mt-2 text-center text-2xs text-muted-foreground">
+                  Answers are generated from your indexed sources. Press Enter to send, Shift+Enter for a new line.
+                </p>
+              </div>
+            </div>
           </div>
-        )}
+
+          {selectedCitations.length > 0 && (
+            <div className="hidden w-72 shrink-0 overflow-y-auto border-l border-border p-4 xl:block">
+              <CitationPanel citations={selectedCitations} />
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EmptyState({ onAsk }: { onAsk: (q: string) => void }) {
+  const suggestions = [
+    "Summarize what this knowledge base covers",
+    "What are the Zalando channel signs and IDs?",
+    "How does authentication work?",
+    "What APIs are available?",
+  ];
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-5 px-4">
+      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10">
+        <svg className="h-7 w-7 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.076-4.076a1.526 1.526 0 0 1 1.037-.443 48.282 48.282 0 0 0 5.68-.494c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" />
+        </svg>
+      </div>
+      <div className="text-center">
+        <p className="text-base font-semibold text-foreground">What would you like to know?</p>
+        <p className="mt-1 text-2sm text-muted-foreground">
+          Search across your documents, wikis, code and conversations. Pick one or more projects above to narrow the scope.
+        </p>
+      </div>
+      <div className="grid w-full max-w-xl gap-2 sm:grid-cols-2">
+        {suggestions.map((q) => (
+          <button
+            key={q}
+            onClick={() => onAsk(q)}
+            className="rounded-xl border border-border bg-card px-3.5 py-2.5 text-left text-2sm text-foreground transition-colors hover:border-primary/40 hover:bg-primary/5"
+          >
+            {q}
+          </button>
+        ))}
       </div>
     </div>
   );

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -23,6 +24,8 @@ from app.models.schema import (
     ApiKey,
     AuditLog,
     CodeEmbedding,
+    Conversation,
+    ConversationMessage,
     CustomEmbedding,
     DataSource,
     Project,
@@ -66,9 +69,31 @@ async def _total_documents(db: AsyncSession) -> int:
 
 class QueryRequest(BaseModel):
     query: str
-    project_id: str
+    project_ids: list[str] = Field(default_factory=list)
+    conversation_id: str | None = None
     tools: list[str] | None = None
     max_results: int = Field(default=10, ge=1, le=50)
+
+
+class ConversationSummary(BaseModel):
+    id: str
+    title: str
+    project_ids: list[str]
+    message_count: int
+    created_at: str
+    updated_at: str
+
+
+class ConversationMessageResponse(BaseModel):
+    id: str
+    role: str
+    content: str
+    citations: list[dict[str, Any]]
+    created_at: str
+
+
+class ConversationDetail(ConversationSummary):
+    messages: list[ConversationMessageResponse]
 
 
 class SourceCreateRequest(BaseModel):
@@ -189,8 +214,40 @@ async def query(
     await check_token_budget(request, str(user.id), user.role.value if hasattr(user.role, 'value') else str(user.role))
 
     pipeline = request.app.state.search_pipeline
+    db: AsyncSession = request.state.db
+
+    conversation: Conversation | None = None
+    if body.conversation_id:
+        result = await db.execute(
+            select(Conversation).where(
+                Conversation.id == UUID(body.conversation_id),
+                Conversation.user_id == user.id,
+            )
+        )
+        conversation = result.scalar_one_or_none()
+    if conversation is None:
+        conversation = Conversation(
+            user_id=user.id,
+            title=body.query.strip()[:80] or "New conversation",
+            project_ids=body.project_ids,
+        )
+        db.add(conversation)
+        await db.flush()
+
+    history_result = await db.execute(
+        select(ConversationMessage)
+        .where(ConversationMessage.conversation_id == conversation.id)
+        .order_by(ConversationMessage.created_at.desc())
+        .limit(HISTORY_TURNS * 2)
+    )
+    history = list(reversed(history_result.scalars().all()))
+
+    db.add(ConversationMessage(conversation_id=conversation.id, role="user", content=body.query))
+    await db.commit()
+    conversation_id = str(conversation.id)
 
     async def _stream():
+        yield _sse_event("conversation", {"id": conversation_id, "title": conversation.title})
         yield _sse_event("status", {"stage": "planning"})
 
         tools = body.tools
@@ -198,14 +255,14 @@ async def query(
             from app.search.planner import plan_query
             try:
                 planner_provider = request.app.state.provider_registry.get_distill_provider()
-                tools = await plan_query(body.query, planner_provider, body.project_id)
+                tools = await plan_query(body.query, planner_provider, None)
             except Exception:
                 tools = None
         yield _sse_event("status", {"stage": "searching", "tools": tools or []})
 
         results = await pipeline.search(
             query=body.query,
-            project_id=body.project_id,
+            project_ids=body.project_ids,
             tools=tools,
         )
 
@@ -223,35 +280,49 @@ async def query(
 
         yield _sse_event("status", {"stage": "synthesizing"})
 
+        answer_parts: list[str] = []
         try:
             synthesizer = request.app.state.provider_registry.get_synthesize_provider()
 
-            if evidence:
-                system_prompt = (
-                    "You are a knowledge base assistant. Answer the question using the provided evidence. "
-                    "Cite sources when possible. If the evidence is insufficient, say so and suggest what information might help."
-                )
-                user_content = f"Evidence:\n{json.dumps(evidence, indent=2)}\n\nQuestion: {body.query}"
-            else:
-                system_prompt = (
-                    "You are a knowledge base assistant. No relevant documents were found in the knowledge base for this query. "
-                    "Let the user know that no matching content was found, and suggest they might need to: "
-                    "1) Add data sources and sync them, 2) Check that the right project is selected, "
-                    "or 3) Try rephrasing their question. Be helpful and concise."
-                )
-                user_content = f"Question: {body.query}"
+            messages: list[dict[str, str]] = [{"role": "system", "content": SYNTHESIS_PROMPT}]
+            for m in history:
+                messages.append({"role": m.role, "content": m.content})
 
-            messages = [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content},
-            ]
+            if evidence:
+                numbered = "\n\n".join(
+                    f"[{i + 1}] {e['source_name']} — {e['source_url']}\n{e['content']}"
+                    for i, e in enumerate(evidence)
+                )
+                user_content = f"Evidence:\n{numbered}\n\nQuestion: {body.query}"
+            else:
+                user_content = (
+                    f"Question: {body.query}\n\n(No matching documents were found in the selected projects.)"
+                )
+            messages.append({"role": "user", "content": user_content})
 
             async for chunk in synthesizer.complete(messages):
+                answer_parts.append(chunk)
                 yield _sse_event("token", {"text": chunk})
 
             yield _sse_event("done", {})
         except Exception as exc:
             yield _sse_event("error", {"message": str(exc)})
+
+        try:
+            db.add(ConversationMessage(
+                conversation_id=conversation.id,
+                role="assistant",
+                content="".join(answer_parts),
+                citations=evidence,
+            ))
+            await db.execute(
+                update(Conversation)
+                .where(Conversation.id == conversation.id)
+                .values(updated_at=func.now())
+            )
+            await db.commit()
+        except Exception:
+            logger.exception("Failed to persist assistant message")
 
     return StreamingResponse(
         _stream(),
@@ -262,6 +333,113 @@ async def query(
 
 def _sse_event(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+logger = logging.getLogger(__name__)
+
+HISTORY_TURNS = 6
+
+SYNTHESIS_PROMPT = """You are Nexus, a friendly assistant for a company knowledge base.
+
+How to answer:
+- Lead with the direct answer in one or two sentences. Then add supporting detail only if useful.
+- Write in plain, conversational language. Prefer short paragraphs and bullet points over walls of text.
+- Use Markdown: **bold** for the key facts the user asked for, bullet lists for multiple items, and tables when comparing several values.
+- Cite evidence inline with numbered references like [1] or [2] matching the evidence list. Do not paste raw URLs or JSON into the answer.
+- Never wrap file names, identifiers, or URLs in underscores or asterisks — put them in `inline code` instead.
+- Use the conversation history to understand follow-up questions ("what about .at?" refers to the previous topic).
+- If the evidence does not answer the question, say so briefly and suggest what to try (rephrase, select more projects, or sync a source). Do not invent facts.
+"""
+
+
+# ---------------------------------------------------------------------------
+# Conversations
+# ---------------------------------------------------------------------------
+
+def _conversation_summary(c: Conversation, count: int) -> ConversationSummary:
+    return ConversationSummary(
+        id=str(c.id),
+        title=c.title,
+        project_ids=list(c.project_ids or []),
+        message_count=count,
+        created_at=c.created_at.isoformat() if c.created_at else "",
+        updated_at=c.updated_at.isoformat() if c.updated_at else "",
+    )
+
+
+@router.get("/conversations")
+async def list_conversations(
+    request: Request,
+    user: User = Depends(get_current_user),
+    limit: int = 50,
+) -> list[ConversationSummary]:
+    db: AsyncSession = request.state.db
+    count_sub = (
+        select(func.count(ConversationMessage.id))
+        .where(ConversationMessage.conversation_id == Conversation.id)
+        .scalar_subquery()
+    )
+    result = await db.execute(
+        select(Conversation, count_sub)
+        .where(Conversation.user_id == user.id)
+        .order_by(Conversation.updated_at.desc())
+        .limit(min(limit, 200))
+    )
+    return [_conversation_summary(c, n or 0) for c, n in result.all()]
+
+
+@router.get("/conversations/{conversation_id}")
+async def get_conversation(
+    conversation_id: UUID,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> ConversationDetail:
+    db: AsyncSession = request.state.db
+    result = await db.execute(
+        select(Conversation).where(Conversation.id == conversation_id, Conversation.user_id == user.id)
+    )
+    conv = result.scalar_one_or_none()
+    if conv is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    msgs_result = await db.execute(
+        select(ConversationMessage)
+        .where(ConversationMessage.conversation_id == conv.id)
+        .order_by(ConversationMessage.created_at)
+    )
+    msgs = msgs_result.scalars().all()
+    summary = _conversation_summary(conv, len(msgs))
+    return ConversationDetail(
+        **summary.model_dump(),
+        messages=[
+            ConversationMessageResponse(
+                id=str(m.id),
+                role=m.role,
+                content=m.content,
+                citations=list(m.citations or []),
+                created_at=m.created_at.isoformat() if m.created_at else "",
+            )
+            for m in msgs
+        ],
+    )
+
+
+@router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+async def delete_conversation(
+    conversation_id: UUID,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> None:
+    db: AsyncSession = request.state.db
+    result = await db.execute(
+        select(Conversation).where(Conversation.id == conversation_id, Conversation.user_id == user.id)
+    )
+    conv = result.scalar_one_or_none()
+    if conv is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    await db.execute(delete(ConversationMessage).where(ConversationMessage.conversation_id == conv.id))
+    await db.delete(conv)
+    await db.commit()
 
 
 # ---------------------------------------------------------------------------

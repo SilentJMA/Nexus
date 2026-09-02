@@ -49,7 +49,7 @@ def _create_mcp_server() -> FastMCP:
     async def search(query: str, project_id: str | None = None, top_k: int = 10) -> str:
         async with session_factory() as db:
             pipeline = SearchPipeline(db, registry, settings.search)
-            results = await pipeline.search(query, project_id or "", tools=["vector", "fulltext"])
+            results = await pipeline.search(query, [project_id] if project_id else None, tools=["vector", "fulltext"])
             return _format_results(results[:top_k])
 
     # ------------------------------------------------------------------
@@ -63,7 +63,7 @@ def _create_mcp_server() -> FastMCP:
     async def search_slack(query: str, project_id: str | None = None, top_k: int = 10) -> str:
         async with session_factory() as db:
             pipeline = SearchPipeline(db, registry, settings.search)
-            results = await pipeline.search(query, project_id or "", tools=["slack_fts", "thread_summary"])
+            results = await pipeline.search(query, [project_id] if project_id else None, tools=["slack_fts", "thread_summary"])
             return _format_results(results[:top_k])
 
     # ------------------------------------------------------------------
@@ -77,7 +77,7 @@ def _create_mcp_server() -> FastMCP:
     async def search_code(query: str, project_id: str | None = None, top_k: int = 10) -> str:
         async with session_factory() as db:
             pipeline = SearchPipeline(db, registry, settings.search)
-            results = await pipeline.search(query, project_id or "", tools=["code"])
+            results = await pipeline.search(query, [project_id] if project_id else None, tools=["code"])
             return _format_results(results[:top_k])
 
     # ------------------------------------------------------------------
@@ -91,7 +91,7 @@ def _create_mcp_server() -> FastMCP:
     async def search_wiki(query: str, project_id: str | None = None, top_k: int = 10) -> str:
         async with session_factory() as db:
             pipeline = SearchPipeline(db, registry, settings.search)
-            results = await pipeline.search(query, project_id or "", tools=["wiki_vector"])
+            results = await pipeline.search(query, [project_id] if project_id else None, tools=["wiki_vector"])
             return _format_results(results[:top_k])
 
     # ------------------------------------------------------------------

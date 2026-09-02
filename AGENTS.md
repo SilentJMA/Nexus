@@ -97,7 +97,9 @@ make clean           # Stop services + remove volumes
 | Endpoint | Method | Auth | Description |
 |----------|--------|------|-------------|
 | `/api/health` | GET | No | Health check |
-| `/api/query` | POST | Yes | SSE streaming search + synthesis |
+| `/api/query` | POST | Yes | SSE streaming search + synthesis. Body: `query`, `project_ids[]` (empty = all), `conversation_id?` |
+| `/api/conversations` | GET | Yes | List the user's chat conversations |
+| `/api/conversations/{id}` | GET / DELETE | Yes | Fetch a conversation with messages + citations, or delete it |
 | `/api/sources` | GET | Yes | List all data sources |
 | `/api/sources` | POST | Yes | Create a new data source |
 | `/api/projects` | GET | Yes | List all projects |

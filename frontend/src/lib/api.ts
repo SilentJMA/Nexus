@@ -551,9 +551,59 @@ export async function fetchAnalytics(days = 30): Promise<AnalyticsData | null> {
 // Query (SSE streaming)
 // ---------------------------------------------------------------------------
 
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  project_ids: string[];
+  message_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  citations: { source_url?: string; source_name?: string; source_type?: string; content?: string; score?: number }[];
+  created_at: string;
+}
+
+export interface ConversationDetail extends ConversationSummary {
+  messages: ConversationMessage[];
+}
+
+export async function fetchConversations(): Promise<ConversationSummary[]> {
+  try {
+    const res = await fetch(`${API_BASE}/api/conversations`, { headers: apiHeaders() });
+    if (!res.ok) return [];
+    return await res.json();
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchConversation(id: string): Promise<ConversationDetail | null> {
+  try {
+    const res = await fetch(`${API_BASE}/api/conversations/${id}`, { headers: apiHeaders() });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteConversation(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/conversations/${id}`, {
+    method: "DELETE",
+    headers: apiHeaders(),
+  });
+  if (!res.ok) throw new Error("Failed to delete conversation");
+}
+
 export function queryKnowledgeBase(
   query: string,
-  projectId: string
+  projectIds: string[],
+  conversationId?: string | null,
 ): ReadableStream<Uint8Array> {
   const controller = new AbortController();
 
@@ -563,7 +613,11 @@ export function queryKnowledgeBase(
         const res = await fetch(`${API_BASE}/api/query`, {
           method: "POST",
           headers: apiHeaders(),
-          body: JSON.stringify({ query, project_id: projectId }),
+          body: JSON.stringify({
+            query,
+            project_ids: projectIds,
+            conversation_id: conversationId ?? null,
+          }),
           signal: controller.signal,
         });
 
