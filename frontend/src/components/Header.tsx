@@ -108,9 +108,9 @@ export default function Header({
                 </div>
                 <div className="divide-y divide-border">
                   {[
-                    { title: "Sync completed", desc: "engineering-slack finished syncing 2,847 documents", time: "5 min ago" },
+                    { title: "Sync completed", desc: "nexus-platform finished syncing 3,240 documents", time: "5 min ago" },
                     { title: "New team member", desc: "sarah@nexuskb.io joined Backend API project", time: "1 hour ago" },
-                    { title: "Source warning", desc: "confluence-wiki has authentication errors", time: "3 hours ago" },
+                    { title: "Source warning", desc: "infrastructure-repo sync encountered rate limiting", time: "3 hours ago" },
                   ].map((n, i) => (
                     <div key={i} className="px-4 py-3 transition-colors hover:bg-accent">
                       <p className="text-2sm font-medium text-popover-foreground">{n.title}</p>

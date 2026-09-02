@@ -59,6 +59,24 @@ class DatabaseConfig(BaseModel):
     max_overflow: int = 20
 
 
+class AgeDecayConfig(BaseModel):
+    slack_half_life_days: int = 90
+    wiki_half_life_days: int = 365
+    code_half_life_days: int = 180
+    custom_half_life_days: int = 365
+
+
+class SearchConfig(BaseModel):
+    rrf_k: int = 60
+    retriever_weights: dict[str, float] = Field(default_factory=lambda: {
+        "vector": 1.0, "fulltext": 1.0, "code": 1.0,
+    })
+    rerank_top_n: int = 10
+    max_results_per_source: int = 3
+    context_expansion_chunks: int = 2
+    age_decay: AgeDecayConfig = Field(default_factory=AgeDecayConfig)
+
+
 class ServerConfig(BaseModel):
     host: str = "0.0.0.0"
     port: int = 8000
@@ -71,6 +89,7 @@ class Settings(BaseSettings):
     auth: AuthConfig = Field(default_factory=AuthConfig)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
+    search: SearchConfig = Field(default_factory=SearchConfig)
 
     model_config = {"env_prefix": "CK_"}
 
@@ -93,7 +112,6 @@ def load_settings() -> Settings:
         if isinstance(section, dict):
             provider_creds[name] = section
 
-    raw.pop("search", None)
     raw.pop("encryption", None)
 
     if isinstance(raw.get("auth"), dict):

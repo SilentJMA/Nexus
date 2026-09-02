@@ -195,15 +195,41 @@ class GitHubConnector:
         return ext in self._include_extensions
 
     async def transform(self, doc: RawDocument) -> list[EmbeddingRow]:
-        """Split a document into chunks for embedding."""
-        chunks = _chunk_text(doc.content, CHUNK_SIZE, CHUNK_OVERLAP)
+        """Split a document into language-aware chunks for embedding.
+
+        For code files, splits at class/function boundaries first, then falls
+        back to line-boundary chunking. Also generates a file-level summary chunk.
+        """
+        language = doc.metadata.get("language", "unknown")
+        path = doc.metadata.get("path", "")
+
+        if language in _LANGUAGE_SPLITTERS:
+            chunks = _language_aware_chunk(doc.content, language, CHUNK_SIZE)
+        else:
+            chunks = _chunk_text(doc.content, CHUNK_SIZE, CHUNK_OVERLAP)
+
         rows = []
+        if len(chunks) > 1 and language not in ("markdown", "text", "rst"):
+            summary_lines = doc.content[:500]
+            rows.append(EmbeddingRow(
+                source_id=self._source_id,
+                source_ref=doc.source_ref,
+                content=f"[File summary: {path}]\n{summary_lines}",
+                raw_summary=f"{path} (file summary)",
+                metadata={
+                    **doc.metadata,
+                    "chunk_index": -1,
+                    "chunk_type": "file_summary",
+                    "total_chunks": len(chunks),
+                },
+            ))
+
         for i, chunk in enumerate(chunks):
             rows.append(EmbeddingRow(
                 source_id=self._source_id,
                 source_ref=doc.source_ref,
                 content=chunk,
-                raw_summary=f"{doc.metadata.get('path', '')} (chunk {i + 1}/{len(chunks)})",
+                raw_summary=f"{path} (chunk {i + 1}/{len(chunks)})",
                 metadata={
                     **doc.metadata,
                     "chunk_index": i,
@@ -237,6 +263,80 @@ def _chunk_text(text: str, size: int, overlap: int) -> list[str]:
         chunks.append(text[start:end])
         start = end - overlap
     return chunks
+
+
+import re
+
+_LANGUAGE_SPLITTERS: dict[str, list[re.Pattern[str]]] = {
+    "python": [
+        re.compile(r"^(?=class \w)", re.MULTILINE),
+        re.compile(r"^(?=def \w)", re.MULTILINE),
+    ],
+    "javascript": [
+        re.compile(r"^(?=(?:export )?(?:class|function) \w)", re.MULTILINE),
+        re.compile(r"^(?=(?:const|let|var) \w+ = (?:async )?\()", re.MULTILINE),
+    ],
+    "typescript": [
+        re.compile(r"^(?=(?:export )?(?:class|function|interface|type) \w)", re.MULTILINE),
+        re.compile(r"^(?=(?:export )?(?:const|let) \w+ = (?:async )?\()", re.MULTILINE),
+    ],
+    "go": [
+        re.compile(r"^(?=func )", re.MULTILINE),
+        re.compile(r"^(?=type \w+ struct)", re.MULTILINE),
+    ],
+    "rust": [
+        re.compile(r"^(?=(?:pub )?(?:fn|struct|enum|impl|trait) )", re.MULTILINE),
+    ],
+    "java": [
+        re.compile(r"^(?=\s*(?:public|private|protected|static)?\s*class )", re.MULTILINE),
+        re.compile(r"^(?=\s*(?:public|private|protected|static)?\s*\w+\s+\w+\s*\()", re.MULTILINE),
+    ],
+    "ruby": [
+        re.compile(r"^(?=\s*(?:class|module|def) )", re.MULTILINE),
+    ],
+}
+
+
+def _language_aware_chunk(text: str, language: str, max_size: int) -> list[str]:
+    """Split code using language-specific boundaries (class/function declarations)."""
+    patterns = _LANGUAGE_SPLITTERS.get(language, [])
+    if not patterns:
+        return _chunk_text(text, max_size, CHUNK_OVERLAP)
+
+    split_points = {0}
+    for pattern in patterns:
+        for match in pattern.finditer(text):
+            split_points.add(match.start())
+    split_points.add(len(text))
+
+    sorted_points = sorted(split_points)
+
+    segments: list[str] = []
+    for i in range(len(sorted_points) - 1):
+        segment = text[sorted_points[i] : sorted_points[i + 1]].rstrip()
+        if segment:
+            segments.append(segment)
+
+    chunks: list[str] = []
+    current = ""
+    for segment in segments:
+        if len(current) + len(segment) + 1 > max_size and current:
+            chunks.append(current)
+            current = segment
+        else:
+            current = current + "\n" + segment if current else segment
+
+    if current:
+        chunks.append(current)
+
+    final: list[str] = []
+    for chunk in chunks:
+        if len(chunk) > max_size:
+            final.extend(_chunk_text(chunk, max_size, CHUNK_OVERLAP))
+        else:
+            final.append(chunk)
+
+    return final
 
 
 def _detect_language(path: str) -> str:

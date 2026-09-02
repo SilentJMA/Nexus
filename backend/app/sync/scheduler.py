@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.connectors.github import GitHubConnector
 from app.connectors.custom import CustomConnector
+from app.connectors.slack import SlackConnector
 from app.models.schema import (
     CodeEmbedding,
     CustomEmbedding,
@@ -44,6 +45,7 @@ EMBEDDING_TABLE_MAP: dict[str, type] = {
 CONNECTOR_MAP: dict[str, type] = {
     "code": GitHubConnector,
     "custom": CustomConnector,
+    "slack": SlackConnector,
 }
 
 POLL_INTERVAL = 60
@@ -129,7 +131,11 @@ class SyncScheduler:
                 if source is None:
                     return
 
-                connector = connector_cls(source_id=source_id)
+                if source_type == "slack":
+                    distill = self._registry.get_distill_provider()
+                    connector = connector_cls(source_id=source_id, distill_provider=distill)
+                else:
+                    connector = connector_cls(source_id=source_id)
                 await connector.configure(source.config or {})
 
                 embed_provider = self._registry.get_embed_provider()

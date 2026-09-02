@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from app.sync.scheduler import SyncScheduler
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, text, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
+import yaml
+from pathlib import Path
 
 from app.api.auth import get_current_user, _hash_key
 from app.models.schema import (
@@ -92,6 +97,7 @@ class SourceResponse(BaseModel):
     id: str
     name: str
     type: str
+    config: dict[str, Any] = Field(default_factory=dict)
     sync_status: str
     sync_schedule: str | None
     last_sync_at: str | None
@@ -181,12 +187,22 @@ async def query(
     pipeline = request.app.state.search_pipeline
 
     async def _stream():
-        yield _sse_event("status", {"stage": "searching"})
+        yield _sse_event("status", {"stage": "planning"})
+
+        tools = body.tools
+        if not tools:
+            from app.search.planner import plan_query
+            try:
+                planner_provider = request.app.state.provider_registry.get_distill_provider()
+                tools = await plan_query(body.query, planner_provider, body.project_id)
+            except Exception:
+                tools = None
+        yield _sse_event("status", {"stage": "searching", "tools": tools or []})
 
         results = await pipeline.search(
             query=body.query,
             project_id=body.project_id,
-            tools=body.tools,
+            tools=tools,
         )
 
         evidence = [
@@ -247,6 +263,7 @@ async def list_sources(
             id=str(s.id),
             name=s.name,
             type=s.type.value,
+            config=s.config or {},
             sync_status=s.sync_status.value,
             sync_schedule=s.sync_schedule,
             last_sync_at=s.last_sync_at.isoformat() if s.last_sync_at else None,
@@ -276,6 +293,7 @@ async def create_source(
         id=str(source.id),
         name=source.name,
         type=source.type.value,
+        config=source.config or {},
         sync_status=source.sync_status.value,
         sync_schedule=source.sync_schedule,
         last_sync_at=None,
@@ -311,12 +329,33 @@ async def update_source(
         id=str(source.id),
         name=source.name,
         type=source.type.value,
+        config=source.config or {},
         sync_status=source.sync_status.value,
         sync_schedule=source.sync_schedule,
         last_sync_at=source.last_sync_at.isoformat() if source.last_sync_at else None,
         last_error=source.last_error,
         document_count=doc_count,
     )
+
+
+@router.post("/sources/{source_id}/sync")
+async def sync_source(
+    source_id: UUID,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> dict[str, str]:
+    db: AsyncSession = request.state.db
+    result = await db.execute(select(DataSource).where(DataSource.id == source_id))
+    source = result.scalar_one_or_none()
+    if source is None:
+        raise HTTPException(status_code=404, detail="Source not found")
+    if source.sync_status == SyncStatus.running:
+        raise HTTPException(status_code=409, detail="Sync already in progress")
+
+    scheduler: "SyncScheduler" = request.app.state.scheduler
+    import asyncio
+    asyncio.create_task(scheduler._sync_source(source.id, source.type.value))
+    return {"status": "started"}
 
 
 @router.delete("/sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
@@ -434,6 +473,102 @@ async def update_project(
         member_count=member_count.scalar() or 0,
         source_count=source_count.scalar() or 0,
     )
+
+
+class ProjectSourceRequest(BaseModel):
+    source_ids: list[str]
+
+
+@router.get("/projects/{project_id}/sources")
+async def list_project_sources(
+    project_id: UUID,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> list[SourceResponse]:
+    db: AsyncSession = request.state.db
+    result = await db.execute(
+        select(DataSource)
+        .join(ProjectSource, ProjectSource.source_id == DataSource.id)
+        .where(ProjectSource.project_id == project_id)
+    )
+    sources = result.scalars().all()
+    responses = []
+    for s in sources:
+        doc_count = await _document_count(db, s.id)
+        responses.append(SourceResponse(
+            id=str(s.id),
+            name=s.name,
+            type=s.type.value,
+            config=s.config or {},
+            sync_status=s.sync_status.value,
+            sync_schedule=s.sync_schedule,
+            last_sync_at=s.last_sync_at.isoformat() if s.last_sync_at else None,
+            last_error=s.last_error,
+            document_count=doc_count,
+        ))
+    return responses
+
+
+@router.put("/projects/{project_id}/sources")
+async def set_project_sources(
+    project_id: UUID,
+    body: ProjectSourceRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    db: AsyncSession = request.state.db
+    project = await db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    await db.execute(
+        delete(ProjectSource).where(ProjectSource.project_id == project_id)
+    )
+
+    for sid in body.source_ids:
+        db.add(ProjectSource(project_id=project_id, source_id=UUID(sid)))
+
+    await db.commit()
+    return {"status": "ok", "source_count": len(body.source_ids)}
+
+
+@router.post("/projects/{project_id}/sources/{source_id}")
+async def add_source_to_project(
+    project_id: UUID,
+    source_id: UUID,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> dict[str, str]:
+    db: AsyncSession = request.state.db
+    existing = await db.execute(
+        select(ProjectSource).where(
+            ProjectSource.project_id == project_id,
+            ProjectSource.source_id == source_id,
+        )
+    )
+    if existing.scalar_one_or_none():
+        return {"status": "already_linked"}
+
+    db.add(ProjectSource(project_id=project_id, source_id=source_id))
+    await db.commit()
+    return {"status": "linked"}
+
+
+@router.delete("/projects/{project_id}/sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+async def remove_source_from_project(
+    project_id: UUID,
+    source_id: UUID,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> None:
+    db: AsyncSession = request.state.db
+    await db.execute(
+        delete(ProjectSource).where(
+            ProjectSource.project_id == project_id,
+            ProjectSource.source_id == source_id,
+        )
+    )
+    await db.commit()
 
 
 @router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
@@ -667,6 +802,16 @@ async def get_settings(
 ) -> SettingsResponse:
     settings = request.app.state.settings
 
+    def _cap(pmc) -> dict[str, Any]:
+        return {
+            "provider": pmc.provider,
+            "model": pmc.model,
+            "api_key": _redact(pmc.api_key),
+            "base_url": pmc.base_url or "",
+        }
+
+    from app.providers.registry import AVAILABLE_PROVIDERS
+
     return SettingsResponse(
         general={
             "app_name": "Nexus",
@@ -676,26 +821,19 @@ async def get_settings(
             "cors_origins": settings.server.cors_origins,
         },
         llm_providers={
-            "embed": {
-                "provider": settings.providers.embed.provider,
-                "model": settings.providers.embed.model,
-                "api_key": _redact(settings.providers.embed.api_key),
-            },
-            "synthesize": {
-                "provider": settings.providers.synthesize.provider,
-                "model": settings.providers.synthesize.model,
-                "api_key": _redact(settings.providers.synthesize.api_key),
-            },
-            "rerank": {
-                "provider": settings.providers.rerank.provider,
-                "model": settings.providers.rerank.model,
-                "api_key": _redact(settings.providers.rerank.api_key),
-            },
+            "available_providers": AVAILABLE_PROVIDERS,
+            "embed": _cap(settings.providers.embed),
+            "distill": _cap(settings.providers.distill),
+            "rerank": _cap(settings.providers.rerank),
+            "synthesize": _cap(settings.providers.synthesize),
         },
         search={
-            "database_url": _redact(settings.database.url),
-            "pool_size": settings.database.pool_size,
-            "max_overflow": settings.database.max_overflow,
+            "rrf_k": settings.search.rrf_k,
+            "rerank_top_n": settings.search.rerank_top_n,
+            "max_results_per_source": settings.search.max_results_per_source,
+            "context_expansion_chunks": settings.search.context_expansion_chunks,
+            "retriever_weights": settings.search.retriever_weights,
+            "age_decay": settings.search.age_decay.model_dump(),
         },
         auth={
             "oidc_issuer": settings.auth.oidc_issuer or "not configured",
@@ -706,3 +844,81 @@ async def get_settings(
             "note": "Notification settings are read-only — edit config.yaml to change",
         },
     )
+
+
+class SettingsUpdateRequest(BaseModel):
+    providers: dict[str, Any] | None = None
+    search: dict[str, Any] | None = None
+    server: dict[str, Any] | None = None
+
+
+@router.put("/settings")
+async def update_settings(
+    body: SettingsUpdateRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> SettingsResponse:
+    """Update config.yaml and reload in-memory settings. Admin only."""
+    import os
+    from app.config import load_settings
+    from app.providers.registry import ProviderRegistry
+
+    config_path = Path(os.environ.get("DK_CONFIG_PATH", "../config.yaml")).resolve()
+    if not config_path.exists():
+        raise HTTPException(status_code=500, detail="Config file not found")
+
+    with open(config_path) as f:
+        raw = yaml.safe_load(f) or {}
+
+    if body.providers:
+        existing = raw.get("providers", {})
+        for cap in ("embed", "distill", "rerank", "synthesize"):
+            if cap in body.providers:
+                cap_update = body.providers[cap]
+                if cap not in existing:
+                    existing[cap] = {}
+                for field in ("provider", "model", "api_key", "base_url"):
+                    if field in cap_update:
+                        val = cap_update[field]
+                        if field == "api_key" and "****" in str(val):
+                            continue
+                        existing[cap][field] = val
+        raw["providers"] = existing
+
+    if body.search:
+        existing_search = raw.get("search", {})
+        for key in ("rrf_k", "rerank_top_n", "max_results_per_source", "context_expansion_chunks"):
+            if key in body.search:
+                existing_search[key] = body.search[key]
+        if "retriever_weights" in body.search:
+            existing_search["retriever_weights"] = body.search["retriever_weights"]
+        if "age_decay" in body.search:
+            existing_decay = existing_search.get("age_decay", {})
+            existing_decay.update(body.search["age_decay"])
+            existing_search["age_decay"] = existing_decay
+        raw["search"] = existing_search
+
+    if body.server:
+        existing_server = raw.get("server", {})
+        for key in ("host", "port", "log_level"):
+            if key in body.server:
+                existing_server[key] = body.server[key]
+        if "cors_origins" in body.server:
+            existing_server["cors_origins"] = body.server["cors_origins"]
+        raw["server"] = existing_server
+
+    with open(config_path, "w") as f:
+        yaml.dump(raw, f, default_flow_style=False, sort_keys=False)
+
+    new_settings = load_settings()
+    request.app.state.settings = new_settings
+
+    new_registry = ProviderRegistry(new_settings.providers)
+    old_registry = request.app.state.provider_registry
+    request.app.state.provider_registry = new_registry
+    request.app.state.search_pipeline_factory = lambda db: __import__(
+        "app.search.pipeline", fromlist=["SearchPipeline"]
+    ).SearchPipeline(db, new_registry, new_settings.search)
+    await old_registry.close()
+
+    return await get_settings(request, user)

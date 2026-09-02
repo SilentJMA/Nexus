@@ -1,14 +1,17 @@
-"""Search pipeline with multiple retrieval strategies and fusion."""
+"""Search pipeline with multiple retrieval strategies, fusion, and reranking."""
 
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import SearchConfig
 from app.providers.registry import ProviderRegistry
 
 logger = logging.getLogger(__name__)
@@ -29,12 +32,27 @@ class EvidenceRow:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+_SOURCE_TYPE_HALF_LIFE_KEY = {
+    "slack": "slack_half_life_days",
+    "code": "code_half_life_days",
+    "wiki": "wiki_half_life_days",
+    "custom": "custom_half_life_days",
+    "document": "custom_half_life_days",
+}
+
+
 class SearchPipeline:
     """Orchestrates multi-strategy retrieval, fusion, and reranking."""
 
-    def __init__(self, db: AsyncSession, registry: ProviderRegistry) -> None:
+    def __init__(
+        self,
+        db: AsyncSession,
+        registry: ProviderRegistry,
+        search_config: SearchConfig | None = None,
+    ) -> None:
         self._db = db
         self._registry = registry
+        self._config = search_config or SearchConfig()
 
     async def search(
         self,
@@ -42,49 +60,59 @@ class SearchPipeline:
         project_id: str,
         tools: list[str] | None = None,
     ) -> list[EvidenceRow]:
-        """Run the full search pipeline: retrieve, fuse, rerank.
-
-        Args:
-            query: The user's natural language query.
-            project_id: Scope results to sources linked to this project.
-            tools: Optional list of retriever names to use. If None, uses all.
-
-        Returns:
-            Ranked list of evidence rows.
-        """
         available_retrievers = {
             "vector": self._vector_search,
             "fulltext": self._fulltext_search,
             "code": self._code_search,
+            "thread_summary": self._thread_summary_search,
+            "slack_fts": self._slack_fts_search,
+            "wiki_vector": self._wiki_vector_search,
         }
 
         active = tools if tools else list(available_retrievers.keys())
-        all_results: list[list[EvidenceRow]] = []
+        all_results: list[tuple[str, list[EvidenceRow]]] = []
 
         for name in active:
             retriever = available_retrievers.get(name)
             if retriever is not None:
                 try:
                     results = await retriever(query, project_id)
-                    all_results.append(results)
+                    all_results.append((name, results))
                 except Exception:
                     logger.exception("Retriever %s failed", name)
 
         fused = self._rrf_fusion(all_results)
 
+        self._apply_age_decay(fused)
+
+        fused = self._enforce_source_diversity(fused)
+
+        rerank_n = self._config.rerank_top_n
         if fused:
-            fused = await self._rerank(query, fused)
+            top = fused[:rerank_n]
+            rest = fused[rerank_n:]
+            top = await self._rerank(query, top)
+            fused = top + rest
+
+        if self._config.context_expansion_chunks > 0:
+            fused = await self._expand_context(fused)
 
         return fused
 
+    # ------------------------------------------------------------------
+    # Embedding helper
+    # ------------------------------------------------------------------
+
     async def _embed_query(self, query: str) -> list[float]:
-        """Embed the query text using the configured embedding provider."""
         provider = self._registry.get_embed_provider()
         embeddings = await provider.embed([query])
         return embeddings[0]
 
+    # ------------------------------------------------------------------
+    # Retrievers
+    # ------------------------------------------------------------------
+
     async def _vector_search(self, query: str, project_id: str) -> list[EvidenceRow]:
-        """Retrieve results via pgvector cosine similarity across the unified view."""
         query_embedding = await self._embed_query(query)
         embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
 
@@ -127,18 +155,34 @@ class SearchPipeline:
         ]
 
     async def _fulltext_search(self, query: str, project_id: str) -> list[EvidenceRow]:
-        """Retrieve results via PostgreSQL full-text search with ts_rank and trigram similarity."""
         result = await self._db.execute(
             text("""
+                WITH query_idf AS (
+                    SELECT
+                        word,
+                        COALESCE(
+                            ln((SELECT GREATEST(total_docs, 1) FROM term_stats LIMIT 1)::float
+                               / GREATEST(ts.df, 1)),
+                            1.0
+                        ) AS idf
+                    FROM unnest(
+                        regexp_split_to_array(lower(:query), '\\s+')
+                    ) AS word
+                    LEFT JOIN term_stats ts ON ts.term = word
+                )
                 SELECT
                     eu.content,
                     eu.source_ref,
                     eu.source_type,
                     ds.name AS source_name,
-                    ts_rank_cd(
-                        to_tsvector('english', eu.content),
-                        plainto_tsquery('english', :query)
-                    ) + similarity(eu.content, :query) * 0.5 AS rank_score,
+                    (
+                        ts_rank_cd(
+                            to_tsvector('english', eu.content),
+                            plainto_tsquery('english', :query)
+                        )
+                        * COALESCE((SELECT AVG(idf) FROM query_idf), 1.0)
+                        + similarity(eu.content, :query) * 0.3
+                    ) AS rank_score,
                     eu.metadata,
                     eu.created_at
                 FROM embeddings_unified eu
@@ -174,7 +218,6 @@ class SearchPipeline:
         ]
 
     async def _code_search(self, query: str, project_id: str) -> list[EvidenceRow]:
-        """Retrieve code snippets via vector similarity scoped to code_embeddings."""
         query_embedding = await self._embed_query(query)
         embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
 
@@ -215,23 +258,154 @@ class SearchPipeline:
             for row in rows
         ]
 
+    async def _thread_summary_search(self, query: str, project_id: str) -> list[EvidenceRow]:
+        """Search over distilled Slack thread summaries stored in raw_summary."""
+        query_embedding = await self._embed_query(query)
+        embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
+
+        result = await self._db.execute(
+            text("""
+                SELECT
+                    se.content,
+                    se.source_ref,
+                    se.raw_summary,
+                    ds.name AS source_name,
+                    1 - (se.embedding <=> :embedding::vector) AS similarity,
+                    se.metadata,
+                    se.created_at
+                FROM slack_embeddings se
+                JOIN data_sources ds ON ds.id = se.source_id
+                JOIN project_sources ps ON ps.source_id = ds.id
+                WHERE ps.project_id = :project_id::uuid
+                  AND se.raw_summary != ''
+                ORDER BY se.embedding <=> :embedding::vector
+                LIMIT :top_k
+            """),
+            {
+                "embedding": embedding_literal,
+                "project_id": project_id,
+                "top_k": TOP_K,
+            },
+        )
+
+        rows = result.fetchall()
+        return [
+            EvidenceRow(
+                content=row.raw_summary if row.raw_summary else row.content,
+                source_url=row.source_ref,
+                source_type="slack",
+                source_name=row.source_name,
+                score=float(row.similarity),
+                recency=row.created_at.timestamp() if row.created_at else 0.0,
+                metadata=row.metadata or {},
+            )
+            for row in rows
+        ]
+
+    async def _slack_fts_search(self, query: str, project_id: str) -> list[EvidenceRow]:
+        """Slack-specific full-text search optimized for message content."""
+        result = await self._db.execute(
+            text("""
+                SELECT
+                    se.content,
+                    se.source_ref,
+                    ds.name AS source_name,
+                    ts_rank_cd(
+                        to_tsvector('english', se.content),
+                        plainto_tsquery('english', :query)
+                    ) AS rank_score,
+                    se.metadata,
+                    se.created_at
+                FROM slack_embeddings se
+                JOIN data_sources ds ON ds.id = se.source_id
+                JOIN project_sources ps ON ps.source_id = ds.id
+                WHERE ps.project_id = :project_id::uuid
+                  AND to_tsvector('english', se.content) @@ plainto_tsquery('english', :query)
+                ORDER BY rank_score DESC
+                LIMIT :top_k
+            """),
+            {
+                "query": query,
+                "project_id": project_id,
+                "top_k": TOP_K,
+            },
+        )
+
+        rows = result.fetchall()
+        return [
+            EvidenceRow(
+                content=row.content,
+                source_url=row.source_ref,
+                source_type="slack",
+                source_name=row.source_name,
+                score=float(row.rank_score),
+                recency=row.created_at.timestamp() if row.created_at else 0.0,
+                metadata=row.metadata or {},
+            )
+            for row in rows
+        ]
+
+    async def _wiki_vector_search(self, query: str, project_id: str) -> list[EvidenceRow]:
+        """Vector search scoped to wiki_embeddings table."""
+        query_embedding = await self._embed_query(query)
+        embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
+
+        result = await self._db.execute(
+            text("""
+                SELECT
+                    we.content,
+                    we.source_ref,
+                    ds.name AS source_name,
+                    1 - (we.embedding <=> :embedding::vector) AS similarity,
+                    we.metadata,
+                    we.created_at
+                FROM wiki_embeddings we
+                JOIN data_sources ds ON ds.id = we.source_id
+                JOIN project_sources ps ON ps.source_id = ds.id
+                WHERE ps.project_id = :project_id::uuid
+                ORDER BY we.embedding <=> :embedding::vector
+                LIMIT :top_k
+            """),
+            {
+                "embedding": embedding_literal,
+                "project_id": project_id,
+                "top_k": TOP_K,
+            },
+        )
+
+        rows = result.fetchall()
+        return [
+            EvidenceRow(
+                content=row.content,
+                source_url=row.source_ref,
+                source_type="wiki",
+                source_name=row.source_name,
+                score=float(row.similarity),
+                recency=row.created_at.timestamp() if row.created_at else 0.0,
+                metadata=row.metadata or {},
+            )
+            for row in rows
+        ]
+
+    # ------------------------------------------------------------------
+    # Fusion
+    # ------------------------------------------------------------------
+
     def _rrf_fusion(
         self,
-        result_lists: list[list[EvidenceRow]],
-        k: int = 60,
+        result_lists: list[tuple[str, list[EvidenceRow]]],
     ) -> list[EvidenceRow]:
-        """Reciprocal Rank Fusion across multiple result lists.
-
-        Each document's fused score = sum(1 / (k + rank)) across all lists
-        where it appears.
-        """
+        """Reciprocal Rank Fusion with per-retriever weights."""
+        k = self._config.rrf_k
+        weights = self._config.retriever_weights
         scores: dict[str, float] = {}
         evidence_map: dict[str, EvidenceRow] = {}
 
-        for results in result_lists:
+        for retriever_name, results in result_lists:
+            w = weights.get(retriever_name, 1.0)
             for rank, row in enumerate(results):
                 doc_key = f"{row.source_type}:{row.source_url}"
-                scores[doc_key] = scores.get(doc_key, 0.0) + 1.0 / (k + rank + 1)
+                scores[doc_key] = scores.get(doc_key, 0.0) + w / (k + rank + 1)
                 if doc_key not in evidence_map:
                     evidence_map[doc_key] = row
 
@@ -243,15 +417,118 @@ class SearchPipeline:
             fused.append(row)
         return fused
 
+    # ------------------------------------------------------------------
+    # Age decay
+    # ------------------------------------------------------------------
+
+    def _apply_age_decay(self, rows: list[EvidenceRow]) -> None:
+        """Apply exponential age decay: score *= 2^(-age_days / half_life)."""
+        now_ts = datetime.now(timezone.utc).timestamp()
+        decay_cfg = self._config.age_decay
+
+        for row in rows:
+            if row.recency <= 0:
+                continue
+            age_days = (now_ts - row.recency) / 86400.0
+            half_life_key = _SOURCE_TYPE_HALF_LIFE_KEY.get(row.source_type, "custom_half_life_days")
+            half_life = getattr(decay_cfg, half_life_key, 365)
+            if half_life > 0:
+                decay = math.pow(2.0, -age_days / half_life)
+                row.score *= decay
+
+    # ------------------------------------------------------------------
+    # Source diversity
+    # ------------------------------------------------------------------
+
+    def _enforce_source_diversity(self, rows: list[EvidenceRow]) -> list[EvidenceRow]:
+        """Cap results per source name to ensure diversity."""
+        max_per = self._config.max_results_per_source
+        if max_per <= 0:
+            return rows
+
+        counts: dict[str, int] = {}
+        diverse: list[EvidenceRow] = []
+        overflow: list[EvidenceRow] = []
+
+        for row in rows:
+            key = row.source_name
+            counts[key] = counts.get(key, 0) + 1
+            if counts[key] <= max_per:
+                diverse.append(row)
+            else:
+                overflow.append(row)
+
+        return diverse + overflow
+
+    # ------------------------------------------------------------------
+    # Reranking
+    # ------------------------------------------------------------------
+
     async def _rerank(self, query: str, rows: list[EvidenceRow]) -> list[EvidenceRow]:
-        """Rerank fused results using the configured reranking provider."""
         provider = self._registry.get_rerank_provider()
         documents = [row.content for row in rows]
         ranked = await provider.rerank(query, documents)
         reordered: list[EvidenceRow] = []
         for item in ranked:
             idx = item["index"]
-            row = rows[idx]
-            row.score = item["score"]
-            reordered.append(row)
+            if idx < len(rows):
+                row = rows[idx]
+                row.score = item["score"]
+                reordered.append(row)
         return reordered
+
+    # ------------------------------------------------------------------
+    # Context expansion
+    # ------------------------------------------------------------------
+
+    async def _expand_context(self, rows: list[EvidenceRow]) -> list[EvidenceRow]:
+        """Expand top results with neighboring chunks from the same document."""
+        n = self._config.context_expansion_chunks
+        if n <= 0:
+            return rows
+
+        expanded: list[EvidenceRow] = []
+        for row in rows:
+            chunk_index = row.metadata.get("chunk_index")
+            total_chunks = row.metadata.get("total_chunks")
+            if chunk_index is None or total_chunks is None:
+                expanded.append(row)
+                continue
+
+            neighbor_indices = []
+            for offset in range(-n, n + 1):
+                idx = chunk_index + offset
+                if idx != chunk_index and 0 <= idx < total_chunks:
+                    neighbor_indices.append(idx)
+
+            if not neighbor_indices:
+                expanded.append(row)
+                continue
+
+            try:
+                result = await self._db.execute(
+                    text("""
+                        SELECT content, metadata
+                        FROM embeddings_unified
+                        WHERE source_ref = :source_ref
+                          AND (metadata->>'chunk_index')::int = ANY(:indices)
+                        ORDER BY (metadata->>'chunk_index')::int
+                    """),
+                    {
+                        "source_ref": row.source_url,
+                        "indices": neighbor_indices,
+                    },
+                )
+                neighbors = result.fetchall()
+
+                before = [n.content for n in neighbors if (n.metadata or {}).get("chunk_index", 999) < chunk_index]
+                after = [n.content for n in neighbors if (n.metadata or {}).get("chunk_index", -1) > chunk_index]
+
+                merged_content = "\n".join(before + [row.content] + after)
+                row.content = merged_content
+            except Exception:
+                logger.debug("Context expansion failed for %s", row.source_url)
+
+            expanded.append(row)
+
+        return expanded

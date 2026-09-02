@@ -9,13 +9,19 @@ from app.providers.base import LLMProvider
 from app.providers.anthropic import AnthropicProvider
 from app.providers.openai_provider import OpenAIProvider
 from app.providers.ollama import OllamaProvider
+from app.providers.lmstudio import LMStudioProvider
+from app.providers.openrouter import OpenRouterProvider
 
 
 _PROVIDER_CLASSES: dict[str, type] = {
     "anthropic": AnthropicProvider,
     "openai": OpenAIProvider,
     "ollama": OllamaProvider,
+    "lmstudio": LMStudioProvider,
+    "openrouter": OpenRouterProvider,
 }
+
+AVAILABLE_PROVIDERS = list(_PROVIDER_CLASSES.keys())
 
 
 class ProviderRegistry:
@@ -30,7 +36,10 @@ class ProviderRegistry:
         if cache_key not in self._instances:
             cls = _PROVIDER_CLASSES.get(pmc.provider)
             if cls is None:
-                raise ValueError(f"Unknown provider: {pmc.provider}")
+                raise ValueError(
+                    f"Unknown provider: {pmc.provider}. "
+                    f"Available: {', '.join(AVAILABLE_PROVIDERS)}"
+                )
             self._instances[cache_key] = cls(
                 model=pmc.model,
                 api_key=pmc.api_key,

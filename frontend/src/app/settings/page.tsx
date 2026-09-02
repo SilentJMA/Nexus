@@ -1,9 +1,32 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { fetchSettings, type AppSettings } from "@/lib/api";
+import { fetchSettings, updateSettings, type AppSettings } from "@/lib/api";
 
-const PROVIDER_OPTIONS = ["anthropic", "openai", "ollama"];
+const FALLBACK_PROVIDERS = ["anthropic", "openai", "ollama", "openrouter", "lmstudio"];
+
+const PROVIDER_LABELS: Record<string, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  ollama: "Ollama (local)",
+  openrouter: "OpenRouter",
+  lmstudio: "LM Studio (local)",
+};
+
+const CAPABILITY_LABELS: Record<string, { label: string; desc: string }> = {
+  embed: { label: "Embedding", desc: "Converts text into vector representations for semantic search" },
+  distill: { label: "Distillation", desc: "Summarizes and condenses retrieved content" },
+  rerank: { label: "Reranking", desc: "Re-scores search results by relevance to the query" },
+  synthesize: { label: "Synthesis", desc: "Generates the final answer from evidence" },
+};
+
+const PROVIDER_DEFAULTS: Record<string, { needsKey: boolean; needsUrl: boolean; defaultUrl: string }> = {
+  anthropic: { needsKey: true, needsUrl: false, defaultUrl: "" },
+  openai: { needsKey: true, needsUrl: false, defaultUrl: "" },
+  ollama: { needsKey: false, needsUrl: true, defaultUrl: "http://localhost:11434" },
+  openrouter: { needsKey: true, needsUrl: false, defaultUrl: "" },
+  lmstudio: { needsKey: false, needsUrl: true, defaultUrl: "http://localhost:1234/v1" },
+};
 
 export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState<"general" | "providers" | "search" | "auth" | "notifications">("general");
@@ -17,9 +40,72 @@ export default function SettingsPage() {
       .finally(() => setLoading(false));
   }, []);
 
-  const handleSave = () => {
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const handleSave = async () => {
+    setSaving(true);
+    setSaveError(null);
+
+    try {
+      const formRoot = document.querySelector("[data-settings-form]") as HTMLElement | null;
+      if (!formRoot) return;
+
+      const getValue = (name: string): string => {
+        const el = formRoot.querySelector(`[data-field="${name}"]`) as HTMLInputElement | HTMLSelectElement | null;
+        return el?.value ?? "";
+      };
+
+      const payload: Record<string, any> = {};
+
+      if (activeTab === "providers") {
+        const providers: Record<string, any> = {};
+        for (const cap of ["embed", "distill", "rerank", "synthesize"]) {
+          providers[cap] = {
+            provider: getValue(`${cap}-provider`),
+            model: getValue(`${cap}-model`),
+            base_url: getValue(`${cap}-base_url`),
+          };
+        }
+        payload.providers = providers;
+      }
+
+      if (activeTab === "search") {
+        payload.search = {
+          rrf_k: Number(getValue("rrf_k")) || 60,
+          rerank_top_n: Number(getValue("rerank_top_n")) || 10,
+          max_results_per_source: Number(getValue("max_results_per_source")) || 3,
+          context_expansion_chunks: Number(getValue("context_expansion_chunks")) || 2,
+          retriever_weights: Object.fromEntries(
+            ["vector", "fulltext", "code"].map((name) => [name, Number(getValue(`weight-${name}`)) || 1.0])
+          ),
+          age_decay: {
+            slack_half_life_days: Number(getValue("decay-slack")) || 90,
+            wiki_half_life_days: Number(getValue("decay-wiki")) || 365,
+            code_half_life_days: Number(getValue("decay-code")) || 180,
+            custom_half_life_days: Number(getValue("decay-custom")) || 365,
+          },
+        };
+      }
+
+      if (activeTab === "general") {
+        payload.server = {
+          host: getValue("server-host") || "0.0.0.0",
+          port: Number(getValue("server-port")) || 8000,
+        };
+      }
+
+      await updateSettings(payload);
+      const refreshed = await fetchSettings();
+      if (refreshed) setSettings(refreshed);
+
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch (err) {
+      setSaveError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const g = settings?.general || {};
@@ -27,6 +113,10 @@ export default function SettingsPage() {
   const s = settings?.search || {};
   const a = settings?.auth || {};
   const n = settings?.notifications || {};
+
+  const providers: string[] = p.available_providers || FALLBACK_PROVIDERS;
+  const decay = s.age_decay || {};
+  const weights = s.retriever_weights || {};
 
   const tabs = [
     { id: "general" as const, label: "General" },
@@ -37,7 +127,7 @@ export default function SettingsPage() {
   ];
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6" data-settings-form>
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-foreground">Settings</h1>
         <p className="mt-1 text-2sm text-muted-foreground">Configure your Nexus instance</p>
@@ -109,58 +199,74 @@ export default function SettingsPage() {
       {/* LLM Providers */}
       {activeTab === "providers" && !loading && (
         <div className="space-y-6">
-          <SettingsCard title="Provider Routing" description="Map each capability to a provider and model">
-            <FormField label="Embedding Provider">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <select defaultValue={p.embed_provider || "openai"} className="form-input">
-                  {PROVIDER_OPTIONS.map((pv) => <option key={pv} value={pv}>{pv}</option>)}
-                </select>
-                <input type="text" defaultValue={p.embed_model || "text-embedding-3-large"} placeholder="Model name" className="form-input" />
-              </div>
-            </FormField>
-            <FormField label="Distillation Provider">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <select defaultValue={p.complete_provider || "anthropic"} className="form-input">
-                  {PROVIDER_OPTIONS.map((pv) => <option key={pv} value={pv}>{pv}</option>)}
-                </select>
-                <input type="text" defaultValue={p.complete_model || "claude-sonnet-5"} placeholder="Model name" className="form-input" />
-              </div>
-            </FormField>
-            <FormField label="Reranking Provider">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <select defaultValue={p.rerank_provider || "openai"} className="form-input">
-                  {PROVIDER_OPTIONS.map((pv) => <option key={pv} value={pv}>{pv}</option>)}
-                </select>
-                <input type="text" defaultValue={p.rerank_model || "gpt-4o-mini"} placeholder="Model name" className="form-input" />
-              </div>
-            </FormField>
-            <FormField label="Synthesis Provider">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <select defaultValue={p.synthesize_provider || "anthropic"} className="form-input">
-                  {PROVIDER_OPTIONS.map((pv) => <option key={pv} value={pv}>{pv}</option>)}
-                </select>
-                <input type="text" defaultValue={p.synthesize_model || "claude-sonnet-5"} placeholder="Model name" className="form-input" />
-              </div>
-            </FormField>
+          <SettingsCard title="Provider Routing" description="Map each AI capability to a provider, model, and optional base URL">
+            {Object.entries(CAPABILITY_LABELS).map(([cap, { label, desc }]) => {
+              const capConfig = p[cap] || {};
+              return (
+                <div key={cap} className="space-y-2 rounded-lg border border-border/50 p-4">
+                  <div>
+                    <p className="text-2sm font-semibold text-card-foreground">{label}</p>
+                    <p className="text-2xs text-muted-foreground">{desc}</p>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div>
+                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">Provider</label>
+                      <select defaultValue={capConfig.provider || "openai"} data-field={`${cap}-provider`} className="form-input">
+                        {providers.map((pv) => (
+                          <option key={pv} value={pv}>{PROVIDER_LABELS[pv] || pv}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">Model</label>
+                      <input type="text" defaultValue={capConfig.model || ""} placeholder="Model name" data-field={`${cap}-model`} className="form-input" />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-2xs font-medium text-muted-foreground">Base URL (optional)</label>
+                      <input type="url" defaultValue={capConfig.base_url || ""} placeholder="Override default endpoint" data-field={`${cap}-base_url`} className="form-input" />
+                    </div>
+                  </div>
+                  {cap === "embed" && capConfig.provider === "anthropic" && (
+                    <p className="text-2xs text-amber-500">
+                      Anthropic does not provide embeddings. Choose openai, ollama, lmstudio, or openrouter.
+                    </p>
+                  )}
+                </div>
+              );
+            })}
           </SettingsCard>
 
-          <SettingsCard title="API Keys" description="Provider credentials (stored encrypted)">
-            <FormField label="Anthropic API Key">
-              <input type="password" defaultValue={p.anthropic_api_key || "sk-ant-••••••••"} className="form-input" />
-            </FormField>
+          <SettingsCard title="Provider Credentials" description="API keys and endpoints for each provider">
             <FormField label="OpenAI API Key">
-              <input type="password" defaultValue={p.openai_api_key || "sk-••••••••"} className="form-input" />
+              <input type="password" placeholder="sk-..." className="form-input" />
+            </FormField>
+            <FormField label="Anthropic API Key">
+              <input type="password" placeholder="sk-ant-..." className="form-input" />
+            </FormField>
+            <FormField label="OpenRouter API Key">
+              <input type="password" placeholder="sk-or-v1-..." className="form-input" />
             </FormField>
             <FormField label="Ollama Base URL">
-              <input type="url" defaultValue={p.ollama_base_url || "http://localhost:11434"} className="form-input" />
+              <input type="url" defaultValue="http://localhost:11434" className="form-input" />
+            </FormField>
+            <FormField label="LM Studio Base URL">
+              <input type="url" defaultValue="http://localhost:1234/v1" className="form-input" />
             </FormField>
           </SettingsCard>
 
           <SettingsCard title="Embedding Dimensions" description="Vector size for pgvector storage">
             <FormField label="Dimensions">
-              <input type="number" defaultValue={p.embedding_dimensions || 3072} min={256} max={4096} className="form-input" />
+              <input type="number" defaultValue={p.embedding_dimensions || 1536} min={256} max={4096} className="form-input" />
             </FormField>
           </SettingsCard>
+
+          <div className="rounded-lg border border-border/50 bg-card/50 px-4 py-3">
+            <p className="text-2xs text-muted-foreground">
+              <span className="font-medium text-card-foreground">Supported providers:</span>{" "}
+              OpenAI, Anthropic, Ollama (local), LM Studio (local), and OpenRouter (multi-model aggregator).
+              Any OpenAI-compatible API can be used by selecting OpenAI and overriding the Base URL.
+            </p>
+          </div>
         </div>
       )}
 
@@ -169,36 +275,39 @@ export default function SettingsPage() {
         <div className="space-y-6">
           <SettingsCard title="RRF Fusion" description="Reciprocal Rank Fusion parameters">
             <FormField label="RRF K (smoothing)">
-              <input type="number" defaultValue={s.rrf_k || 60} min={1} max={200} className="form-input" />
+              <input type="number" defaultValue={s.rrf_k || 60} min={1} max={200} data-field="rrf_k" className="form-input" />
             </FormField>
             <FormField label="Rerank Top N">
-              <input type="number" defaultValue={s.rerank_top_n || 10} min={1} max={50} className="form-input" />
+              <input type="number" defaultValue={s.rerank_top_n || 10} min={1} max={50} data-field="rerank_top_n" className="form-input" />
             </FormField>
             <FormField label="Max Results Per Source">
-              <input type="number" defaultValue={s.max_results_per_source || 3} min={1} max={20} className="form-input" />
+              <input type="number" defaultValue={s.max_results_per_source || 3} min={1} max={20} data-field="max_results_per_source" className="form-input" />
             </FormField>
             <FormField label="Context Expansion Chunks">
-              <input type="number" defaultValue={s.context_expansion_chunks || 2} min={0} max={10} className="form-input" />
+              <input type="number" defaultValue={s.context_expansion_chunks || 2} min={0} max={10} data-field="context_expansion_chunks" className="form-input" />
             </FormField>
           </SettingsCard>
 
           <SettingsCard title="Retriever Weights" description="Relative importance of each retrieval strategy">
-            {["vector", "fulltext", "thread_summary", "slack_fts", "wiki_vector", "code"].map((name) => (
+            {["vector", "fulltext", "code"].map((name) => (
               <FormField key={name} label={name.replace(/_/g, " ")}>
-                <input type="number" defaultValue={1.0} min={0} max={5} step={0.1} className="form-input" />
+                <input type="number" defaultValue={weights[name] ?? 1.0} min={0} max={5} step={0.1} data-field={`weight-${name}`} className="form-input" />
               </FormField>
             ))}
           </SettingsCard>
 
-          <SettingsCard title="Age Decay" description="Half-life for content relevance decay">
+          <SettingsCard title="Age Decay" description="Half-life in days — older content scores lower">
             <FormField label="Slack (days)">
-              <input type="number" defaultValue={90} min={7} max={730} className="form-input" />
+              <input type="number" defaultValue={decay.slack_half_life_days || 90} min={7} max={730} data-field="decay-slack" className="form-input" />
             </FormField>
             <FormField label="Wiki (days)">
-              <input type="number" defaultValue={365} min={30} max={1825} className="form-input" />
+              <input type="number" defaultValue={decay.wiki_half_life_days || 365} min={30} max={1825} data-field="decay-wiki" className="form-input" />
             </FormField>
             <FormField label="Code (days)">
-              <input type="number" defaultValue={180} min={30} max={1825} className="form-input" />
+              <input type="number" defaultValue={decay.code_half_life_days || 180} min={30} max={1825} data-field="decay-code" className="form-input" />
+            </FormField>
+            <FormField label="Custom / Documents (days)">
+              <input type="number" defaultValue={decay.custom_half_life_days || 365} min={30} max={1825} data-field="decay-custom" className="form-input" />
             </FormField>
           </SettingsCard>
         </div>
@@ -255,11 +364,15 @@ export default function SettingsPage() {
       )}
 
       {/* Save bar */}
-      <div className="sticky bottom-4 flex justify-end">
+      <div className="sticky bottom-4 flex items-center justify-end gap-3">
+        {saveError && (
+          <p className="text-2sm text-red-500">{saveError}</p>
+        )}
         <button
           onClick={handleSave}
+          disabled={saving}
           className={`inline-flex items-center gap-2 rounded-lg px-6 py-2.5 text-2sm font-medium text-primary-foreground shadow-lg transition-all ${
-            saved ? "bg-success" : "bg-primary hover:opacity-90"
+            saved ? "bg-success" : saving ? "bg-primary/70" : "bg-primary hover:opacity-90"
           }`}
         >
           {saved ? (
@@ -269,6 +382,8 @@ export default function SettingsPage() {
               </svg>
               Saved
             </>
+          ) : saving ? (
+            "Saving..."
           ) : (
             "Save Changes"
           )}

@@ -26,9 +26,15 @@ class AnthropicProvider:
         )
 
     async def embed(self, texts: list[str], **kwargs: Any) -> list[list[float]]:
-        """Anthropic does not natively support embeddings; returns zero vectors as a fallback."""
-        dimension = kwargs.get("dimension", 1536)
-        return [[0.0] * dimension for _ in texts]
+        """Anthropic does not offer an embeddings API.
+
+        Use openai, ollama, lmstudio, or openrouter for the embed capability instead.
+        """
+        raise NotImplementedError(
+            "Anthropic does not provide an embeddings endpoint. "
+            "Configure a different provider for the 'embed' capability in config.yaml "
+            "(e.g. openai, ollama, lmstudio, or openrouter)."
+        )
 
     async def complete(self, messages: list[dict[str, Any]], **kwargs: Any) -> AsyncIterator[str]:
         """Stream a completion from the Anthropic Messages API."""

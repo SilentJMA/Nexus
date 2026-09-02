@@ -2,7 +2,15 @@
 
 import { useState, useEffect, useCallback } from "react";
 import SourcesTable from "@/components/SourcesTable";
-import { fetchSources, createSource, updateSource, deleteSource, type Source } from "@/lib/api";
+import {
+  fetchSources,
+  createSource,
+  updateSource,
+  deleteSource,
+  syncSource,
+  type Source,
+  type SourceConfig,
+} from "@/lib/api";
 
 export default function SourcesPage() {
   const [sources, setSources] = useState<Source[]>([]);
@@ -11,7 +19,7 @@ export default function SourcesPage() {
   const [editTarget, setEditTarget] = useState<Source | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Source | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: "info" | "success" | "error" } | null>(null);
 
   const loadSources = useCallback(async () => {
     setLoading(true);
@@ -22,32 +30,48 @@ export default function SourcesPage() {
 
   useEffect(() => { loadSources(); }, [loadSources]);
 
-  const handleCreate = async (name: string, type: string, schedule: string) => {
+  const showToast = (message: string, type: "info" | "success" | "error" = "info") => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  const handleCreate = async (name: string, type: string, schedule: string, config: SourceConfig) => {
     setError(null);
     try {
-      const newSource = await createSource({ name, type, sync_schedule: schedule || undefined });
+      const newSource = await createSource({ name, type, sync_schedule: schedule || undefined, config });
       setSources((prev) => [...prev, newSource]);
       setShowAddModal(false);
+      showToast(`Source "${name}" created successfully`, "success");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create source");
     }
   };
 
-  const handleEdit = async (name: string, schedule: string) => {
+  const handleEdit = async (name: string, schedule: string, config: SourceConfig) => {
     if (!editTarget) return;
     setError(null);
     try {
-      const updated = await updateSource(editTarget.id, { name, sync_schedule: schedule });
+      const updated = await updateSource(editTarget.id, { name, sync_schedule: schedule, config });
       setSources((prev) => prev.map((s) => (s.id === editTarget.id ? updated : s)));
       setEditTarget(null);
+      showToast(`Source "${name}" updated`, "success");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update source");
     }
   };
 
-  const handleSync = (source: Source) => {
-    setToast(`Syncing ${source.name}...`);
-    setTimeout(() => setToast(null), 3000);
+  const handleSync = async (source: Source) => {
+    showToast(`Starting sync for "${source.name}"...`, "info");
+    try {
+      await syncSource(source.id);
+      setSources((prev) =>
+        prev.map((s) => (s.id === source.id ? { ...s, status: "warning" as const } : s))
+      );
+      setTimeout(loadSources, 5000);
+      setTimeout(loadSources, 15000);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Sync failed", "error");
+    }
   };
 
   const handleDelete = async () => {
@@ -56,6 +80,7 @@ export default function SourcesPage() {
     try {
       await deleteSource(deleteTarget.id);
       setSources((prev) => prev.filter((s) => s.id !== deleteTarget.id));
+      showToast(`Source "${deleteTarget.name}" deleted`, "success");
       setDeleteTarget(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete source");
@@ -95,11 +120,18 @@ export default function SourcesPage() {
         </div>
       ) : sources.length === 0 ? (
         <div className="rounded-xl border border-border bg-card px-5 py-12 text-center">
-          <p className="text-sm text-muted-foreground">No data sources configured yet.</p>
+          <svg className="mx-auto h-12 w-12 text-muted-foreground/30" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
+          </svg>
+          <p className="mt-4 text-sm font-medium text-foreground">No data sources yet</p>
+          <p className="mt-1 text-2sm text-muted-foreground">Connect a GitHub repo or add custom documents to get started.</p>
           <button
             onClick={() => setShowAddModal(true)}
-            className="mt-3 text-2sm font-medium text-primary hover:underline"
+            className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:opacity-90"
           >
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+            </svg>
             Add your first source
           </button>
         </div>
@@ -107,35 +139,49 @@ export default function SourcesPage() {
         <SourcesTable sources={sources} onEdit={(source) => setEditTarget(source)} onDelete={(source) => setDeleteTarget(source)} onSync={handleSync} />
       )}
 
-      {/* Add Source Modal */}
       {showAddModal && (
-        <AddSourceModal
+        <SourceModal
+          mode="add"
           onClose={() => { setShowAddModal(false); setError(null); }}
-          onCreate={handleCreate}
+          onSubmit={handleCreate}
         />
       )}
 
-      {/* Edit Source Modal */}
       {editTarget && (
-        <EditSourceModal
+        <SourceModal
+          mode="edit"
           source={editTarget}
           onClose={() => { setEditTarget(null); setError(null); }}
-          onSave={handleEdit}
+          onSubmit={(_name, _type, _schedule, _config) => handleEdit(_name, _schedule, _config)}
         />
       )}
 
-      {/* Sync toast */}
       {toast && (
-        <div className="fixed bottom-6 end-6 z-50 flex items-center gap-3 rounded-lg border border-border bg-card px-4 py-3 shadow-lg">
-          <svg className="h-5 w-5 animate-spin text-primary" fill="none" viewBox="0 0 24 24">
-            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-          </svg>
-          <span className="text-2sm text-card-foreground">{toast}</span>
+        <div className={`fixed bottom-6 end-6 z-50 flex items-center gap-3 rounded-lg border px-4 py-3 shadow-lg ${
+          toast.type === "error" ? "border-destructive/30 bg-destructive/10 text-destructive" :
+          toast.type === "success" ? "border-green-500/30 bg-green-500/10 text-green-400" :
+          "border-border bg-card text-card-foreground"
+        }`}>
+          {toast.type === "info" && (
+            <svg className="h-5 w-5 animate-spin text-primary" fill="none" viewBox="0 0 24 24">
+              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+            </svg>
+          )}
+          {toast.type === "success" && (
+            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+            </svg>
+          )}
+          {toast.type === "error" && (
+            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+            </svg>
+          )}
+          <span className="text-2sm">{toast.message}</span>
         </div>
       )}
 
-      {/* Delete Confirmation Modal */}
       {deleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
           <div className="mx-4 w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-xl">
@@ -143,6 +189,11 @@ export default function SourcesPage() {
             <p className="mt-2 text-2sm text-muted-foreground">
               Are you sure you want to delete <strong>{deleteTarget.name}</strong>? This will remove all associated data and cannot be undone.
             </p>
+            {deleteTarget.documentCount > 0 && (
+              <p className="mt-2 text-2sm text-destructive">
+                This source has {deleteTarget.documentCount} indexed documents that will be lost.
+              </p>
+            )}
             <div className="mt-6 flex justify-end gap-3">
               <button
                 onClick={() => setDeleteTarget(null)}
@@ -164,39 +215,275 @@ export default function SourcesPage() {
   );
 }
 
-function AddSourceModal({ onClose, onCreate }: { onClose: () => void; onCreate: (name: string, type: string, schedule: string) => void }) {
-  const [name, setName] = useState("");
-  const [type, setType] = useState("slack");
-  const [schedule, setSchedule] = useState("Every 15 min");
+// ---------------------------------------------------------------------------
+// Unified Add / Edit Modal
+// ---------------------------------------------------------------------------
+
+function SourceModal({
+  mode,
+  source,
+  onClose,
+  onSubmit,
+}: {
+  mode: "add" | "edit";
+  source?: Source;
+  onClose: () => void;
+  onSubmit: (name: string, type: string, schedule: string, config: SourceConfig) => void;
+}) {
+  const [name, setName] = useState(source?.name || "");
+  const [type, setType] = useState<Source["type"]>(source?.type || "code");
+  const [schedule, setSchedule] = useState(source?.schedule || "Every 1 hour");
+
+  // GitHub config
+  const [ghRepo, setGhRepo] = useState((source?.config?.repos || []).join(", ") || "");
+  const [ghToken, setGhToken] = useState(source?.config?.token || "");
+
+  // Custom config
+  const [customUrls, setCustomUrls] = useState((source?.config?.urls || []).join("\n") || "");
+  const [customPaths, setCustomPaths] = useState((source?.config?.paths || []).join("\n") || "");
+
+  // Slack config
+  const [slackToken, setSlackToken] = useState((source?.config as any)?.bot_token || "");
+  const [slackChannels, setSlackChannels] = useState(((source?.config as any)?.channels || []).join(", ") || "");
+
+  // Wiki config
+  const [wikiUrls, setWikiUrls] = useState((source?.config?.urls || []).join("\n") || "");
+
+  const buildConfig = (): SourceConfig => {
+    if (type === "code") {
+      const repos = ghRepo.split(",").map(r => r.trim()).filter(Boolean);
+      const config: SourceConfig = { repos };
+      if (ghToken.trim()) config.token = ghToken.trim();
+      return config;
+    }
+    if (type === "slack") {
+      return {
+        bot_token: slackToken.trim(),
+        channels: slackChannels.split(",").map((c: string) => c.trim()).filter(Boolean),
+      };
+    }
+    if (type === "wiki") {
+      return {
+        urls: wikiUrls.split("\n").map(u => u.trim()).filter(Boolean),
+      };
+    }
+    const urls = customUrls.split("\n").map(u => u.trim()).filter(Boolean);
+    const paths = customPaths.split("\n").map(p => p.trim()).filter(Boolean);
+    return { urls, paths };
+  };
+
+  const isValid = () => {
+    if (!name.trim()) return false;
+    if (type === "code" && !ghRepo.trim()) return false;
+    if (type === "custom" && !customUrls.trim() && !customPaths.trim()) return false;
+    if (type === "slack" && !slackToken.trim()) return false;
+    if (type === "wiki" && !wikiUrls.trim()) return false;
+    return true;
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div className="mx-4 w-full max-w-lg rounded-xl border border-border bg-card shadow-xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
+      <div
+        className="mx-4 w-full max-w-lg rounded-xl border border-border bg-card shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
         <div className="border-b border-border px-6 py-4">
-          <h2 className="text-lg font-semibold text-card-foreground">Add Data Source</h2>
-          <p className="mt-0.5 text-2xs text-muted-foreground">Connect a new data source to your knowledge base</p>
+          <h2 className="text-lg font-semibold text-card-foreground">
+            {mode === "add" ? "Add Data Source" : "Edit Source"}
+          </h2>
+          <p className="mt-0.5 text-2xs text-muted-foreground">
+            {mode === "add"
+              ? "Connect a new data source to your knowledge base"
+              : "Update source configuration and sync settings"}
+          </p>
         </div>
-        <div className="space-y-4 px-6 py-5">
+
+        {/* Body */}
+        <div className="max-h-[60vh] space-y-5 overflow-y-auto px-6 py-5">
+          {/* Name */}
           <div>
-            <label className="mb-1.5 block text-2sm font-medium text-card-foreground">Name</label>
+            <label className="mb-1.5 block text-2sm font-medium text-card-foreground">Source Name</label>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., engineering-slack"
+              placeholder="e.g., My Project Docs"
               className="form-input"
               autoFocus
             />
           </div>
+
+          {/* Type */}
           <div>
-            <label className="mb-1.5 block text-2sm font-medium text-card-foreground">Type</label>
-            <select value={type} onChange={(e) => setType(e.target.value)} className="form-input">
-              <option value="slack">Slack</option>
-              <option value="code">Code Repository</option>
-              <option value="wiki">Wiki / Confluence</option>
-              <option value="custom">Custom</option>
-            </select>
+            <label className="mb-1.5 block text-2sm font-medium text-card-foreground">Source Type</label>
+            {mode === "edit" ? (
+              <div className="flex items-center gap-2 rounded-lg border border-border bg-secondary/50 px-3 py-2.5">
+                {type === "code" ? <GitHubIcon /> : <CustomIcon />}
+                <span className="text-2sm text-foreground">
+                  {type === "code" ? "GitHub Repository" : type === "slack" ? "Slack" : type === "wiki" ? "Wiki" : "Custom (URLs / Files)"}
+                </span>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <TypeCard
+                  selected={type === "code"}
+                  onClick={() => setType("code")}
+                  icon={<GitHubIcon />}
+                  title="GitHub Repository"
+                  desc="Index code from a GitHub repo"
+                />
+                <TypeCard
+                  selected={type === "slack"}
+                  onClick={() => setType("slack")}
+                  icon={<SlackIcon />}
+                  title="Slack"
+                  desc="Ingest messages from Slack channels"
+                />
+                <TypeCard
+                  selected={type === "custom"}
+                  onClick={() => setType("custom")}
+                  icon={<CustomIcon />}
+                  title="Custom"
+                  desc="URLs, local files, or directories"
+                />
+                <TypeCard
+                  selected={type === "wiki"}
+                  onClick={() => setType("wiki")}
+                  icon={<WikiIcon />}
+                  title="Wiki"
+                  desc="Documentation and wiki sources"
+                />
+              </div>
+            )}
           </div>
+
+          {/* Config section based on type */}
+          <div className="rounded-lg border border-border bg-secondary/30 p-4 space-y-4">
+            <p className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+              {type === "code" ? "GitHub Configuration" : type === "slack" ? "Slack Configuration" : type === "wiki" ? "Wiki Configuration" : "Content Sources"}
+            </p>
+
+            {type === "code" && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                    Repository
+                    <span className="ml-1 text-destructive">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={ghRepo}
+                    onChange={(e) => setGhRepo(e.target.value)}
+                    placeholder="owner/repo  (e.g., facebook/react)"
+                    className="form-input"
+                  />
+                  <p className="mt-1 text-2xs text-muted-foreground">
+                    Separate multiple repos with commas
+                  </p>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                    Personal Access Token
+                    <span className="ml-1 text-2xs text-muted-foreground">(optional, for private repos)</span>
+                  </label>
+                  <input
+                    type="password"
+                    value={ghToken}
+                    onChange={(e) => setGhToken(e.target.value)}
+                    placeholder="ghp_xxxxxxxxxxxxxxxxxxxx"
+                    className="form-input"
+                  />
+                </div>
+              </>
+            )}
+
+            {type === "slack" && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                    Bot User OAuth Token
+                    <span className="ml-1 text-destructive">*</span>
+                  </label>
+                  <input
+                    type="password"
+                    value={slackToken}
+                    onChange={(e) => setSlackToken(e.target.value)}
+                    placeholder="xoxb-..."
+                    className="form-input"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                    Channel IDs
+                    <span className="ml-1 text-2xs text-muted-foreground">(comma-separated)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={slackChannels}
+                    onChange={(e) => setSlackChannels(e.target.value)}
+                    placeholder="C01234567, C89012345"
+                    className="form-input"
+                  />
+                  <p className="mt-1 text-2xs text-muted-foreground">
+                    Find channel IDs in Slack channel details
+                  </p>
+                </div>
+              </>
+            )}
+
+            {type === "wiki" && (
+              <div>
+                <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                  Wiki URLs
+                  <span className="ml-1 text-2xs text-muted-foreground">(one per line)</span>
+                </label>
+                <textarea
+                  value={wikiUrls}
+                  onChange={(e) => setWikiUrls(e.target.value)}
+                  placeholder={"https://wiki.example.com/space/page\nhttps://docs.example.com"}
+                  rows={3}
+                  className="form-input resize-y font-mono text-2xs"
+                />
+              </div>
+            )}
+
+            {type === "custom" && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                    URLs
+                    <span className="ml-1 text-2xs text-muted-foreground">(one per line)</span>
+                  </label>
+                  <textarea
+                    value={customUrls}
+                    onChange={(e) => setCustomUrls(e.target.value)}
+                    placeholder={"https://docs.example.com/guide\nhttps://example.com/faq"}
+                    rows={3}
+                    className="form-input resize-y font-mono text-2xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                    Local Paths
+                    <span className="ml-1 text-2xs text-muted-foreground">(directories or files, one per line)</span>
+                  </label>
+                  <textarea
+                    value={customPaths}
+                    onChange={(e) => setCustomPaths(e.target.value)}
+                    placeholder={"/home/user/docs\n/home/user/notes/meeting.md"}
+                    rows={3}
+                    className="form-input resize-y font-mono text-2xs"
+                  />
+                </div>
+                {!customUrls.trim() && !customPaths.trim() && (
+                  <p className="text-2xs text-amber-400">Provide at least one URL or file path.</p>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* Sync Schedule */}
           <div>
             <label className="mb-1.5 block text-2sm font-medium text-card-foreground">Sync Schedule</label>
             <select value={schedule} onChange={(e) => setSchedule(e.target.value)} className="form-input">
@@ -205,9 +492,15 @@ function AddSourceModal({ onClose, onCreate }: { onClose: () => void; onCreate: 
               <option value="Every 1 hour">Every hour</option>
               <option value="Every 6 hours">Every 6 hours</option>
               <option value="Every 24 hours">Daily</option>
+              <option value="Manual">Manual only</option>
             </select>
+            <p className="mt-1 text-2xs text-muted-foreground">
+              How often to automatically re-sync this source. You can always sync manually.
+            </p>
           </div>
         </div>
+
+        {/* Footer */}
         <div className="flex justify-end gap-3 border-t border-border px-6 py-4">
           <button
             onClick={onClose}
@@ -216,11 +509,11 @@ function AddSourceModal({ onClose, onCreate }: { onClose: () => void; onCreate: 
             Cancel
           </button>
           <button
-            onClick={() => name.trim() && onCreate(name.trim(), type, schedule)}
-            disabled={!name.trim()}
+            onClick={() => isValid() && onSubmit(name.trim(), type, schedule, buildConfig())}
+            disabled={!isValid()}
             className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
           >
-            Add Source
+            {mode === "add" ? "Create Source" : "Save Changes"}
           </button>
         </div>
       </div>
@@ -228,60 +521,63 @@ function AddSourceModal({ onClose, onCreate }: { onClose: () => void; onCreate: 
   );
 }
 
-function EditSourceModal({ source, onClose, onSave }: { source: Source; onClose: () => void; onSave: (name: string, schedule: string) => void }) {
-  const [name, setName] = useState(source.name);
-  const [schedule, setSchedule] = useState(source.schedule);
-
+function TypeCard({
+  selected,
+  onClick,
+  icon,
+  title,
+  desc,
+}: {
+  selected: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  title: string;
+  desc: string;
+}) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div className="mx-4 w-full max-w-lg rounded-xl border border-border bg-card shadow-xl">
-        <div className="border-b border-border px-6 py-4">
-          <h2 className="text-lg font-semibold text-card-foreground">Edit Source</h2>
-          <p className="mt-0.5 text-2xs text-muted-foreground">Update source name or sync schedule</p>
-        </div>
-        <div className="space-y-4 px-6 py-5">
-          <div>
-            <label className="mb-1.5 block text-2sm font-medium text-card-foreground">Name</label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="form-input"
-              autoFocus
-            />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-2sm font-medium text-card-foreground">Type</label>
-            <input type="text" value={source.type} disabled className="form-input opacity-60" />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-2sm font-medium text-card-foreground">Sync Schedule</label>
-            <select value={schedule} onChange={(e) => setSchedule(e.target.value)} className="form-input">
-              <option value="Every 15 min">Every 15 minutes</option>
-              <option value="Every 30 min">Every 30 minutes</option>
-              <option value="Every 1 hour">Every hour</option>
-              <option value="Every 6 hours">Every 6 hours</option>
-              <option value="Every 24 hours">Daily</option>
-              <option value="Manual">Manual</option>
-            </select>
-          </div>
-        </div>
-        <div className="flex justify-end gap-3 border-t border-border px-6 py-4">
-          <button
-            onClick={onClose}
-            className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={() => name.trim() && onSave(name.trim(), schedule)}
-            disabled={!name.trim()}
-            className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-          >
-            Save Changes
-          </button>
-        </div>
-      </div>
-    </div>
+    <button
+      onClick={onClick}
+      className={`flex flex-col items-center gap-2 rounded-lg border p-4 text-center transition-colors ${
+        selected
+          ? "border-primary bg-primary/10 text-primary"
+          : "border-border bg-card text-muted-foreground hover:border-muted-foreground/30 hover:bg-secondary/50"
+      }`}
+    >
+      {icon}
+      <span className="text-2sm font-medium">{title}</span>
+      <span className="text-2xs opacity-70">{desc}</span>
+    </button>
+  );
+}
+
+function GitHubIcon() {
+  return (
+    <svg className="h-6 w-6" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z" />
+    </svg>
+  );
+}
+
+function CustomIcon() {
+  return (
+    <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+    </svg>
+  );
+}
+
+function SlackIcon() {
+  return (
+    <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 0 1 .865-.501 48.172 48.172 0 0 0 3.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" />
+    </svg>
+  );
+}
+
+function WikiIcon() {
+  return (
+    <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.042A8.967 8.967 0 0 0 6 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 0 1 6 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 0 1 6-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0 0 18 18a8.967 8.967 0 0 0-6 2.292m0-14.25v14.25" />
+    </svg>
   );
 }

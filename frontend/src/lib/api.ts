@@ -25,14 +25,28 @@ export interface QueryResponse {
   citations: Citation[];
 }
 
+export interface SourceConfig {
+  repos?: string[];
+  token?: string;
+  extensions?: string[];
+  paths?: string[];
+  urls?: string[];
+  tags?: Record<string, string>;
+  bot_token?: string;
+  channels?: string[];
+  team_id?: string;
+}
+
 export interface Source {
   id: string;
   name: string;
-  type: "slack" | "code" | "wiki" | "custom";
+  type: "code" | "custom" | "slack" | "wiki";
   status: "healthy" | "warning" | "error";
   lastSync: string;
   schedule: string;
   documentCount: number;
+  config?: SourceConfig;
+  lastError?: string | null;
 }
 
 export interface DashboardStats {
@@ -54,48 +68,6 @@ export interface RecentQuery {
   timestamp: string;
   projectName: string;
 }
-
-// ---------------------------------------------------------------------------
-// Mock data (fallback when backend is unavailable)
-// ---------------------------------------------------------------------------
-
-export const MOCK_STATS: DashboardStats = {
-  totalSources: 6,
-  totalDocuments: 0,
-  totalProjects: 6,
-  sourceHealth: [
-    { id: "1", name: "engineering-general", type: "slack", status: "healthy", last_sync_at: null },
-    { id: "2", name: "nexus-platform", type: "code", status: "healthy", last_sync_at: null },
-    { id: "3", name: "Confluence - Engineering", type: "wiki", status: "warning", last_sync_at: null },
-    { id: "4", name: "support-tickets", type: "slack", status: "error", last_sync_at: null },
-  ],
-};
-
-export const MOCK_RECENT_QUERIES: RecentQuery[] = [
-  { id: "1", query: "How do we handle authentication in the API gateway?", timestamp: "2 minutes ago", projectName: "Backend API" },
-  { id: "2", query: "What is the onboarding flow for new team members?", timestamp: "15 minutes ago", projectName: "HR Docs" },
-  { id: "3", query: "Where is the deployment pipeline configured?", timestamp: "1 hour ago", projectName: "DevOps" },
-  { id: "4", query: "What are the rate limits for the search endpoint?", timestamp: "2 hours ago", projectName: "Backend API" },
-  { id: "5", query: "How to set up local development environment?", timestamp: "3 hours ago", projectName: "Engineering Wiki" },
-];
-
-export const MOCK_SOURCES: Source[] = [
-  { id: "1", name: "engineering-general", type: "slack", status: "healthy", lastSync: "5 min ago", schedule: "Every 15 min", documentCount: 12_400 },
-  { id: "2", name: "nexus-platform", type: "code", status: "healthy", lastSync: "10 min ago", schedule: "Every 30 min", documentCount: 3_240 },
-  { id: "3", name: "Confluence - Engineering", type: "wiki", status: "warning", lastSync: "2 hours ago", schedule: "Every 1 hour", documentCount: 8_120 },
-  { id: "4", name: "Product Specs", type: "custom", status: "healthy", lastSync: "30 min ago", schedule: "Every 2 hours", documentCount: 560 },
-  { id: "5", name: "support-tickets", type: "slack", status: "error", lastSync: "1 day ago", schedule: "Every 15 min", documentCount: 45_200 },
-  { id: "6", name: "Internal API Docs", type: "wiki", status: "healthy", lastSync: "45 min ago", schedule: "Every 1 hour", documentCount: 2_100 },
-];
-
-export const MOCK_PROJECTS: Project[] = [
-  { id: "proj-1", name: "Backend API", description: "Core API services and microservices documentation", memberCount: 12, sourceCount: 8 },
-  { id: "proj-2", name: "HR Docs", description: "Human resources policies and onboarding materials", memberCount: 5, sourceCount: 3 },
-  { id: "proj-3", name: "DevOps", description: "Infrastructure, CI/CD pipelines, and deployment guides", memberCount: 8, sourceCount: 6 },
-  { id: "proj-4", name: "Engineering Wiki", description: "Technical documentation and architecture decisions", memberCount: 24, sourceCount: 12 },
-  { id: "proj-5", name: "Product Research", description: "User research, feature specs, and competitive analysis", memberCount: 7, sourceCount: 4 },
-  { id: "proj-6", name: "Customer Support", description: "Support playbooks, FAQs, and escalation procedures", memberCount: 15, sourceCount: 5 },
-];
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -146,7 +118,7 @@ export async function fetchDashboardStats(): Promise<DashboardStats> {
       sourceHealth: data.source_health,
     };
   } catch {
-    return MOCK_STATS;
+    return { totalSources: 0, totalDocuments: 0, totalProjects: 0, sourceHealth: [] };
   }
 }
 
@@ -167,9 +139,11 @@ export async function fetchSources(): Promise<Source[]> {
       lastSync: formatTimeAgo(s.last_sync_at),
       schedule: s.sync_schedule || "Manual",
       documentCount: s.document_count || 0,
+      config: s.config || {},
+      lastError: s.last_error || null,
     }));
   } catch {
-    return MOCK_SOURCES;
+    return [];
   }
 }
 
@@ -192,10 +166,12 @@ export async function createSource(body: { name: string; type: string; sync_sche
     lastSync: formatTimeAgo(s.last_sync_at),
     schedule: s.sync_schedule || "Manual",
     documentCount: s.document_count || 0,
+    config: s.config || {},
+    lastError: s.last_error || null,
   };
 }
 
-export async function updateSource(id: string, body: { name?: string; sync_schedule?: string }): Promise<Source> {
+export async function updateSource(id: string, body: { name?: string; sync_schedule?: string; config?: SourceConfig }): Promise<Source> {
   const res = await fetch(`${API_BASE}/api/sources/${id}`, {
     method: "PUT",
     headers: apiHeaders(),
@@ -211,7 +187,20 @@ export async function updateSource(id: string, body: { name?: string; sync_sched
     lastSync: formatTimeAgo(s.last_sync_at),
     schedule: s.sync_schedule || "Manual",
     documentCount: s.document_count || 0,
+    config: s.config || {},
+    lastError: s.last_error || null,
   };
+}
+
+export async function syncSource(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/sources/${id}/sync`, {
+    method: "POST",
+    headers: apiHeaders(),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Failed to start sync" }));
+    throw new Error(err.detail || "Failed to start sync");
+  }
 }
 
 export async function deleteSource(id: string): Promise<void> {
@@ -239,7 +228,7 @@ export async function fetchProjects(): Promise<Project[]> {
       sourceCount: p.source_count || 0,
     }));
   } catch {
-    return MOCK_PROJECTS;
+    return [];
   }
 }
 
@@ -280,6 +269,43 @@ export async function updateProject(id: string, body: { name?: string; descripti
   };
 }
 
+export async function fetchProjectSources(projectId: string): Promise<Source[]> {
+  try {
+    const res = await fetch(`${API_BASE}/api/projects/${projectId}/sources`, { headers: apiHeaders() });
+    if (!res.ok) throw new Error(`${res.status}`);
+    const data = await res.json();
+    return data.map((s: any) => ({
+      id: s.id,
+      name: s.name,
+      type: s.type,
+      status: mapSyncStatus(s.sync_status),
+      lastSync: formatTimeAgo(s.last_sync_at),
+      schedule: s.sync_schedule || "Manual",
+      documentCount: s.document_count || 0,
+      config: s.config || {},
+      lastError: s.last_error || null,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function addSourceToProject(projectId: string, sourceId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/projects/${projectId}/sources/${sourceId}`, {
+    method: "POST",
+    headers: apiHeaders(),
+  });
+  if (!res.ok) throw new Error("Failed to link source");
+}
+
+export async function removeSourceFromProject(projectId: string, sourceId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/projects/${projectId}/sources/${sourceId}`, {
+    method: "DELETE",
+    headers: apiHeaders(),
+  });
+  if (!res.ok) throw new Error("Failed to unlink source");
+}
+
 export async function deleteProject(id: string): Promise<void> {
   const res = await fetch(`${API_BASE}/api/projects/${id}`, {
     method: "DELETE",
@@ -304,7 +330,7 @@ export async function fetchRecentQueries(): Promise<RecentQuery[]> {
       projectName: r.details?.project_name || "",
     }));
   } catch {
-    return MOCK_RECENT_QUERIES;
+    return [];
   }
 }
 
@@ -398,6 +424,84 @@ export async function fetchSettings(): Promise<AppSettings | null> {
   } catch {
     return null;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Uploads
+// ---------------------------------------------------------------------------
+
+export interface UploadedFile {
+  id: string;
+  name: string;
+  size: number;
+  content_type: string;
+  extension: string;
+  tags: string[];
+  uploaded_at: string;
+  document_count: number;
+  source_id: string;
+}
+
+export async function fetchUploads(): Promise<UploadedFile[]> {
+  try {
+    const res = await fetch(`${API_BASE}/api/uploads`, { headers: apiHeaders() });
+    if (!res.ok) throw new Error(`${res.status}`);
+    return await res.json();
+  } catch {
+    return [];
+  }
+}
+
+export async function uploadFile(file: File, tags: string[] = []): Promise<UploadedFile> {
+  const formData = new FormData();
+  formData.append("file", file);
+  if (tags.length > 0) formData.append("tags", tags.join(","));
+
+  const headers: HeadersInit = {};
+  try {
+    const key = localStorage.getItem("nexus-api-key");
+    if (key) headers["DK-API-Key"] = key;
+  } catch {}
+
+  const res = await fetch(`${API_BASE}/api/uploads`, {
+    method: "POST",
+    headers,
+    body: formData,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Upload failed" }));
+    throw new Error(err.detail || "Upload failed");
+  }
+  return await res.json();
+}
+
+export async function deleteUpload(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/uploads/${id}`, {
+    method: "DELETE",
+    headers: apiHeaders(),
+  });
+  if (!res.ok) throw new Error("Failed to delete upload");
+}
+
+// ---------------------------------------------------------------------------
+// Settings (update)
+// ---------------------------------------------------------------------------
+
+export async function updateSettings(body: {
+  providers?: Record<string, any>;
+  search?: Record<string, any>;
+  server?: Record<string, any>;
+}): Promise<AppSettings> {
+  const res = await fetch(`${API_BASE}/api/settings`, {
+    method: "PUT",
+    headers: apiHeaders(),
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Failed to save settings" }));
+    throw new Error(err.detail || "Failed to save settings");
+  }
+  return await res.json();
 }
 
 // ---------------------------------------------------------------------------

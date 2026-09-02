@@ -10,10 +10,10 @@ interface SourcesTableProps {
 }
 
 const TYPE_LABELS: Record<Source["type"], { label: string; color: string }> = {
-  slack: { label: "Slack", color: "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400" },
-  code: { label: "Code", color: "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-400" },
-  wiki: { label: "Wiki", color: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400" },
+  code: { label: "GitHub", color: "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-400" },
   custom: { label: "Custom", color: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400" },
+  slack: { label: "Slack", color: "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400" },
+  wiki: { label: "Wiki", color: "bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-400" },
 };
 
 const STATUS_CONFIG: Record<Source["status"], { label: string; dotColor: string }> = {

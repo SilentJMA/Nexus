@@ -12,19 +12,6 @@ import {
   type AuditLogEntry,
 } from "@/lib/api";
 
-const MOCK_API_KEYS = [
-  { id: "1", name: "CLI Access", key_prefix: "dk_cli_...", created_at: "2024-08-15T00:00:00Z", last_used_at: "2024-08-30T10:00:00Z" },
-  { id: "2", name: "CI Pipeline", key_prefix: "dk_ci_...", created_at: "2024-07-22T00:00:00Z", last_used_at: "2024-08-31T09:00:00Z" },
-  { id: "3", name: "MCP Server", key_prefix: "dk_mcp_...", created_at: "2024-09-01T00:00:00Z", last_used_at: "2024-08-29T00:00:00Z" },
-];
-
-const MOCK_ACTIVITY: AuditLogEntry[] = [
-  { id: "1", action: "query", resource: "How does checkpoint restore work?", details: {}, created_at: new Date(Date.now() - 120000).toISOString() },
-  { id: "2", action: "create_source", resource: "engineering-general (Slack)", details: {}, created_at: new Date(Date.now() - 3600000).toISOString() },
-  { id: "3", action: "create_project", resource: "Customer Support", details: {}, created_at: new Date(Date.now() - 10800000).toISOString() },
-  { id: "4", action: "query", resource: "NFS mount configuration for large clusters", details: {}, created_at: new Date(Date.now() - 18000000).toISOString() },
-  { id: "5", action: "update_settings", resource: "Changed rerank model to gpt-4o-mini", details: {}, created_at: new Date(Date.now() - 86400000).toISOString() },
-];
 
 function formatTimeAgo(isoDate: string): string {
   const diff = Date.now() - new Date(isoDate).getTime();
@@ -93,14 +80,14 @@ function ProfileContent() {
   const loadApiKeys = useCallback(async () => {
     setKeysLoading(true);
     const keys = await fetchApiKeys();
-    setApiKeys(keys.length > 0 ? keys : MOCK_API_KEYS);
+    setApiKeys(keys);
     setKeysLoading(false);
   }, []);
 
   const loadActivity = useCallback(async () => {
     setActivityLoading(true);
     const entries = await fetchAuditLog();
-    setActivity(entries.length > 0 ? entries : MOCK_ACTIVITY);
+    setActivity(entries);
     setActivityLoading(false);
   }, []);
 
@@ -328,6 +315,8 @@ function ProfileContent() {
                 <tbody className="divide-y divide-border">
                   {keysLoading ? (
                     <tr><td colSpan={4} className="px-6 py-8 text-center text-2sm text-muted-foreground">Loading...</td></tr>
+                  ) : apiKeys.length === 0 ? (
+                    <tr><td colSpan={4} className="px-6 py-8 text-center text-2sm text-muted-foreground">No API keys yet. Create one to get started.</td></tr>
                   ) : apiKeys.map((key) => (
                     <tr key={key.id}>
                       <td className="px-6 py-3.5">
@@ -362,6 +351,8 @@ function ProfileContent() {
           <div className="divide-y divide-border">
             {activityLoading ? (
               <div className="px-6 py-8 text-center text-2sm text-muted-foreground">Loading...</div>
+            ) : activity.length === 0 ? (
+              <div className="px-6 py-8 text-center text-2sm text-muted-foreground">No activity yet.</div>
             ) : activity.map((item) => (
               <div key={item.id} className="flex items-center gap-4 px-6 py-4">
                 <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${actionColor(item.action)}`}>

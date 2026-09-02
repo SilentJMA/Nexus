@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.routes import router
+from app.api.uploads import router as uploads_router
 from app.config import load_settings
 from app.providers.registry import ProviderRegistry
 from app.search.pipeline import SearchPipeline
@@ -41,7 +42,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     # Search pipeline requires a session per request, but we keep a reference
     # to the factory so routes can create pipelines on demand
-    app.state.search_pipeline_factory = lambda db: SearchPipeline(db, registry)
+    app.state.search_pipeline_factory = lambda db: SearchPipeline(db, registry, settings.search)
 
     # Create a default pipeline with a placeholder session for the /query route
     # (the middleware below will inject the real per-request session)
@@ -90,6 +91,7 @@ def create_app() -> FastAPI:
         return response
 
     app.include_router(router)
+    app.include_router(uploads_router)
     return app
 
 
