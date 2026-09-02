@@ -504,6 +504,8 @@ async def delete_source(
         raise HTTPException(status_code=404, detail="Source not found")
 
     await db.execute(delete(ProjectSource).where(ProjectSource.source_id == source_id))
+    for EmbTable in (SlackEmbedding, CodeEmbedding, WikiEmbedding, CustomEmbedding):
+        await db.execute(delete(EmbTable).where(EmbTable.source_id == source_id))
     await db.delete(source)
     await db.commit()
 
