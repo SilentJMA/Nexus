@@ -88,6 +88,32 @@ async def detect_strategy(url: str) -> Strategy:
     return Strategy.TRAFILATURA
 
 
+async def _resolve_frameset(url: str, html: str) -> str | None:
+    """If the HTML is a frameset/iframe wrapper, return the content frame URL."""
+    parsed = urlparse(url)
+
+    # Query string is an HTML filename (e.g. index.html?doc_cs_zalandoplain.html)
+    query_topic = parsed.query
+    if query_topic and re.match(r'^[\w\-]+\.html?$', query_topic):
+        base = parsed.path.rsplit("/", 1)[0] if "/" in parsed.path else ""
+        return f"{parsed.scheme}://{parsed.netloc}{base}/{query_topic}"
+
+    # Look for a content iframe with a real src (skip template placeholders)
+    for pattern in [
+        r'<iframe[^>]*\b(?:name|id)\s*=\s*["\'](?:hm)?content["\'][^>]*\bsrc\s*=\s*["\']([^"\'<>%]+\.html?)["\']',
+        r'<iframe[^>]*\bsrc\s*=\s*["\']([^"\'<>%]+\.html?)["\'][^>]*\b(?:name|id)\s*=\s*["\'](?:hm)?content["\']',
+    ]:
+        match = re.search(pattern, html, re.IGNORECASE)
+        if match:
+            src = match.group(1)
+            if src.startswith(("http://", "https://")):
+                return src
+            from urllib.parse import urljoin
+            return urljoin(url, src)
+
+    return None
+
+
 async def _extract_with_trafilatura(url: str) -> RawDocument | None:
     """Extract content from a static HTML page using trafilatura."""
     try:
@@ -115,6 +141,10 @@ async def _extract_with_trafilatura(url: str) -> RawDocument | None:
             favor_recall=True,
         )
         if not result or len(result.strip()) < 50:
+            frame_url = await _resolve_frameset(url, downloaded)
+            if frame_url and frame_url != url:
+                logger.info("Detected frameset at %s, trying frame content: %s", url, frame_url)
+                return await _extract_with_trafilatura(frame_url)
             logger.warning("trafilatura: insufficient content from %s", url)
             return None
 
