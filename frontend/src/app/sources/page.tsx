@@ -1,14 +1,18 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import SourcesTable from "@/components/SourcesTable";
 import {
   fetchSources,
+  fetchProjects,
   createSource,
   updateSource,
   deleteSource,
   syncSource,
+  uploadFile,
+  addSourceToProject,
   type Source,
+  type Project,
   type SourceConfig,
 } from "@/lib/api";
 
@@ -35,10 +39,13 @@ export default function SourcesPage() {
     setTimeout(() => setToast(null), 4000);
   };
 
-  const handleCreate = async (name: string, type: string, schedule: string, config: SourceConfig) => {
+  const handleCreate = async (name: string, type: string, schedule: string, config: SourceConfig, projectId?: string) => {
     setError(null);
     try {
       const newSource = await createSource({ name, type, sync_schedule: schedule || undefined, config });
+      if (projectId) {
+        try { await addSourceToProject(projectId, newSource.id); } catch { /* best-effort */ }
+      }
       setSources((prev) => [...prev, newSource]);
       setShowAddModal(false);
       showToast(`Source "${name}" created successfully`, "success");
@@ -89,23 +96,27 @@ export default function SourcesPage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">Data Sources</h1>
-          <p className="mt-1 text-2sm text-muted-foreground">
-            Manage connectors and sync schedules{" "}
-            <span className="text-muted-foreground/60">({sources.length} total)</span>
-          </p>
+      <div className="flex flex-wrap items-end justify-between gap-5 pb-1">
+        <div className="flex flex-col gap-2">
+          <h1 className="text-xl font-medium leading-none text-foreground">Data Sources</h1>
+          <div className="flex items-center gap-1.5 text-sm">
+            <span className="text-muted-foreground">Total Sources:</span>
+            <span className="font-medium text-foreground me-3">{sources.length}</span>
+            <span className="text-muted-foreground">Active:</span>
+            <span className="font-medium text-foreground">{sources.filter(s => s.status === "healthy").length}</span>
+          </div>
         </div>
-        <button
-          onClick={() => setShowAddModal(true)}
-          className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-2sm font-medium text-primary-foreground hover:opacity-90"
-        >
-          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-          </svg>
-          Add Source
-        </button>
+        <div className="flex items-center gap-2.5">
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-2sm font-medium text-primary-foreground hover:opacity-90"
+          >
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+            </svg>
+            Add Source
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -228,11 +239,19 @@ function SourceModal({
   mode: "add" | "edit";
   source?: Source;
   onClose: () => void;
-  onSubmit: (name: string, type: string, schedule: string, config: SourceConfig) => void;
+  onSubmit: (name: string, type: string, schedule: string, config: SourceConfig, projectId?: string) => void;
 }) {
   const [name, setName] = useState(source?.name || "");
   const [type, setType] = useState<Source["type"]>(source?.type || "code");
   const [schedule, setSchedule] = useState(source?.schedule || "Every 1 hour");
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState("");
+
+  useEffect(() => {
+    if (mode === "add") {
+      fetchProjects().then(setProjects);
+    }
+  }, [mode]);
 
   // GitHub config
   const [ghRepo, setGhRepo] = useState((source?.config?.repos || []).join(", ") || "");
@@ -240,7 +259,26 @@ function SourceModal({
 
   // Custom config
   const [customUrls, setCustomUrls] = useState((source?.config?.urls || []).join("\n") || "");
-  const [customPaths, setCustomPaths] = useState((source?.config?.paths || []).join("\n") || "");
+  const [uploadedFiles, setUploadedFiles] = useState<{ name: string; id: string }[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleFileUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    const newFiles: { name: string; id: string }[] = [];
+    for (const file of Array.from(files)) {
+      try {
+        const result = await uploadFile(file);
+        newFiles.push({ name: file.name, id: result.id });
+      } catch {
+        // skip failed uploads silently
+      }
+    }
+    setUploadedFiles((prev) => [...prev, ...newFiles]);
+    setUploading(false);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
 
   // Slack config
   const [slackToken, setSlackToken] = useState((source?.config as any)?.bot_token || "");
@@ -268,14 +306,17 @@ function SourceModal({
       };
     }
     const urls = customUrls.split("\n").map(u => u.trim()).filter(Boolean);
-    const paths = customPaths.split("\n").map(p => p.trim()).filter(Boolean);
-    return { urls, paths };
+    const config: SourceConfig = { urls };
+    if (uploadedFiles.length > 0) {
+      config.tags = { uploaded_file_ids: uploadedFiles.map(f => f.id).join(",") };
+    }
+    return config;
   };
 
   const isValid = () => {
     if (!name.trim()) return false;
     if (type === "code" && !ghRepo.trim()) return false;
-    if (type === "custom" && !customUrls.trim() && !customPaths.trim()) return false;
+    if (type === "custom" && !customUrls.trim() && uploadedFiles.length === 0) return false;
     if (type === "slack" && !slackToken.trim()) return false;
     if (type === "wiki" && !wikiUrls.trim()) return false;
     return true;
@@ -314,6 +355,29 @@ function SourceModal({
             />
           </div>
 
+          {/* Project */}
+          {mode === "add" && projects.length > 0 && (
+            <div>
+              <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                Assign to Project
+                <span className="ml-1 text-2xs text-muted-foreground">(optional)</span>
+              </label>
+              <select
+                value={selectedProjectId}
+                onChange={(e) => setSelectedProjectId(e.target.value)}
+                className="form-input"
+              >
+                <option value="">No project</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+              <p className="mt-1 text-2xs text-muted-foreground">
+                Link this source to a project so its documents appear in project queries
+              </p>
+            </div>
+          )}
+
           {/* Type */}
           <div>
             <label className="mb-1.5 block text-2sm font-medium text-card-foreground">Source Type</label>
@@ -345,7 +409,7 @@ function SourceModal({
                   onClick={() => setType("custom")}
                   icon={<CustomIcon />}
                   title="Custom"
-                  desc="URLs, local files, or directories"
+                  desc="URLs and file uploads"
                 />
                 <TypeCard
                   selected={type === "wiki"}
@@ -465,19 +529,68 @@ function SourceModal({
                 </div>
                 <div>
                   <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
-                    Local Paths
-                    <span className="ml-1 text-2xs text-muted-foreground">(directories or files, one per line)</span>
+                    Upload Files
+                    <span className="ml-1 text-2xs text-muted-foreground">(drag & drop or click to browse)</span>
                   </label>
-                  <textarea
-                    value={customPaths}
-                    onChange={(e) => setCustomPaths(e.target.value)}
-                    placeholder={"/home/user/docs\n/home/user/notes/meeting.md"}
-                    rows={3}
-                    className="form-input resize-y font-mono text-2xs"
-                  />
+                  <div
+                    className={`relative flex flex-col items-center justify-center rounded-lg border-2 border-dashed px-4 py-6 transition-colors ${
+                      uploading ? "border-primary/50 bg-primary/5" : "border-border hover:border-primary/40 hover:bg-secondary/30"
+                    }`}
+                    onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                    onDrop={(e) => { e.preventDefault(); e.stopPropagation(); handleFileUpload(e.dataTransfer.files); }}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      accept=".md,.txt,.pdf,.csv,.json,.html,.doc,.docx,.rst,.yaml,.yml,.xml,.tsx,.ts,.jsx,.js,.py,.go,.rs,.java,.rb,.c,.cpp,.h"
+                      className="hidden"
+                      onChange={(e) => handleFileUpload(e.target.files)}
+                    />
+                    {uploading ? (
+                      <div className="flex items-center gap-2 text-2sm text-primary">
+                        <svg className="h-5 w-5 animate-spin" fill="none" viewBox="0 0 24 24">
+                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                        </svg>
+                        Uploading...
+                      </div>
+                    ) : (
+                      <>
+                        <svg className="mb-2 h-8 w-8 text-muted-foreground/40" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" />
+                        </svg>
+                        <p className="text-2sm text-muted-foreground">
+                          Drop files here or <span className="font-medium text-primary">browse</span>
+                        </p>
+                        <p className="mt-1 text-2xs text-muted-foreground/60">
+                          Supports .md, .txt, .pdf, .csv, .json, .html, and code files
+                        </p>
+                      </>
+                    )}
+                  </div>
+                  {uploadedFiles.length > 0 && (
+                    <ul className="mt-2 space-y-1">
+                      {uploadedFiles.map((f) => (
+                        <li key={f.id} className="flex items-center justify-between rounded-md bg-secondary/50 px-3 py-1.5">
+                          <span className="truncate text-2sm text-foreground">{f.name}</span>
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); setUploadedFiles((prev) => prev.filter((x) => x.id !== f.id)); }}
+                            className="ml-2 shrink-0 text-muted-foreground hover:text-destructive"
+                          >
+                            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
+                            </svg>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
-                {!customUrls.trim() && !customPaths.trim() && (
-                  <p className="text-2xs text-amber-400">Provide at least one URL or file path.</p>
+                {!customUrls.trim() && uploadedFiles.length === 0 && (
+                  <p className="text-2xs text-amber-400">Provide at least one URL or upload a file.</p>
                 )}
               </>
             )}
@@ -509,7 +622,7 @@ function SourceModal({
             Cancel
           </button>
           <button
-            onClick={() => isValid() && onSubmit(name.trim(), type, schedule, buildConfig())}
+            onClick={() => isValid() && onSubmit(name.trim(), type, schedule, buildConfig(), selectedProjectId || undefined)}
             disabled={!isValid()}
             className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
           >

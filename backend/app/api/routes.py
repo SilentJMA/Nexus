@@ -946,11 +946,11 @@ async def get_analytics(
             SELECT DATE(created_at) AS day, COUNT(*) AS count
             FROM audit_log
             WHERE action = 'query'
-              AND created_at >= NOW() - INTERVAL :days_str
+              AND created_at >= NOW() - make_interval(days => :days_int)
             GROUP BY DATE(created_at)
             ORDER BY day
         """),
-        {"days_str": f"{days} days"},
+        {"days_int": days},
     )
     volume_data = [
         {"date": row.day.isoformat(), "count": row.count}
@@ -962,13 +962,13 @@ async def get_analytics(
             SELECT details->>'query' AS query_text, COUNT(*) AS count
             FROM audit_log
             WHERE action = 'query'
-              AND created_at >= NOW() - INTERVAL :days_str
+              AND created_at >= NOW() - make_interval(days => :days_int)
               AND details->>'query' IS NOT NULL
             GROUP BY details->>'query'
             ORDER BY count DESC
             LIMIT 10
         """),
-        {"days_str": f"{days} days"},
+        {"days_int": days},
     )
     top_queries = [
         {"query": row.query_text, "count": row.count}
@@ -997,9 +997,9 @@ async def get_analytics(
         text("""
             SELECT COUNT(*) FROM audit_log
             WHERE action = 'query'
-              AND created_at >= NOW() - INTERVAL :days_str
+              AND created_at >= NOW() - make_interval(days => :days_int)
         """),
-        {"days_str": f"{days} days"},
+        {"days_int": days},
     )
     total_queries = total_queries_result.scalar() or 0
 
@@ -1023,3 +1023,5 @@ async def get_user_usage(
 ) -> dict[str, Any]:
     """Return rate limit and token budget stats for the current user."""
     return await get_usage_stats(request, str(user.id))
+
+

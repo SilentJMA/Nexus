@@ -171,7 +171,7 @@ async def _who_knows_query(
 
     project_filter = ""
     if project_id:
-        project_filter = "JOIN project_sources ps ON ps.source_id = se.source_id WHERE ps.project_id = :project_id::uuid AND"
+        project_filter = "JOIN project_sources ps ON ps.source_id = se.source_id WHERE ps.project_id = CAST(:project_id AS uuid) AND"
         params["project_id"] = project_id
     else:
         project_filter = "WHERE"
@@ -183,11 +183,11 @@ async def _who_knows_query(
                     se.content,
                     se.metadata,
                     se.created_at,
-                    1 - (se.embedding <=> :embedding::vector) AS similarity
+                    1 - (se.embedding <=> CAST(:embedding AS vector)) AS similarity
                 FROM slack_embeddings se
                 {project_filter}
                     se.raw_summary != ''
-                ORDER BY se.embedding <=> :embedding::vector
+                ORDER BY se.embedding <=> CAST(:embedding AS vector)
                 LIMIT :match_limit
             )
             SELECT
@@ -240,7 +240,7 @@ async def _recent_prs_query(
 
     project_filter = ""
     if project_id:
-        project_filter = "JOIN project_sources ps ON ps.source_id = ce.source_id WHERE ps.project_id = :project_id::uuid AND"
+        project_filter = "JOIN project_sources ps ON ps.source_id = ce.source_id WHERE ps.project_id = CAST(:project_id AS uuid) AND"
         params["project_id"] = project_id
     else:
         project_filter = "WHERE"
@@ -253,12 +253,12 @@ async def _recent_prs_query(
                 ce.metadata,
                 ds.name AS source_name,
                 ce.created_at,
-                1 - (ce.embedding <=> :embedding::vector) AS similarity
+                1 - (ce.embedding <=> CAST(:embedding AS vector)) AS similarity
             FROM code_embeddings ce
             JOIN data_sources ds ON ds.id = ce.source_id
             {project_filter}
                 ce.metadata->>'chunk_type' = 'file_summary'
-            ORDER BY ce.embedding <=> :embedding::vector
+            ORDER BY ce.embedding <=> CAST(:embedding AS vector)
             LIMIT :top_k
         """),
         params,

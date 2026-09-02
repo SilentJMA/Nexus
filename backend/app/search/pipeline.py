@@ -78,8 +78,8 @@ class SearchPipeline:
                 try:
                     results = await retriever(query, project_id)
                     all_results.append((name, results))
-                except Exception:
-                    logger.exception("Retriever %s failed", name)
+                except Exception as exc:
+                    logger.exception("Retriever %s failed: %s", name, exc)
 
         fused = self._rrf_fusion(all_results)
 
@@ -123,14 +123,14 @@ class SearchPipeline:
                     eu.source_ref,
                     eu.source_type,
                     ds.name AS source_name,
-                    1 - (eu.embedding <=> :embedding::vector) AS similarity,
+                    1 - (eu.embedding <=> CAST(:embedding AS vector)) AS similarity,
                     eu.metadata,
                     eu.created_at
                 FROM embeddings_unified eu
                 JOIN data_sources ds ON ds.id = eu.source_id
                 JOIN project_sources ps ON ps.source_id = ds.id
-                WHERE ps.project_id = :project_id::uuid
-                ORDER BY eu.embedding <=> :embedding::vector
+                WHERE ps.project_id = CAST(:project_id AS uuid)
+                ORDER BY eu.embedding <=> CAST(:embedding AS vector)
                 LIMIT :top_k
             """),
             {
@@ -188,7 +188,7 @@ class SearchPipeline:
                 FROM embeddings_unified eu
                 JOIN data_sources ds ON ds.id = eu.source_id
                 JOIN project_sources ps ON ps.source_id = ds.id
-                WHERE ps.project_id = :project_id::uuid
+                WHERE ps.project_id = CAST(:project_id AS uuid)
                   AND (
                       to_tsvector('english', eu.content) @@ plainto_tsquery('english', :query)
                       OR similarity(eu.content, :query) > 0.1
@@ -227,14 +227,14 @@ class SearchPipeline:
                     ce.content,
                     ce.source_ref,
                     ds.name AS source_name,
-                    1 - (ce.embedding <=> :embedding::vector) AS similarity,
+                    1 - (ce.embedding <=> CAST(:embedding AS vector)) AS similarity,
                     ce.metadata,
                     ce.created_at
                 FROM code_embeddings ce
                 JOIN data_sources ds ON ds.id = ce.source_id
                 JOIN project_sources ps ON ps.source_id = ds.id
-                WHERE ps.project_id = :project_id::uuid
-                ORDER BY ce.embedding <=> :embedding::vector
+                WHERE ps.project_id = CAST(:project_id AS uuid)
+                ORDER BY ce.embedding <=> CAST(:embedding AS vector)
                 LIMIT :top_k
             """),
             {
@@ -270,15 +270,15 @@ class SearchPipeline:
                     se.source_ref,
                     se.raw_summary,
                     ds.name AS source_name,
-                    1 - (se.embedding <=> :embedding::vector) AS similarity,
+                    1 - (se.embedding <=> CAST(:embedding AS vector)) AS similarity,
                     se.metadata,
                     se.created_at
                 FROM slack_embeddings se
                 JOIN data_sources ds ON ds.id = se.source_id
                 JOIN project_sources ps ON ps.source_id = ds.id
-                WHERE ps.project_id = :project_id::uuid
+                WHERE ps.project_id = CAST(:project_id AS uuid)
                   AND se.raw_summary != ''
-                ORDER BY se.embedding <=> :embedding::vector
+                ORDER BY se.embedding <=> CAST(:embedding AS vector)
                 LIMIT :top_k
             """),
             {
@@ -319,7 +319,7 @@ class SearchPipeline:
                 FROM slack_embeddings se
                 JOIN data_sources ds ON ds.id = se.source_id
                 JOIN project_sources ps ON ps.source_id = ds.id
-                WHERE ps.project_id = :project_id::uuid
+                WHERE ps.project_id = CAST(:project_id AS uuid)
                   AND to_tsvector('english', se.content) @@ plainto_tsquery('english', :query)
                 ORDER BY rank_score DESC
                 LIMIT :top_k
@@ -356,14 +356,14 @@ class SearchPipeline:
                     we.content,
                     we.source_ref,
                     ds.name AS source_name,
-                    1 - (we.embedding <=> :embedding::vector) AS similarity,
+                    1 - (we.embedding <=> CAST(:embedding AS vector)) AS similarity,
                     we.metadata,
                     we.created_at
                 FROM wiki_embeddings we
                 JOIN data_sources ds ON ds.id = we.source_id
                 JOIN project_sources ps ON ps.source_id = ds.id
-                WHERE ps.project_id = :project_id::uuid
-                ORDER BY we.embedding <=> :embedding::vector
+                WHERE ps.project_id = CAST(:project_id AS uuid)
+                ORDER BY we.embedding <=> CAST(:embedding AS vector)
                 LIMIT :top_k
             """),
             {

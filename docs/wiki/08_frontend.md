@@ -30,9 +30,10 @@ DieKG's frontend is built with Next.js 15 using the App Router. All pages are cl
 | Route | File | Description |
 |-------|------|-------------|
 | `/` | `page.tsx` | **Dashboard** — 4 stats cards (documents, sources, queries, response time), recent queries list, source health overview |
-| `/query` | `query/page.tsx` | **Knowledge Base** — SearchBar input, SSE streaming answer via AnswerPanel, source citations via CitationPanel |
-| `/sources` | `sources/page.tsx` | **Data Sources** — SourcesTable with type badges, status indicators, document counts, sync schedules |
+| `/query` | `query/page.tsx` | **Knowledge Base** — Chat interface with conversation history, SSE streaming answers with inline markdown, status indicators (planning/searching/synthesizing), citation side panel |
+| `/sources` | `sources/page.tsx` | **Data Sources** — Metronic-style table with sortable headers, search/filter bar, checkbox selection, 3-dot action menus, pill status badges. Add Source modal with project assignment and file upload dropzone |
 | `/projects` | `projects/page.tsx` | **Projects** — Card grid showing project name, description, member count, source count with create/edit modals |
+| `/analytics` | `analytics/page.tsx` | **Analytics** — Query volume, response times, and source usage metrics |
 | `/settings` | `settings/page.tsx` | **Settings** — 5 tabs: General, LLM Providers, Search, Auth, Notifications |
 | `/profile` | `profile/page.tsx` | **Profile** — 3 tabs: Personal Info, API Keys, Activity. Supports `?tab=api-keys` deep linking |
 
@@ -118,13 +119,12 @@ classDiagram
 
 | Component | Key Props | Behavior |
 |-----------|-----------|----------|
-| **Sidebar** | `collapsed`, `darkMode` | Collapses from 280px to 80px with hover-expand. Stores state in `localStorage` (`diekg-sidebar-collapsed`) |
+| **Sidebar** | `collapsed`, `darkMode` | Collapses from 280px to 80px with hover-expand. Navigation grouped into sections (Content, Insights, System) with headers. Stores state in `localStorage` (`diekg-sidebar-collapsed`) |
 | **Header** | — | Fixed top bar. Contains search input, ProjectSelector dropdown, notification bell, and user avatar dropdown |
 | **StatsCard** | `title`, `value`, `change`, `icon` | Dashboard metric card. Shows percentage change with color coding (green positive, red negative) |
-| **SourcesTable** | `sources: Source[]` | Data table with sortable columns. Renders type badges (Slack=purple, GitHub=gray, etc.), status dots (healthy=green, warning=yellow, error=red) |
-| **SearchBar** | `onSearch`, `loading` | Full-width input with submit button. Shows loading spinner during queries |
-| **AnswerPanel** | `answer`, `streaming` | Renders streaming LLM response token by token. Supports markdown formatting |
-| **CitationPanel** | `citations` | Expandable list of source citations. Each shows source name, type, relevance score, and a preview snippet |
+| **SourcesTable** | `sources: Source[]` | Metronic-style data table with sortable column headers, search input, status filter dropdown, checkbox selection, and 3-dot action menus (Sync/Edit/Delete). Pill status badges with colored dots |
+| **SearchBar** | `onSearch`, `loading`, `variant` | Query input. `variant="chat"` renders bottom-anchored chat-style input for the Knowledge Base page |
+| **CitationPanel** | `citations`, `collapsible` | Expandable list of source citations. Each shows source name, type, and a preview snippet. Inline in chat messages and in the side panel |
 | **ProjectSelector** | `projects`, `activeProject` | Dropdown in the header to switch the active project context. Filters all data views |
 
 Sources: [Sidebar.tsx](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/frontend/src/components/Sidebar.tsx), [Header.tsx](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/frontend/src/components/Header.tsx)
@@ -159,8 +159,12 @@ During development, the frontend uses mock data constants defined in `api.ts`:
 
 | Function | Return Type | Description |
 |----------|------------|-------------|
-| `fetchProjects()` | `Promise<Project[]>` | Fetches projects (currently returns mock data) |
-| `queryKnowledgeBase(query, projectId)` | SSE stream | Opens SSE connection to `/api/query` |
+| `fetchSources()` | `Promise<Source[]>` | Lists all data sources |
+| `createSource(body)` | `Promise<Source>` | Creates a new data source |
+| `fetchProjects()` | `Promise<Project[]>` | Lists all projects |
+| `addSourceToProject(projectId, sourceId)` | `Promise<void>` | Links a source to a project |
+| `queryKnowledgeBase(query, projectId)` | `ReadableStream<Uint8Array>` | Opens SSE connection to `/api/query` |
+| `uploadFile(file, tags?)` | `Promise<UploadedFile>` | Uploads a file via FormData POST to `/api/uploads` |
 
 Sources: [api.ts](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/frontend/src/lib/api.ts)
 <!-- END:AUTOGEN diekg_08_frontend_type-system -->
