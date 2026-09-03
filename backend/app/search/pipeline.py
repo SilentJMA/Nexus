@@ -133,7 +133,7 @@ class SearchPipeline:
             text("""
                 SELECT DISTINCT ds.type::text AS t
                 FROM data_sources ds
-                JOIN project_sources ps ON ps.source_id = ds.id
+                LEFT JOIN project_sources ps ON ps.source_id = ds.id
                 WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
             """),
             {"project_ids": project_ids, "no_filter": not project_ids},
@@ -185,7 +185,7 @@ class SearchPipeline:
                     eu.created_at
                 FROM embeddings_unified eu
                 JOIN data_sources ds ON ds.id = eu.source_id
-                JOIN project_sources ps ON ps.source_id = ds.id
+                LEFT JOIN project_sources ps ON ps.source_id = ds.id
                 WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
                 ORDER BY eu.embedding <=> CAST(:embedding AS vector)
                 LIMIT :top_k
@@ -244,7 +244,7 @@ class SearchPipeline:
                     eu.created_at
                 FROM embeddings_unified eu
                 JOIN data_sources ds ON ds.id = eu.source_id
-                JOIN project_sources ps ON ps.source_id = ds.id
+                LEFT JOIN project_sources ps ON ps.source_id = ds.id
                 WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
                   AND (
                       to_tsvector('english', eu.content) @@ plainto_tsquery('english', :query)
@@ -289,7 +289,7 @@ class SearchPipeline:
                     ce.created_at
                 FROM code_embeddings ce
                 JOIN data_sources ds ON ds.id = ce.source_id
-                JOIN project_sources ps ON ps.source_id = ds.id
+                LEFT JOIN project_sources ps ON ps.source_id = ds.id
                 WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
                 ORDER BY ce.embedding <=> CAST(:embedding AS vector)
                 LIMIT :top_k
@@ -332,7 +332,7 @@ class SearchPipeline:
                     se.created_at
                 FROM slack_embeddings se
                 JOIN data_sources ds ON ds.id = se.source_id
-                JOIN project_sources ps ON ps.source_id = ds.id
+                LEFT JOIN project_sources ps ON ps.source_id = ds.id
                 WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
                   AND se.raw_summary != ''
                 ORDER BY se.embedding <=> CAST(:embedding AS vector)
@@ -375,7 +375,7 @@ class SearchPipeline:
                     se.created_at
                 FROM slack_embeddings se
                 JOIN data_sources ds ON ds.id = se.source_id
-                JOIN project_sources ps ON ps.source_id = ds.id
+                LEFT JOIN project_sources ps ON ps.source_id = ds.id
                 WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
                   AND to_tsvector('english', se.content) @@ plainto_tsquery('english', :query)
                 ORDER BY rank_score DESC
@@ -418,7 +418,7 @@ class SearchPipeline:
                     we.created_at
                 FROM wiki_embeddings we
                 JOIN data_sources ds ON ds.id = we.source_id
-                JOIN project_sources ps ON ps.source_id = ds.id
+                LEFT JOIN project_sources ps ON ps.source_id = ds.id
                 WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
                 ORDER BY we.embedding <=> CAST(:embedding AS vector)
                 LIMIT :top_k

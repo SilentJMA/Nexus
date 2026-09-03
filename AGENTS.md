@@ -60,6 +60,8 @@ make clean           # Stop services + remove volumes
 | `/projects` | `projects/page.tsx` | Project card grid with member/source counts |
 | `/settings` | `settings/page.tsx` | 5-tab settings (General, LLM Providers, Search, Auth, Notifications) |
 | `/profile` | `profile/page.tsx` | 3-tab profile (Info, API Keys, Activity). Supports `?tab=api-keys` deep link |
+| `/admin` | `admin/page.tsx` | Members & roles — user CRUD + email invitations (invite/resend/revoke, pending panel) |
+| `/invite/[token]` | `invite/[token]/page.tsx` | PUBLIC accept page — redeems an invite token and provisions the account |
 
 ### Components (all in `frontend/src/components/`)
 
@@ -108,6 +110,13 @@ make clean           # Stop services + remove volumes
 | `/api/sources` | POST | Yes | Create a new data source |
 | `/api/projects` | GET | Yes | List all projects |
 | `/api/projects` | POST | Yes | Create a new project |
+| `/api/users` | GET / POST | Admin | List users; create a member (`{email, name, role}`) |
+| `/api/users/{id}` | PUT / DELETE | Admin | Edit role/name (last-admin guarded); delete user |
+| `/api/invitations` | GET / POST | Admin | List invites; create `{invites:[{email,name?,role?}]}` (domain allow-list + expiry) |
+| `/api/invitations/{id}/resend` | POST | Admin | Re-issue link and reset expiry |
+| `/api/invitations/{id}` | DELETE | Admin | Revoke (status → revoked) |
+| `/api/invitations/lookup/{token}` | GET | No | PUBLIC — invite details for the accept page |
+| `/api/invitations/accept` | POST | No | PUBLIC — `{token, name?}` provisions the user |
 
 ### Auth (`backend/app/api/auth.py`)
 
@@ -118,7 +127,7 @@ make clean           # Stop services + remove volumes
 
 ### Database Models (`backend/app/models/schema.py`)
 
-12 tables: `users`, `projects`, `project_sources`, `project_members`, `data_sources`, `api_keys`, `audit_log`, `term_stats`, `slack_embeddings`, `code_embeddings`, `wiki_embeddings`, `custom_embeddings`
+15 tables: `users`, `projects`, `project_sources`, `project_members`, `data_sources`, `api_keys`, `invitations`, `conversations`, `conversation_messages`, `audit_log`, `term_stats`, `slack_embeddings`, `code_embeddings`, `wiki_embeddings`, `custom_embeddings`
 
 Enums: `SourceType` (slack/code/wiki/custom), `UserRole` (admin/member/viewer), `SyncStatus` (idle/running/error), `ProjectMemberRole` (admin/member/viewer)
 
@@ -147,7 +156,7 @@ All use `httpx.AsyncClient` with streaming. Reranking is stubbed across all prov
 - Search pipeline structure with RRF fusion
 - SSE streaming query endpoint
 - API key auth (SHA-256 hash + lookup)
-- Complete frontend with 7 pages + 8 components
+- Complete frontend with 9 pages + 8 components
 - Dark mode, collapsible sidebar, responsive layout
 
 ### Also Implemented

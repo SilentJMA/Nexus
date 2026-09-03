@@ -80,5 +80,13 @@ class AnthropicProvider:
         response_text = await collect_completion(self.complete(messages, max_tokens=1024))
         return parse_rerank_response(response_text, len(documents))
 
+    async def list_models(self, **kwargs: Any) -> list[str]:
+        """List available models from the Anthropic /v1/models endpoint."""
+        response = await self._client.get("/v1/models", params={"limit": 1000})
+        response.raise_for_status()
+        data = response.json()
+        ids = [m.get("id") for m in data.get("data", []) if m.get("id")]
+        return sorted(set(ids))
+
     async def close(self) -> None:
         await self._client.aclose()

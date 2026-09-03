@@ -113,6 +113,24 @@ Represents external data connectors with sync state ([schema.py:70-132](https://
 
 Stores SHA-256 hashed API keys for programmatic access ([schema.py:95-108](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L95-L108)). The `key_hash` column stores the hash, never the raw key. Keys are scoped to a user and optionally to a project.
 
+### invitations
+
+Stores pending, accepted, revoked, and expired member invitations ([schema.py:201-224](https://github.com/SilentJMA/DieKG/blob/5682bb4ef8ed6d142d60c8865bdc9139eb39791c/cerebras-knowledge/backend/app/models/schema.py#L201-L224)). Each invite carries a unique `token` used to build the public accept link (`/invite/<token>`), an `InviteStatus` (`pending`, `accepted`, `revoked`, `expired` — [schema.py:55-59](https://github.com/SilentJMA/DieKG/blob/5682bb4ef8ed6d142d60c8865bdc9139eb39791c/cerebras-knowledge/backend/app/models/schema.py#L55-L59)), and an optional `expires_at` derived from `auth.invite_expiry_days`.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `id` | UUID (PK) | Auto-generated |
+| `email` | String(320) | Invitee email (indexed) |
+| `name` | String(256) | Optional display name |
+| `role` | UserRole enum | Role granted on accept (`admin`, `member`, `viewer`) |
+| `token` | String(128, unique) | Random token embedded in the accept link |
+| `status` | InviteStatus enum | `pending`, `accepted`, `revoked`, `expired` (indexed) |
+| `invited_by` | UUID (FK → users.id) | Admin who issued the invite |
+| `created_at` | Timestamp | Issue time |
+| `expires_at` | Timestamp \| null | Link expiry (from `auth.invite_expiry_days`) |
+| `accepted_at` | Timestamp \| null | When the invite was accepted |
+| `accepted_user_id` | UUID (FK → users.id) \| null | User provisioned on accept |
+
 ### audit_log
 
 Records user actions with JSONB `details` for traceability ([schema.py:110-125](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L110-L125)).
@@ -192,9 +210,14 @@ The initial migration ([001_initial_schema.py:12-169](https://github.com/SilentJ
 
 1. All enum types (`user_role`, `project_role`, `source_type`, `sync_status`)
 2. Core tables: `users`, `projects`, `project_members`, `project_sources`, `data_sources`, `api_keys`, `audit_log`, `term_stats`
+   (later migrations add `conversations`, `conversation_messages`, and `invitations`)
 3. Four embedding tables via `_create_embedding_table()` helper
 4. HNSW, trigram GIN, and tsvector GIN indexes on each embedding table
 5. The `embeddings_unified` VIEW
+
+### Migration 006 — invitations
+
+Migration `006_invitations` ([006_invitations.py](https://github.com/SilentJMA/DieKG/blob/5682bb4ef8ed6d142d60c8865bdc9139eb39791c/cerebras-knowledge/backend/alembic/versions/006_invitations.py)) adds the member-invitation system: it creates the `invite_status` enum, the `invitations` table, and indexes on `email` and `status`. It reuses the existing `user_role` enum (`create_type=False`) rather than redefining it.
 
 ### Creating New Migrations
 

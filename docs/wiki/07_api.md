@@ -108,6 +108,32 @@ GET /api/me                          # id, email, name, role, created_at, prefer
 PUT /api/me                          # {"name"?, "preferences"?} — preferences are merged (timezone, default_project_id, results_per_query, notifications)
 ```
 
+### Users (admin)
+
+Full CRUD over member accounts (admin role required):
+
+```
+GET    /api/users                    # [{id, email, name, role, created_at}]
+POST   /api/users                    # {email, name, role} → provision a member manually
+PUT    /api/users/{id}               # {name?, role?} — cannot demote the last remaining admin
+DELETE /api/users/{id}               # remove a user (also clears their issued invitations)
+```
+
+### Invitations
+
+Email invitations styled after the Metronic team-members flow. Admin endpoints require the admin role; the `lookup` and `accept` endpoints are **public** so an invitee can redeem a link before they have an account.
+
+```
+GET    /api/invitations                     # ?status_filter=pending — [{id, email, name, role, status, invited_by, created_at, expires_at}]
+POST   /api/invitations                      # {invites: [{email, name?, role?}]} → {created: [...], errors: [...]}
+POST   /api/invitations/{id}/resend          # re-issue the link and reset the expiry window
+DELETE /api/invitations/{id}                 # revoke (status → revoked)
+GET    /api/invitations/lookup/{token}       # PUBLIC — {email, name, role, status, valid, expired}
+POST   /api/invitations/accept               # PUBLIC — {token, name?} → provisions the User, marks the invite accepted
+```
+
+`POST /api/invitations` skips emails that already belong to a user, refreshes any outstanding pending invite instead of duplicating it, and enforces the `auth.invite_allowed_domains` allow-list and `auth.invite_expiry_days` window. The accept link is `/invite/<token>` on the frontend.
+
 ### Notifications
 
 ```

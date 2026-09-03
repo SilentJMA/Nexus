@@ -36,6 +36,8 @@ DieKG's frontend is built with Next.js 15 using the App Router. All pages are cl
 | `/analytics` | `analytics/page.tsx` | **Analytics** — Query volume, top queries and source usage from `audit_log` (7/30/90-day ranges) |
 | `/settings` | `settings/page.tsx` | **Settings** — controlled form with side navigation (General, LLM Providers, Search, Authentication, Notifications), per-section dirty tracking, sticky save/discard bar, validation, per-capability "Test connection", equivalent-YAML preview, read-only for non-admins |
 | `/profile` | `profile/page.tsx` | **Profile** — loads `/api/me`; editable name, timezone, default project and results-per-query preferences; API Keys and Activity tabs. Supports `?tab=api-keys` deep linking |
+| `/admin` | `admin/page.tsx` | **Members & roles** — full user CRUD (create/edit-role/delete with a last-admin guard), an inline role `<select>` per row, a pending-invitations panel (copy link / resend / revoke), and an **Invite people** modal (multi-email repeater with per-row roles, Metronic team-members style) |
+| `/invite/[token]` | `invite/[token]/page.tsx` | **Accept invitation** — PUBLIC full-screen page; looks up the token, shows the granted role and email, takes the invitee's name, and provisions their account via `/api/invitations/accept` |
 
 ### Layout Structure
 

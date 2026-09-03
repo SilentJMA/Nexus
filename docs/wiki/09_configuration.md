@@ -68,6 +68,8 @@ auth:
   default_role: member
   allow_api_keys: true
   require_project_scope: false
+  invite_expiry_days: 7                # accept-link lifetime for member invitations (1-365)
+  invite_allowed_domains: []           # empty = any domain; else only these email domains may be invited
 
 database:
   url: ${DATABASE_URL:-postgresql+asyncpg://ck_user:ck_password@localhost:5432/nexus}
@@ -106,7 +108,7 @@ The configuration is validated via Pydantic models in `backend/app/config.py`:
 | `AppConfig` | `name`, `url`, `default_project_id`, `query_log_retention_days`, `audit_log_retention_days`, `stale_sync_timeout_minutes` | Instance identity, retention and watchdog |
 | `ProviderModelConfig` | `provider`, `model`, `api_key`, `base_url` | Per-capability provider settings |
 | `ProvidersConfig` | `embed`, `distill`, `rerank`, `synthesize` | All 4 capability mappings |
-| `AuthConfig` | `oidc_provider`, `oidc_client_id`, `oidc_client_secret`, `oidc_issuer`, `oidc_audience`, `oidc_jwks_url`, `default_role`, `allow_api_keys`, `require_project_scope` | `auth.oidc.*` is flattened into these fields; unresolved `${VAR}` values become empty |
+| `AuthConfig` | `oidc_provider`, `oidc_client_id`, `oidc_client_secret`, `oidc_issuer`, `oidc_audience`, `oidc_jwks_url`, `default_role`, `allow_api_keys`, `require_project_scope`, `invite_expiry_days`, `invite_allowed_domains` | `auth.oidc.*` is flattened into these fields; unresolved `${VAR}` values become empty. `invite_*` control the invitation link TTL and email-domain allow-list, edited under Settings → Authentication → Invitations |
 | `SearchConfig` | `rrf_k`, `retriever_weights`, `rerank_enabled`, `rerank_top_n`, `rerank_timeout_s`, `max_results_per_source`, `context_expansion_chunks`, `age_decay` | Pipeline tuning |
 | `DatabaseConfig` | `url`, `pool_size`, `max_overflow` | Database connection |
 | `ServerConfig` | `host`, `port`, `log_level`, `cors_origins` | Server binding |

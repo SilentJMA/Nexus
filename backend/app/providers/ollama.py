@@ -66,5 +66,13 @@ class OllamaProvider:
         response_text = await collect_completion(self.complete(messages, max_tokens=1024))
         return parse_rerank_response(response_text, len(documents))
 
+    async def list_models(self, **kwargs: Any) -> list[str]:
+        """List locally-pulled models from the Ollama /api/tags endpoint."""
+        response = await self._client.get("/api/tags")
+        response.raise_for_status()
+        data = response.json()
+        names = [m.get("name") for m in data.get("models", []) if m.get("name")]
+        return sorted(set(names))
+
     async def close(self) -> None:
         await self._client.aclose()

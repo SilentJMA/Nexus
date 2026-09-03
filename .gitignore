@@ -20,3 +20,9 @@ redis_data/
 # Claude / AI agent artifacts (session-specific, not docs)
 .claude/
 .code-review-graph/
+
+# Runtime uploads and test/build artifacts
+backend/uploads/
+frontend/test-results/
+frontend/playwright-report/
+*.tsbuildinfo

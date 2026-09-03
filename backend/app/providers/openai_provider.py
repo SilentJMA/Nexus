@@ -77,5 +77,21 @@ class OpenAIProvider:
         response_text = await collect_completion(self.complete(messages, max_tokens=1024))
         return parse_rerank_response(response_text, len(documents))
 
+    async def list_models(self, **kwargs: Any) -> list[str]:
+        """List available model ids from the OpenAI-compatible /models endpoint."""
+        response = await self._client.get("/models")
+        response.raise_for_status()
+        data = response.json()
+        items = data.get("data", data) if isinstance(data, dict) else data
+        ids: list[str] = []
+        for item in items or []:
+            if isinstance(item, dict):
+                mid = item.get("id") or item.get("name")
+                if mid:
+                    ids.append(str(mid))
+            elif isinstance(item, str):
+                ids.append(item)
+        return sorted(set(ids))
+
     async def close(self) -> None:
         await self._client.aclose()

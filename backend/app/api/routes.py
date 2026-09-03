@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import yaml
 from pathlib import Path
 
-from app.api.auth import get_current_user, _hash_key
+from app.api.auth import get_current_user, require_role, _hash_key
 from app.api.ratelimit import check_rate_limit, check_token_budget, track_token_usage, get_usage_stats
 from app.models.schema import (
     ApiKey,
@@ -28,12 +28,15 @@ from app.models.schema import (
     ConversationMessage,
     CustomEmbedding,
     DataSource,
+    Invitation,
+    InviteStatus,
     Project,
     ProjectMember,
     ProjectSource,
     SlackEmbedding,
     SourceType,
     SyncStatus,
+    UserRole,
     User,
     WikiEmbedding,
 )
@@ -1375,6 +1378,8 @@ async def get_settings(
             "default_role": auth.default_role,
             "allow_api_keys": auth.allow_api_keys,
             "require_project_scope": auth.require_project_scope,
+            "invite_expiry_days": auth.invite_expiry_days,
+            "invite_allowed_domains": auth.invite_allowed_domains,
         },
         notifications={
             "prefs": _notification_prefs(user),
@@ -1502,6 +1507,20 @@ async def update_settings(
         for key in ("allow_api_keys", "require_project_scope"):
             if key in body.auth:
                 existing_auth[key] = bool(body.auth[key])
+        if "invite_expiry_days" in body.auth:
+            try:
+                existing_auth["invite_expiry_days"] = max(1, min(365, int(body.auth["invite_expiry_days"])))
+            except (TypeError, ValueError):
+                pass
+        if "invite_allowed_domains" in body.auth:
+            domains_raw = body.auth["invite_allowed_domains"]
+            if isinstance(domains_raw, str):
+                domains_raw = [domains_raw]
+            existing_auth["invite_allowed_domains"] = [
+                d.strip().lower().lstrip("@")
+                for d in (domains_raw or [])
+                if isinstance(d, str) and d.strip()
+            ]
         raw["auth"] = existing_auth
 
     with open(config_path, "w") as f:
@@ -1609,6 +1628,473 @@ async def test_provider(
                 await close()
             except Exception:
                 pass
+
+
+class ProviderModelsRequest(BaseModel):
+    provider: str
+    api_key: str = ""
+    base_url: str = ""
+
+
+@router.post("/settings/provider-models")
+async def list_provider_models(
+    body: ProviderModelsRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Fetch the live list of models a provider exposes, so they can be picked from a list.
+
+    Reuses the stored credential when the submitted key is a redacted placeholder.
+    """
+    from app.providers.registry import _PROVIDER_CLASSES
+
+    cls = _PROVIDER_CLASSES.get(body.provider)
+    if cls is None:
+        return {"ok": False, "models": [], "error": f"Unknown provider '{body.provider}'"}
+
+    settings = request.app.state.settings
+    api_key = body.api_key
+    if _is_secret_placeholder(api_key):
+        api_key = ""
+        for cap in ("embed", "distill", "rerank", "synthesize"):
+            pmc = getattr(settings.providers, cap)
+            if pmc.provider == body.provider and pmc.api_key:
+                api_key = pmc.api_key
+                break
+
+    provider = cls(model="", api_key=api_key, base_url=body.base_url or "")
+    lister = getattr(provider, "list_models", None)
+    if lister is None:
+        return {"ok": False, "models": [], "error": f"'{body.provider}' does not support listing models"}
+    try:
+        import asyncio
+
+        models = await asyncio.wait_for(lister(), timeout=20)
+        return {"ok": True, "models": models}
+    except asyncio.TimeoutError:
+        return {"ok": False, "models": [], "error": "Timed out fetching models from the provider"}
+    except Exception as exc:
+        msg = str(exc).splitlines()[0] if str(exc) else exc.__class__.__name__
+        if "401" in msg or "403" in msg:
+            msg = "Authentication failed — check the API key"
+        elif "Connect" in msg or "connection" in msg.lower():
+            msg = f"Could not connect to {body.base_url or 'the provider endpoint'}"
+        return {"ok": False, "models": [], "error": msg[:200]}
+    finally:
+        close = getattr(provider, "close", None)
+        if close:
+            try:
+                await close()
+            except Exception:
+                pass
+
+
+# ---------------------------------------------------------------------------
+# User management (admin)
+# ---------------------------------------------------------------------------
+
+class UserResponse(BaseModel):
+    id: str
+    email: str
+    name: str
+    role: str
+    created_at: str
+    api_key_count: int
+    last_active_at: str | None
+
+
+class UserCreateRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    name: str = Field(min_length=1, max_length=256)
+    role: str = Field(default="member", pattern="^(admin|member|viewer)$")
+
+
+class UserUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=256)
+    role: str | None = Field(default=None, pattern="^(admin|member|viewer)$")
+
+
+async def _count_admins(db: AsyncSession) -> int:
+    result = await db.execute(select(func.count()).select_from(User).where(User.role == UserRole.admin))
+    return int(result.scalar_one())
+
+
+@router.get("/users")
+async def list_users(
+    request: Request,
+    admin: User = Depends(require_role("admin")),
+) -> list[UserResponse]:
+    db: AsyncSession = request.state.db
+    key_count = func.count(ApiKey.id)
+    last_used = func.max(ApiKey.last_used_at)
+    result = await db.execute(
+        select(User, key_count, last_used)
+        .outerjoin(ApiKey, ApiKey.user_id == User.id)
+        .group_by(User.id)
+        .order_by(User.created_at.asc())
+    )
+    rows = result.all()
+    return [
+        UserResponse(
+            id=str(u.id),
+            email=u.email,
+            name=u.name,
+            role=u.role.value if hasattr(u.role, "value") else str(u.role),
+            created_at=u.created_at.isoformat() if u.created_at else "",
+            api_key_count=int(cnt or 0),
+            last_active_at=last.isoformat() if last else None,
+        )
+        for (u, cnt, last) in rows
+    ]
+
+
+@router.post("/users", status_code=status.HTTP_201_CREATED)
+async def create_user(
+    body: UserCreateRequest,
+    request: Request,
+    admin: User = Depends(require_role("admin")),
+) -> UserResponse:
+    db: AsyncSession = request.state.db
+    email = body.email.strip().lower()
+    existing = await db.execute(select(User).where(func.lower(User.email) == email))
+    if existing.scalar_one_or_none() is not None:
+        raise HTTPException(status_code=409, detail="A user with that email already exists")
+
+    new_user = User(email=email, name=body.name.strip(), role=UserRole(body.role))
+    db.add(new_user)
+    await _record_audit(db, admin.id, "create_user", f"users/{new_user.id}", {"email": email, "role": body.role})
+    await db.commit()
+    await db.refresh(new_user)
+    return UserResponse(
+        id=str(new_user.id),
+        email=new_user.email,
+        name=new_user.name,
+        role=new_user.role.value,
+        created_at=new_user.created_at.isoformat() if new_user.created_at else "",
+        api_key_count=0,
+        last_active_at=None,
+    )
+
+
+@router.patch("/users/{user_id}")
+async def update_user(
+    user_id: UUID,
+    body: UserUpdateRequest,
+    request: Request,
+    admin: User = Depends(require_role("admin")),
+) -> UserResponse:
+    db: AsyncSession = request.state.db
+    result = await db.execute(select(User).where(User.id == user_id))
+    target = result.scalar_one_or_none()
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    # Guard: don't let the last admin demote themselves out of the admin role.
+    if body.role is not None and target.role == UserRole.admin and body.role != "admin":
+        if await _count_admins(db) <= 1:
+            raise HTTPException(status_code=400, detail="Cannot remove the last remaining admin")
+
+    values: dict[str, Any] = {}
+    if body.name is not None:
+        values["name"] = body.name.strip()
+    if body.role is not None:
+        values["role"] = UserRole(body.role)
+    if values:
+        await db.execute(update(User).where(User.id == user_id).values(**values))
+        await _record_audit(db, admin.id, "update_user", f"users/{user_id}", {k: str(v) for k, v in values.items()})
+        await db.commit()
+        await db.refresh(target)
+
+    cnt_res = await db.execute(select(func.count(ApiKey.id), func.max(ApiKey.last_used_at)).where(ApiKey.user_id == user_id))
+    cnt, last = cnt_res.one()
+    return UserResponse(
+        id=str(target.id),
+        email=target.email,
+        name=target.name,
+        role=target.role.value if hasattr(target.role, "value") else str(target.role),
+        created_at=target.created_at.isoformat() if target.created_at else "",
+        api_key_count=int(cnt or 0),
+        last_active_at=last.isoformat() if last else None,
+    )
+
+
+@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+async def delete_user(
+    user_id: UUID,
+    request: Request,
+    admin: User = Depends(require_role("admin")),
+) -> None:
+    db: AsyncSession = request.state.db
+    if user_id == admin.id:
+        raise HTTPException(status_code=400, detail="You cannot delete your own account")
+
+    result = await db.execute(select(User).where(User.id == user_id))
+    target = result.scalar_one_or_none()
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.role == UserRole.admin and await _count_admins(db) <= 1:
+        raise HTTPException(status_code=400, detail="Cannot delete the last remaining admin")
+
+    await db.execute(delete(ApiKey).where(ApiKey.user_id == user_id))
+    await db.execute(delete(ProjectMember).where(ProjectMember.user_id == user_id))
+    # Clear invitation references so the FKs (invited_by / accepted_user_id) don't block deletion.
+    await db.execute(delete(Invitation).where(Invitation.invited_by == user_id))
+    await db.execute(
+        update(Invitation).where(Invitation.accepted_user_id == user_id).values(accepted_user_id=None)
+    )
+    await _record_audit(db, admin.id, "delete_user", f"users/{user_id}", {"email": target.email})
+    await db.execute(delete(User).where(User.id == user_id))
+    await db.commit()
+
+
+# ---------------------------------------------------------------------------
+# Invitations (admin)
+# ---------------------------------------------------------------------------
+
+_INVITE_TTL_DAYS = 7
+
+
+class InviteItem(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    name: str = Field(default="", max_length=256)
+    role: str = Field(default="member", pattern="^(admin|member|viewer)$")
+
+
+class InviteCreateRequest(BaseModel):
+    invites: list[InviteItem] = Field(min_length=1, max_length=25)
+
+
+class InviteResponse(BaseModel):
+    id: str
+    email: str
+    name: str
+    role: str
+    status: str
+    token: str
+    invited_by_name: str
+    created_at: str
+    expires_at: str | None
+    accepted_at: str | None
+
+
+class InviteAcceptRequest(BaseModel):
+    token: str = Field(min_length=8, max_length=128)
+    name: str = Field(default="", max_length=256)
+
+
+def _invite_to_response(inv: Invitation, invited_by_name: str) -> InviteResponse:
+    return InviteResponse(
+        id=str(inv.id),
+        email=inv.email,
+        name=inv.name or "",
+        role=inv.role.value if hasattr(inv.role, "value") else str(inv.role),
+        status=inv.status.value if hasattr(inv.status, "value") else str(inv.status),
+        token=inv.token,
+        invited_by_name=invited_by_name,
+        created_at=inv.created_at.isoformat() if inv.created_at else "",
+        expires_at=inv.expires_at.isoformat() if inv.expires_at else None,
+        accepted_at=inv.accepted_at.isoformat() if inv.accepted_at else None,
+    )
+
+
+@router.get("/invitations")
+async def list_invitations(
+    request: Request,
+    admin: User = Depends(require_role("admin")),
+    status_filter: str | None = None,
+) -> list[InviteResponse]:
+    """List invitations, most recent first. Pass status_filter=pending to narrow."""
+    db: AsyncSession = request.state.db
+    stmt = (
+        select(Invitation, User.name)
+        .outerjoin(User, User.id == Invitation.invited_by)
+        .order_by(Invitation.created_at.desc())
+    )
+    if status_filter in {s.value for s in InviteStatus}:
+        stmt = stmt.where(Invitation.status == InviteStatus(status_filter))
+    result = await db.execute(stmt)
+    return [_invite_to_response(inv, by_name or "") for (inv, by_name) in result.all()]
+
+
+@router.post("/invitations", status_code=status.HTTP_201_CREATED)
+async def create_invitations(
+    body: InviteCreateRequest,
+    request: Request,
+    admin: User = Depends(require_role("admin")),
+) -> dict[str, Any]:
+    """Create one or more invitations. Skips existing users and refreshes duplicate pending invites."""
+    import secrets
+    from datetime import datetime, timedelta, timezone
+
+    db: AsyncSession = request.state.db
+    auth_cfg = request.app.state.settings.auth
+    ttl_days = getattr(auth_cfg, "invite_expiry_days", _INVITE_TTL_DAYS) or _INVITE_TTL_DAYS
+    allowed_domains = {
+        d.strip().lower().lstrip("@")
+        for d in getattr(auth_cfg, "invite_allowed_domains", []) or []
+        if d.strip()
+    }
+    now = datetime.now(timezone.utc)
+    expires = now + timedelta(days=ttl_days)
+    created: list[InviteResponse] = []
+    errors: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    for item in body.invites:
+        email = item.email.strip().lower()
+        if not email or "@" not in email:
+            errors.append({"email": item.email, "detail": "Invalid email address"})
+            continue
+        if allowed_domains and email.rsplit("@", 1)[-1] not in allowed_domains:
+            errors.append({"email": email, "detail": "Email domain is not on the allowed list"})
+            continue
+        if email in seen:
+            continue
+        seen.add(email)
+
+        existing_user = await db.execute(select(User.id).where(func.lower(User.email) == email))
+        if existing_user.scalar_one_or_none() is not None:
+            errors.append({"email": email, "detail": "Already a member"})
+            continue
+
+        token = secrets.token_urlsafe(32)
+        # Refresh an outstanding pending invite for the same email instead of duplicating.
+        dup = await db.execute(
+            select(Invitation).where(
+                func.lower(Invitation.email) == email, Invitation.status == InviteStatus.pending
+            )
+        )
+        inv = dup.scalar_one_or_none()
+        if inv is not None:
+            inv.name = item.name.strip() or inv.name
+            inv.role = UserRole(item.role)
+            inv.token = token
+            inv.invited_by = admin.id
+            inv.expires_at = expires
+        else:
+            inv = Invitation(
+                email=email,
+                name=item.name.strip(),
+                role=UserRole(item.role),
+                token=token,
+                status=InviteStatus.pending,
+                invited_by=admin.id,
+                expires_at=expires,
+            )
+            db.add(inv)
+        await db.flush()
+        created.append(_invite_to_response(inv, admin.name))
+
+    if created:
+        await _record_audit(
+            db, admin.id, "create_invitations", "invitations",
+            {"emails": [c.email for c in created]},
+        )
+    await db.commit()
+    return {"created": [c.model_dump() for c in created], "errors": errors}
+
+
+@router.post("/invitations/{invite_id}/resend")
+async def resend_invitation(
+    invite_id: UUID,
+    request: Request,
+    admin: User = Depends(require_role("admin")),
+) -> InviteResponse:
+    """Regenerate the token and extend the expiry of a pending invitation."""
+    import secrets
+    from datetime import datetime, timedelta, timezone
+
+    db: AsyncSession = request.state.db
+    result = await db.execute(select(Invitation).where(Invitation.id == invite_id))
+    inv = result.scalar_one_or_none()
+    if inv is None:
+        raise HTTPException(status_code=404, detail="Invitation not found")
+    if inv.status == InviteStatus.accepted:
+        raise HTTPException(status_code=400, detail="That invitation was already accepted")
+    ttl_days = getattr(request.app.state.settings.auth, "invite_expiry_days", _INVITE_TTL_DAYS) or _INVITE_TTL_DAYS
+    inv.token = secrets.token_urlsafe(32)
+    inv.status = InviteStatus.pending
+    inv.expires_at = datetime.now(timezone.utc) + timedelta(days=ttl_days)
+    inv.invited_by = admin.id
+    await _record_audit(db, admin.id, "resend_invitation", f"invitations/{invite_id}", {"email": inv.email})
+    await db.commit()
+    await db.refresh(inv)
+    return _invite_to_response(inv, admin.name)
+
+
+@router.delete("/invitations/{invite_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+async def revoke_invitation(
+    invite_id: UUID,
+    request: Request,
+    admin: User = Depends(require_role("admin")),
+) -> None:
+    """Revoke a pending invitation (kept for the audit trail)."""
+    db: AsyncSession = request.state.db
+    result = await db.execute(select(Invitation).where(Invitation.id == invite_id))
+    inv = result.scalar_one_or_none()
+    if inv is None:
+        raise HTTPException(status_code=404, detail="Invitation not found")
+    inv.status = InviteStatus.revoked
+    await _record_audit(db, admin.id, "revoke_invitation", f"invitations/{invite_id}", {"email": inv.email})
+    await db.commit()
+
+
+@router.get("/invitations/lookup/{token}")
+async def lookup_invitation(token: str, request: Request) -> dict[str, Any]:
+    """Public: resolve an invite token so the accept page can show who's invited and to what."""
+    from datetime import datetime, timezone
+
+    db: AsyncSession = request.state.db
+    result = await db.execute(select(Invitation).where(Invitation.token == token))
+    inv = result.scalar_one_or_none()
+    if inv is None:
+        raise HTTPException(status_code=404, detail="This invitation link is not valid")
+    valid = inv.status == InviteStatus.pending and (
+        inv.expires_at is None or inv.expires_at > datetime.now(timezone.utc)
+    )
+    return {
+        "email": inv.email,
+        "name": inv.name or "",
+        "role": inv.role.value if hasattr(inv.role, "value") else str(inv.role),
+        "status": inv.status.value if hasattr(inv.status, "value") else str(inv.status),
+        "valid": valid,
+        "expired": inv.status == InviteStatus.pending and not valid,
+    }
+
+
+@router.post("/invitations/accept")
+async def accept_invitation(body: InviteAcceptRequest, request: Request) -> dict[str, Any]:
+    """Public: accept an invite, provisioning the user record it was issued for."""
+    from datetime import datetime, timezone
+
+    db: AsyncSession = request.state.db
+    result = await db.execute(select(Invitation).where(Invitation.token == body.token))
+    inv = result.scalar_one_or_none()
+    if inv is None:
+        raise HTTPException(status_code=404, detail="This invitation link is not valid")
+    now = datetime.now(timezone.utc)
+    if inv.status != InviteStatus.pending:
+        raise HTTPException(status_code=400, detail="This invitation is no longer active")
+    if inv.expires_at is not None and inv.expires_at <= now:
+        inv.status = InviteStatus.expired
+        await db.commit()
+        raise HTTPException(status_code=400, detail="This invitation has expired")
+
+    existing = await db.execute(select(User).where(func.lower(User.email) == inv.email))
+    user = existing.scalar_one_or_none()
+    if user is None:
+        user = User(
+            email=inv.email,
+            name=(body.name.strip() or inv.name or inv.email.split("@")[0]),
+            role=inv.role,
+        )
+        db.add(user)
+        await db.flush()
+    inv.status = InviteStatus.accepted
+    inv.accepted_at = now
+    inv.accepted_user_id = user.id
+    await db.commit()
+    return {"ok": True, "email": inv.email, "name": user.name, "role": user.role.value}
 
 
 # ---------------------------------------------------------------------------

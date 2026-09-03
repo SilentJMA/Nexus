@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Run the Nexus backend and frontend together for local development.
+#   Backend : FastAPI/uvicorn on :8000 (uses backend/.venv if present)
+#   Frontend: Next.js dev server on :3000
+# Ctrl+C stops BOTH, including the uvicorn reloader and the Next child.
+# Requires a running Postgres (see `make up` or a local instance).
+set -uo pipefail
+cd "$(dirname "$0")"
+
+BACKEND_PORT="${BACKEND_PORT:-8000}"
+FRONTEND_PORT="${FRONTEND_PORT:-3000}"
+
+if [ -x "backend/.venv/bin/uvicorn" ]; then
+  UVICORN=".venv/bin/uvicorn"   # resolved from inside backend/
+else
+  UVICORN="uvicorn"
+fi
+
+prefix() { sed -u "s/^/[$1] /" 2>/dev/null || sed "s/^/[$1] /"; }
+
+# Recursively terminate a process and all of its descendants.
+kill_tree() {
+  local pid=$1 child
+  for child in $(pgrep -P "$pid" 2>/dev/null); do kill_tree "$child"; done
+  kill -TERM "$pid" 2>/dev/null || true
+}
+
+pids=()
+cleanup() {
+  trap '' INT TERM
+  echo ""
+  echo "[dev] shutting down both services..."
+  for pid in "${pids[@]}"; do kill_tree "$pid"; done
+  wait 2>/dev/null || true
+  exit 0
+}
+trap cleanup INT TERM
+
+echo "[dev] backend  -> http://localhost:${BACKEND_PORT}"
+echo "[dev] frontend -> http://localhost:${FRONTEND_PORT}"
+echo "[dev] press Ctrl+C to stop both"
+
+# Process substitution keeps $! pointing at the real service subshell,
+# so kill_tree can reach uvicorn/npm and their children.
+( cd backend && exec "${UVICORN}" app.main:app --reload --host 0.0.0.0 --port "${BACKEND_PORT}" ) > >(prefix "backend") 2>&1 &
+pids+=($!)
+
+( cd frontend && exec npm run dev -- --port "${FRONTEND_PORT}" ) > >(prefix "frontend") 2>&1 &
+pids+=($!)
+
+wait

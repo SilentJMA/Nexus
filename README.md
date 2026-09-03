@@ -15,6 +15,7 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across six parallel r
 - **Operations Built In** — Derived notifications (sync failures, stale sources) with per-user preferences, analytics from the query log, retention purge, and a watchdog that resets syncs stuck in `running`
 - **Three Interfaces** — Web UI, CLI, and MCP server for integration with Claude Code, Cursor, or any MCP-compatible client
 - **Project Scoping** — Organize sources into projects with role-based access (admin/member/viewer) and per-project API keys
+- **User & Invitation Management** — Admin **Members & roles** page with full user CRUD (last-admin protection) plus an email invitation flow — multi-recipient invites with per-role assignment, copy/resend/revoke on pending invites, a configurable link-expiry window and email-domain allow-list, and a public accept page (`/invite/<token>`) that provisions the account
 - **SSE Streaming** — Real-time query pipeline streams search results and synthesized answers token by token
 
 ## Architecture
@@ -82,11 +83,13 @@ open http://localhost:3000
 cd frontend && npm install && cd ..
 cd backend && pip install -r requirements.txt && cd ..
 
-# Run backend with hot reload (port 8000)
-make backend-dev
+# Run BOTH with hot reload in one command (backend :8000 + frontend :3000).
+# Ctrl+C stops both. Needs Postgres running (see Quick Start above).
+make dev
 
-# Run frontend with hot reload (port 3000)
-make frontend-dev
+# ...or run them separately in two terminals:
+make backend-dev    # backend only, port 8000
+make frontend-dev   # frontend only, port 3000
 ```
 
 ## Configuration
@@ -253,7 +256,7 @@ async for doc in ingest_url("https://docs.example.com", config=config):
 
 Nexus uses separate embedding tables per source type (`slack_embeddings`, `code_embeddings`, `wiki_embeddings`, `custom_embeddings`) with identical schemas, unified via a Postgres VIEW for cross-source queries. Each table uses pgvector with HNSW indexes for sub-linear similarity search.
 
-Key tables: `users` (with JSONB `preferences`), `projects`, `project_members`, `project_sources`, `data_sources`, `conversations`, `conversation_messages`, `api_keys`, `audit_log`, `term_stats` (for BM25/IDF scoring).
+Key tables: `users` (with JSONB `preferences`), `projects`, `project_members`, `project_sources`, `data_sources`, `conversations`, `conversation_messages`, `api_keys`, `invitations`, `audit_log`, `term_stats` (for BM25/IDF scoring).
 
 ## Project Structure
 
@@ -290,6 +293,7 @@ Key tables: `users` (with JSONB `preferences`), `projects`, `project_members`, `
 | `make down` | Stop all services |
 | `make build` | Rebuild Docker images |
 | `make logs` | Tail logs from all services |
+| `make dev` | Run backend + frontend together (hot reload, Ctrl+C stops both) |
 | `make backend-dev` | Run backend with hot reload |
 | `make frontend-dev` | Run frontend with hot reload |
 | `make db-shell` | Open a psql shell to the database |

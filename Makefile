@@ -1,4 +1,4 @@
-.PHONY: up down build logs db-shell migrate backend frontend lint test clean
+.PHONY: up down build logs db-shell migrate backend frontend dev lint test clean
 
 up:
 	docker compose up -d
@@ -32,6 +32,9 @@ backend-dev:
 
 frontend-dev:
 	cd frontend && npm run dev
+
+dev:
+	./dev.sh
 
 setup:
 	cp -n .env.example .env || true

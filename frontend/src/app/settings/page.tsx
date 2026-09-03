@@ -7,6 +7,7 @@ import {
   testProvider,
   fetchProjects,
   fetchMe,
+  fetchProviderModels,
   type AppSettings,
   type ProviderTestResult,
 } from "@/lib/api";
@@ -122,6 +123,7 @@ interface SettingsForm {
     oidc_provider: string; oidc_issuer: string; oidc_audience: string; oidc_jwks_url: string;
     oidc_client_id: string; oidc_client_secret: string; has_client_secret: boolean;
     default_role: string; allow_api_keys: boolean; require_project_scope: boolean; mode: string;
+    invite_expiry_days: number; invite_allowed_domains: string;
   };
   notifications: Record<string, boolean>;
 }
@@ -182,6 +184,8 @@ function toForm(s: AppSettings): SettingsForm {
       allow_api_keys: a.allow_api_keys ?? true,
       require_project_scope: a.require_project_scope ?? false,
       mode: a.mode || "api_key",
+      invite_expiry_days: Number(a.invite_expiry_days ?? 7),
+      invite_allowed_domains: (a.invite_allowed_domains || []).join("\n"),
     },
     notifications: { ...(s.notifications?.prefs || {}) },
   };
@@ -205,8 +209,13 @@ function sectionPayload(section: Section, f: SettingsForm): Record<string, any> 
     case "search":
       return { search: f.search };
     case "auth": {
-      const { has_client_secret: _h, mode: _m, ...rest } = f.auth;
-      return { auth: rest };
+      const { has_client_secret: _h, mode: _m, invite_allowed_domains, ...rest } = f.auth;
+      return {
+        auth: {
+          ...rest,
+          invite_allowed_domains: invite_allowed_domains.split(/[\n,]/).map((x) => x.trim().replace(/^@/, "")).filter(Boolean),
+        },
+      };
     }
     case "notifications":
       return { notifications: f.notifications };
@@ -237,6 +246,7 @@ export default function SettingsPage() {
   const [isAdmin, setIsAdmin] = useState(true);
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
   const [tests, setTests] = useState<Partial<Record<Capability, { running: boolean; result?: ProviderTestResult }>>>({});
+  const [models, setModels] = useState<Record<string, { loading: boolean; list: string[]; error?: string }>>({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -327,6 +337,19 @@ export default function SettingsPage() {
     setTests((t) => ({ ...t, [cap]: { running: true } }));
     const result = await testProvider({ capability: cap, provider: pf.provider, model: pf.model, api_key: pf.api_key, base_url: pf.base_url });
     setTests((t) => ({ ...t, [cap]: { running: false, result } }));
+  };
+
+  // Models fetched live from a provider are cached by provider + base_url, so
+  // every capability using that provider can pick from the same list.
+  const modelKey = (pf: ProviderForm) => `${pf.provider}|${pf.base_url}`;
+
+  const loadModels = async (cap: Capability) => {
+    if (!form) return;
+    const pf = form.providers[cap];
+    const key = modelKey(pf);
+    setModels((m) => ({ ...m, [key]: { ...(m[key] || { list: [] }), loading: true, error: undefined } }));
+    const res = await fetchProviderModels({ provider: pf.provider, api_key: pf.api_key, base_url: pf.base_url });
+    setModels((m) => ({ ...m, [key]: { loading: false, list: res.models || [], error: res.ok ? undefined : res.error } }));
   };
 
   const tabIsDirty = (tabId: string) => TABS.find((t) => t.id === tabId)?.sections.some((s) => dirtySections.has(s)) ?? false;
@@ -488,16 +511,53 @@ export default function SettingsPage() {
                                 </select>
                               </Labeled>
                               <Labeled label="Model">
-                                <input
-                                  className="form-input font-mono"
-                                  list={`models-${cap.id}`}
-                                  value={pf.model}
-                                  placeholder={suggestions[0] || "model name"}
-                                  onChange={(e) => update("providers", { [cap.id]: { ...pf, model: e.target.value } } as Partial<SettingsForm["providers"]>)}
-                                />
-                                <datalist id={`models-${cap.id}`}>
-                                  {suggestions.map((m) => <option key={m} value={m} />)}
-                                </datalist>
+                                {(() => {
+                                  const fetched = models[modelKey(pf)];
+                                  const fetchedList = fetched?.list || [];
+                                  const options = Array.from(new Set([...fetchedList, ...suggestions]));
+                                  return (
+                                    <div className="space-y-1.5">
+                                      <div className="flex gap-1.5">
+                                        <select
+                                          className="form-input min-w-0 flex-1 font-mono"
+                                          value={options.includes(pf.model) ? pf.model : ""}
+                                          onChange={(e) => e.target.value && update("providers", { [cap.id]: { ...pf, model: e.target.value } } as Partial<SettingsForm["providers"]>)}
+                                        >
+                                          <option value="">{options.length ? "Pick a model…" : "Load models to pick…"}</option>
+                                          {fetchedList.length > 0 && (
+                                            <optgroup label="Available from provider">
+                                              {fetchedList.map((m) => <option key={m} value={m}>{m}</option>)}
+                                            </optgroup>
+                                          )}
+                                          {suggestions.filter((m) => !fetchedList.includes(m)).length > 0 && (
+                                            <optgroup label="Common">
+                                              {suggestions.filter((m) => !fetchedList.includes(m)).map((m) => <option key={m} value={m}>{m}</option>)}
+                                            </optgroup>
+                                          )}
+                                        </select>
+                                        <button
+                                          type="button"
+                                          onClick={() => loadModels(cap.id)}
+                                          disabled={fetched?.loading}
+                                          title="Fetch the live model list from this provider"
+                                          className="shrink-0 rounded-lg border border-border bg-card px-2.5 text-2xs font-medium text-foreground hover:border-primary/40 disabled:opacity-50"
+                                        >
+                                          {fetched?.loading ? "…" : "Load"}
+                                        </button>
+                                      </div>
+                                      <input
+                                        className="form-input font-mono"
+                                        value={pf.model}
+                                        placeholder={suggestions[0] || "or type a model name"}
+                                        onChange={(e) => update("providers", { [cap.id]: { ...pf, model: e.target.value } } as Partial<SettingsForm["providers"]>)}
+                                      />
+                                      {fetched?.error && <p className="text-2xs text-destructive">{fetched.error}</p>}
+                                      {fetched && !fetched.error && !fetched.loading && (
+                                        <p className="text-2xs text-muted-foreground">{fetchedList.length} models available</p>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
                               </Labeled>
                               <Labeled label={meta.needsKey ? "API key" : "API key (optional)"}>
                                 <input
@@ -676,6 +736,27 @@ ${Array.from(new Set(CAPABILITIES.map((c) => form.providers[c.id].provider)))
                   <Card title="API keys" description="Programmatic access for the CLI, MCP server and integrations.">
                     <Toggle label="Allow API key authentication" description="When off, users can no longer create new keys." checked={form.auth.allow_api_keys} onChange={(v) => update("auth", { allow_api_keys: v })} />
                     <Toggle label="Require project scope" description="New keys must be bound to a specific project." checked={form.auth.require_project_scope} onChange={(v) => update("auth", { require_project_scope: v })} />
+                  </Card>
+
+                  <Card title="Invitations" description="Defaults applied when admins invite people from Members & roles.">
+                    <Field label="Invite link expiry (days)" help="How long a new or resent invite link stays valid. 1–365.">
+                      <input
+                        className="form-input"
+                        type="number"
+                        min={1}
+                        max={365}
+                        value={form.auth.invite_expiry_days}
+                        onChange={(e) => update("auth", { invite_expiry_days: Number(e.target.value) })}
+                      />
+                    </Field>
+                    <Field label="Allowed email domains" help="One per line. Leave blank to allow any domain. Invites to other domains are rejected.">
+                      <textarea
+                        className="form-input min-h-[80px] font-mono"
+                        placeholder={"example.com\nacme.io"}
+                        value={form.auth.invite_allowed_domains}
+                        onChange={(e) => update("auth", { invite_allowed_domains: e.target.value })}
+                      />
+                    </Field>
                   </Card>
                 </>
               )}

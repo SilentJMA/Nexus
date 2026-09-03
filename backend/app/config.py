@@ -59,6 +59,9 @@ class AuthConfig(BaseModel):
     default_role: str = "member"
     allow_api_keys: bool = True
     require_project_scope: bool = False
+    # Invitations
+    invite_expiry_days: int = 7
+    invite_allowed_domains: list[str] = Field(default_factory=list)
 
 
 class AppConfig(BaseModel):

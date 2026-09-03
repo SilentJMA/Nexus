@@ -558,6 +558,198 @@ export async function updateSettings(body: {
   return await res.json();
 }
 
+export interface ProviderModelsResult {
+  ok: boolean;
+  models: string[];
+  error?: string;
+}
+
+export async function fetchProviderModels(body: {
+  provider: string;
+  api_key?: string;
+  base_url?: string;
+}): Promise<ProviderModelsResult> {
+  try {
+    const res = await fetch(`${API_BASE}/api/settings/provider-models`, {
+      method: "POST",
+      headers: apiHeaders(),
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+      return { ok: false, models: [], error: err.detail || `HTTP ${res.status}` };
+    }
+    return await res.json();
+  } catch (err) {
+    return { ok: false, models: [], error: err instanceof Error ? err.message : "Request failed" };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// User management (admin)
+// ---------------------------------------------------------------------------
+
+export interface ManagedUser {
+  id: string;
+  email: string;
+  name: string;
+  role: "admin" | "member" | "viewer";
+  created_at: string;
+  api_key_count: number;
+  last_active_at: string | null;
+}
+
+export async function fetchUsers(): Promise<ManagedUser[]> {
+  const res = await fetch(`${API_BASE}/api/users`, { headers: apiHeaders() });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+    throw new Error(err.detail || `HTTP ${res.status}`);
+  }
+  return await res.json();
+}
+
+export async function createUser(body: { email: string; name: string; role: string }): Promise<ManagedUser> {
+  const res = await fetch(`${API_BASE}/api/users`, {
+    method: "POST",
+    headers: apiHeaders(),
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Failed to create user" }));
+    throw new Error(err.detail || "Failed to create user");
+  }
+  return await res.json();
+}
+
+export async function updateUser(id: string, body: { name?: string; role?: string }): Promise<ManagedUser> {
+  const res = await fetch(`${API_BASE}/api/users/${id}`, {
+    method: "PATCH",
+    headers: apiHeaders(),
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Failed to update user" }));
+    throw new Error(err.detail || "Failed to update user");
+  }
+  return await res.json();
+}
+
+export async function deleteUser(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/users/${id}`, {
+    method: "DELETE",
+    headers: apiHeaders(),
+  });
+  if (!res.ok && res.status !== 204) {
+    const err = await res.json().catch(() => ({ detail: "Failed to delete user" }));
+    throw new Error(err.detail || "Failed to delete user");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Invitations (admin)
+// ---------------------------------------------------------------------------
+
+export interface Invitation {
+  id: string;
+  email: string;
+  name: string;
+  role: "admin" | "member" | "viewer";
+  status: "pending" | "accepted" | "revoked" | "expired";
+  token: string;
+  invited_by_name: string;
+  created_at: string;
+  expires_at: string | null;
+  accepted_at: string | null;
+}
+
+export interface InviteInput {
+  email: string;
+  name?: string;
+  role: string;
+}
+
+export interface CreateInvitationsResult {
+  created: Invitation[];
+  errors: { email: string; detail: string }[];
+}
+
+export async function fetchInvitations(statusFilter?: string): Promise<Invitation[]> {
+  const qs = statusFilter ? `?status_filter=${encodeURIComponent(statusFilter)}` : "";
+  const res = await fetch(`${API_BASE}/api/invitations${qs}`, { headers: apiHeaders() });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+    throw new Error(err.detail || `HTTP ${res.status}`);
+  }
+  return await res.json();
+}
+
+export async function createInvitations(invites: InviteInput[]): Promise<CreateInvitationsResult> {
+  const res = await fetch(`${API_BASE}/api/invitations`, {
+    method: "POST",
+    headers: apiHeaders(),
+    body: JSON.stringify({ invites }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Failed to send invitations" }));
+    throw new Error(err.detail || "Failed to send invitations");
+  }
+  return await res.json();
+}
+
+export async function resendInvitation(id: string): Promise<Invitation> {
+  const res = await fetch(`${API_BASE}/api/invitations/${id}/resend`, {
+    method: "POST",
+    headers: apiHeaders(),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Failed to resend invitation" }));
+    throw new Error(err.detail || "Failed to resend invitation");
+  }
+  return await res.json();
+}
+
+export async function revokeInvitation(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/invitations/${id}`, {
+    method: "DELETE",
+    headers: apiHeaders(),
+  });
+  if (!res.ok && res.status !== 204) {
+    const err = await res.json().catch(() => ({ detail: "Failed to revoke invitation" }));
+    throw new Error(err.detail || "Failed to revoke invitation");
+  }
+}
+
+export interface InvitationLookup {
+  email: string;
+  name: string;
+  role: string;
+  status: string;
+  valid: boolean;
+  expired: boolean;
+}
+
+export async function lookupInvitation(token: string): Promise<InvitationLookup> {
+  const res = await fetch(`${API_BASE}/api/invitations/lookup/${encodeURIComponent(token)}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "This invitation link is not valid" }));
+    throw new Error(err.detail || "This invitation link is not valid");
+  }
+  return await res.json();
+}
+
+export async function acceptInvitation(token: string, name?: string): Promise<{ ok: boolean; email: string; name: string; role: string }> {
+  const res = await fetch(`${API_BASE}/api/invitations/accept`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, name: name ?? "" }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Failed to accept invitation" }));
+    throw new Error(err.detail || "Failed to accept invitation");
+  }
+  return await res.json();
+}
+
 // ---------------------------------------------------------------------------
 // Analytics
 // ---------------------------------------------------------------------------
