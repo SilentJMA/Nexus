@@ -297,7 +297,7 @@ export default function SettingsPage() {
     if (form.server.port < 1 || form.server.port > 65535) errors.push("Server port must be between 1 and 65535.");
     if (form.search.rrf_k < 1) errors.push("RRF K must be at least 1.");
     if (form.search.rerank_top_n < 1) errors.push("Rerank top N must be at least 1.");
-    if (form.providers.embed.provider === "anthropic") errors.push("Anthropic does not offer embeddings — pick another provider for Embedding.");
+    if (form.providers.embed.provider === "anthropic") errors.push("Anthropic does not offer embeddings. Pick another provider for Embedding.");
     (Object.keys(form.providers) as Capability[]).forEach((c) => {
       if (!form.providers[c].model.trim()) errors.push(`${CAPABILITIES.find((x) => x.id === c)?.label} needs a model name.`);
     });
@@ -365,7 +365,7 @@ export default function SettingsPage() {
         </div>
         {!isAdmin && (
           <span className="rounded-md bg-warning/10 px-2.5 py-1 text-2xs font-medium text-warning">
-            Read-only — only admins can change instance settings
+            Read-only: only admins can change instance settings
           </span>
         )}
       </div>
@@ -564,7 +564,7 @@ export default function SettingsPage() {
                                   className="form-input font-mono"
                                   type="password"
                                   autoComplete="off"
-                                  placeholder={pf.has_key ? "•••••••• configured — enter to replace" : meta.keyPlaceholder}
+                                  placeholder={pf.has_key ? "•••••••• configured (enter to replace)" : meta.keyPlaceholder}
                                   value={pf.api_key}
                                   onChange={(e) => update("providers", { [cap.id]: { ...pf, api_key: e.target.value } } as Partial<SettingsForm["providers"]>)}
                                 />
@@ -579,7 +579,7 @@ export default function SettingsPage() {
                               </Labeled>
                             </div>
                             <p className={`mt-2 text-2xs ${embedWarning ? "text-destructive" : "text-muted-foreground"}`}>
-                              {embedWarning ? "Anthropic does not provide embeddings — choose OpenAI, OpenRouter, Ollama or LM Studio." : cap.hint}
+                              {embedWarning ? "Anthropic does not provide embeddings. Choose OpenAI, OpenRouter, Ollama or LM Studio." : cap.hint}
                             </p>
                           </div>
                         );
@@ -594,7 +594,7 @@ export default function SettingsPage() {
                     <summary className="flex cursor-pointer items-center justify-between px-6 py-4 text-sm font-semibold text-card-foreground">
                       <span>
                         Equivalent <code className="rounded bg-secondary px-1 py-0.5 font-mono text-2xs">config.yaml</code>
-                        <span className="ml-2 text-2xs font-normal text-muted-foreground">what saving will write — keys are referenced from .env, never stored in the UI</span>
+                        <span className="ml-2 text-2xs font-normal text-muted-foreground">what saving will write; keys are referenced from .env, never stored in the UI</span>
                       </span>
                       <svg className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" /></svg>
                     </summary>
@@ -722,7 +722,7 @@ ${Array.from(new Set(CAPABILITIES.map((c) => form.providers[c.id].provider)))
                       <input className="form-input font-mono" value={form.auth.oidc_client_id} onChange={(e) => update("auth", { oidc_client_id: e.target.value })} />
                     </Field>
                     <Field label="Client secret">
-                      <input className="form-input font-mono" type="password" autoComplete="off" placeholder={form.auth.has_client_secret ? "•••••••• configured — enter to replace" : "client secret"} value={form.auth.oidc_client_secret} onChange={(e) => update("auth", { oidc_client_secret: e.target.value })} />
+                      <input className="form-input font-mono" type="password" autoComplete="off" placeholder={form.auth.has_client_secret ? "•••••••• configured (enter to replace)" : "client secret"} value={form.auth.oidc_client_secret} onChange={(e) => update("auth", { oidc_client_secret: e.target.value })} />
                     </Field>
                     <Field label="Default role" help="Assigned to users on their first SSO login.">
                       <select className="form-input" value={form.auth.default_role} onChange={(e) => update("auth", { default_role: e.target.value })}>

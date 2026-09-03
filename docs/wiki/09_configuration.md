@@ -180,23 +180,31 @@ graph TD
 |---------|-------|-------|---------|-------------|
 | `postgres` | `pgvector/pgvector:pg17` | `5432:5432` | `pgdata:/var/lib/postgresql/data`, `./docker/postgres/init.sql` | `pg_isready` |
 | `redis` | `redis:7-alpine` | `6379:6379` | `redis-data:/data` | `redis-cli ping` |
-| `backend` | Built from `./backend` | `8000:8000` | `./config.yaml:/app/config.yaml` | — |
-| `frontend` | Built from `./frontend` | `3000:3000` | — | — |
+| `backend` | Built from `./backend` | `8000:8000` | `./config.yaml:/app/config.yaml:ro`, `backend_uploads:/app/uploads` | `curl /health` |
+| `frontend` | Built from `./frontend` | `3000:3000` | — | (waits on backend health) |
+
+All four services declare `restart: unless-stopped`.
 
 ### Startup Order
 
-The `depends_on` configuration ensures services start in order:
+The `depends_on` + healthcheck configuration ensures services start in order:
 1. PostgreSQL starts first (with `init.sql` running pgvector + pg_trgm extensions)
 2. Redis starts in parallel with PostgreSQL
-3. Backend waits for PostgreSQL and Redis health checks
-4. Frontend starts after backend is available
+3. Backend waits for PostgreSQL and Redis health checks, then **runs
+   `alembic upgrade head` on boot** (`backend/entrypoint.sh`) before serving
+4. Frontend waits until the backend reports healthy (`/health`)
+
+> **One-command bootstrap:** `./setup.sh` scaffolds `.env`/`config.yaml`,
+> generates `SESSION_SECRET` + `ENCRYPTION_KEY`, builds, starts, and waits for
+> health. It is idempotent and non-interactive. See `DEPLOYMENT.md`.
 
 ### Named Volumes
 
 | Volume | Purpose |
 |--------|---------|
-| `pgdata` | PostgreSQL data persistence across container restarts |
-| `redis-data` | Redis AOF/RDB persistence |
+| `postgres_data` | PostgreSQL data persistence across container restarts |
+| `redis_data` | Redis AOF/RDB persistence |
+| `backend_uploads` | User-uploaded custom-source files |
 
 Sources: [docker-compose.yml:1-62](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/docker-compose.yml#L1-L62)
 <!-- END:AUTOGEN diekg_09_configuration_docker -->
@@ -206,9 +214,13 @@ Sources: [docker-compose.yml:1-62](https://github.com/SilentJMA/DieKG/blob/c3d2c
 <!-- BEGIN:AUTOGEN diekg_09_configuration_production -->
 ## Production Deployment
 
+> For step-by-step production instructions (TLS, backups, upgrades, agent
+> playbook), see the top-level **`DEPLOYMENT.md`**.
+
 ### Database Hardening
 
-- Change default PostgreSQL credentials from `diekg/diekg`
+- Change the default PostgreSQL password (`POSTGRES_PASSWORD` in `.env`; default user/db are `ck_user`/`nexus`)
+- Do not publish the `postgres`/`redis` ports on a public host (remove their `ports:` mappings)
 - Enable SSL connections (`sslmode=require` in connection string)
 - Set `shared_buffers`, `work_mem`, and `maintenance_work_mem` for your instance size
 - Tune HNSW index parameters (`ef_search`) for query latency vs. recall tradeoff

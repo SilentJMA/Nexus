@@ -242,7 +242,7 @@ function ProfileContent() {
                 <label className="text-2sm font-medium text-card-foreground">Role</label>
                 <div className="flex h-10 items-center">
                   <span className="inline-flex items-center rounded-md bg-primary/10 px-2.5 py-1 text-2xs font-medium text-primary">
-                    {roleLabel || "—"}
+                    {roleLabel || "Not set"}
                   </span>
                 </div>
               </div>
@@ -319,7 +319,7 @@ function ProfileContent() {
         <div className="space-y-6">
           {createdKey && (
             <div className="rounded-lg border border-success/30 bg-success/10 px-4 py-3">
-              <p className="text-2sm font-medium text-success">API key created! Copy it now — it won't be shown again.</p>
+              <p className="text-2sm font-medium text-success">API key created! Copy it now; it won't be shown again.</p>
               <code className="mt-1 block rounded bg-secondary px-3 py-2 text-2sm text-secondary-foreground">{createdKey}</code>
               <button onClick={() => setCreatedKey(null)} className="mt-2 text-2xs text-muted-foreground hover:underline">Dismiss</button>
             </div>

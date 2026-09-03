@@ -17,14 +17,8 @@ import {
   type ConversationSummary,
   type CurrentUser,
 } from "@/lib/api";
+import { sourceTypeMeta } from "@/lib/sourceType";
 
-const TYPE_LABEL: Record<Source["type"], string> = { code: "Code", custom: "Documents", slack: "Slack", wiki: "Wiki" };
-const TYPE_STYLE: Record<Source["type"], string> = {
-  code: "bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400",
-  custom: "bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400",
-  slack: "bg-purple-100 text-purple-600 dark:bg-purple-900/30 dark:text-purple-400",
-  wiki: "bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400",
-};
 
 function greeting(): string {
   const h = new Date().getHours();
@@ -186,17 +180,17 @@ export default function Dashboard() {
 
       {/* Stats */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat label="Questions (7 days)" value={loading ? "—" : (analytics?.total_queries ?? 0)} sub={loading ? "" : `${volume[6].count} today`}>
+        <Stat label="Questions (7 days)" value={loading ? "…" : (analytics?.total_queries ?? 0)} sub={loading ? "" : `${volume[6].count} today`}>
           <Sparkline data={volume.map((d) => d.count)} />
         </Stat>
-        <Stat label="Documents indexed" value={loading ? "—" : totals.documents} sub={loading ? "" : `across ${sources.length} source${sources.length === 1 ? "" : "s"}`} />
+        <Stat label="Documents indexed" value={loading ? "…" : totals.documents} sub={loading ? "" : `across ${sources.length} source${sources.length === 1 ? "" : "s"}`} />
         <Stat
           label="Source health"
-          value={loading ? "—" : `${totals.healthy}/${sources.length}`}
+          value={loading ? "…" : `${totals.healthy}/${sources.length}`}
           sub={loading ? "" : totals.errors.length ? `${totals.errors.length} failing` : totals.syncingNow ? `${totals.syncingNow} syncing` : "all healthy"}
           tone={totals.errors.length ? "danger" : "success"}
         />
-        <Stat label="Projects" value={loading ? "—" : (stats?.totalProjects ?? 0)} sub={loading ? "" : "scopes for search & access"} />
+        <Stat label="Projects" value={loading ? "…" : (stats?.totalProjects ?? 0)} sub={loading ? "" : "scopes for search & access"} />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-3">
@@ -204,7 +198,7 @@ export default function Dashboard() {
         <Panel title="Query activity" subtitle="Questions asked per day" action={{ label: "Analytics", onClick: () => router.push("/analytics") }} className="xl:col-span-2">
           <div className="flex h-44 items-end gap-2 px-1">
             {volume.map((d) => (
-              <div key={d.date} className="group flex flex-1 flex-col items-center gap-1.5">
+              <div key={d.date} className="group flex h-full flex-1 flex-col items-center gap-1.5">
                 <div className="relative flex w-full flex-1 items-end">
                   <div className="absolute -top-6 left-1/2 hidden -translate-x-1/2 rounded bg-foreground px-1.5 py-0.5 text-2xs text-background group-hover:block">{d.count}</div>
                   <div
@@ -238,7 +232,7 @@ export default function Dashboard() {
           {loading ? (
             <Skeleton rows={4} />
           ) : conversations.length === 0 ? (
-            <Empty text="No conversations yet — ask your first question above." />
+            <Empty text="No conversations yet. Ask your first question above." />
           ) : (
             <ul className="-mx-2 space-y-0.5">
               {conversations.map((c) => (
@@ -290,7 +284,7 @@ export default function Dashboard() {
                         {s.lastError && s.status === "error" && <p className="max-w-xs truncate text-2xs text-destructive" title={s.lastError}>{s.lastError}</p>}
                       </td>
                       <td className="px-5 py-3">
-                        <span className={`rounded-md px-2 py-0.5 text-2xs font-medium ${TYPE_STYLE[s.type]}`}>{TYPE_LABEL[s.type]}</span>
+                        {(() => { const m = sourceTypeMeta(s.type); return <span className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-2xs font-medium ${m.tint}`}>{m.icon("h-3.5 w-3.5")}{m.label}</span>; })()}
                       </td>
                       <td className="px-5 py-3">
                         <span className="inline-flex items-center gap-1.5 text-2sm text-foreground">

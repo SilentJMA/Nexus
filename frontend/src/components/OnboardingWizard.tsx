@@ -55,7 +55,7 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
       await syncSource(createdSourceId);
       setStep("done");
     } catch (e: any) {
-      setError(e.message || "Sync failed — you can configure and sync later");
+      setError(e.message || "Sync failed; you can configure and sync later");
       setStep("done");
     } finally {
       setSaving(false);

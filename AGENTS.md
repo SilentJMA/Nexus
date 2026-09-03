@@ -36,17 +36,38 @@ docs/research → Architecture decision records
 ## Commands
 
 ```bash
+make quickstart      # One command: build, start, migrate, wait for health (runs ./setup.sh)
+make seed            # Load showcase demo data into the running stack
 make up              # Start all services (Docker Compose)
 make down            # Stop all services
 make backend-dev     # Backend with hot reload (uvicorn, port 8000)
 make frontend-dev    # Frontend with hot reload (next dev, port 3000)
-make migrate         # Run Alembic migrations
+make migrate         # Run Alembic migrations (local dev; containers migrate on boot)
 make migrate-new name="..."  # Create new migration
 make db-shell        # Open psql shell
 make logs            # Tail all service logs
-make setup           # First-time setup (install deps, copy configs)
+make setup           # Local (non-Docker) dev setup (install deps, copy configs)
 make clean           # Stop services + remove volumes
 ```
+
+### Zero-to-running (non-interactive)
+
+```bash
+cd cerebras-knowledge
+./setup.sh --seed                         # idempotent: creates .env + config.yaml,
+                                          # generates SESSION_SECRET + ENCRYPTION_KEY,
+                                          # builds, starts, migrates on boot, seeds demo data
+curl -fsS http://localhost:8000/health    # -> {"status":"ok"}
+```
+
+**Deployment guardrails:**
+
+- **Never commit `.env` or `config.yaml`** (both git-ignored). Provider keys and
+  Slack tokens live only in `.env` or the DB via the UI, never in tracked files.
+- `setup.sh` is safe to re-run; it never overwrites existing secrets or config.
+- Migrations run automatically on backend boot via `backend/entrypoint.sh` — no
+  manual `make migrate` in Docker.
+- Full production guide: [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Frontend Structure
 

@@ -52,29 +52,28 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across six parallel r
 
 ### Quick Start
 
+One command from a fresh clone to a running, migrated stack:
+
 ```bash
 git clone https://github.com/SilentJMA/DieKG.git
-cd DieKG
+cd DieKG/cerebras-knowledge
 
-# Copy configuration templates
-cp .env.example .env
-cp config.example.yaml config.yaml
-
-# Configure your API keys in .env:
-#   ANTHROPIC_API_KEY=sk-ant-...
-#   OPENAI_API_KEY=sk-...
-
-# Configure provider routing in config.yaml (which model handles embed/rerank/synthesize)
-
-# Start all services
-make up
-
-# Run database migrations
-make migrate
-
-# Open the UI
+./setup.sh --seed        # build, start, migrate, and load showcase demo data
 open http://localhost:3000
 ```
+
+`setup.sh` creates `.env` and `config.yaml` from the templates, auto-generates
+`SESSION_SECRET` and `ENCRYPTION_KEY`, builds the images, starts everything, and
+waits for the backend to report healthy. Database migrations run automatically
+whenever the backend container boots, so there is no separate migrate step. The
+script is idempotent — re-running it never overwrites your secrets or config.
+
+Then add your LLM provider key(s) to `.env` (`ANTHROPIC_API_KEY`,
+`OPENAI_API_KEY`, or `OPENROUTER_API_KEY`), set provider routing in `config.yaml`
+(or **Settings → LLM Providers** in the UI), and `docker compose restart backend`.
+
+For production hardening (public URLs, TLS/reverse proxy, backups, upgrades), see
+**[DEPLOYMENT.md](DEPLOYMENT.md)**.
 
 ### Development Mode
 
@@ -269,6 +268,7 @@ Key tables: `users` (with JSONB `preferences`), `projects`, `project_members`, `
 │   │   ├── providers/      # LLM provider abstraction (Anthropic, OpenAI, Ollama)
 │   │   └── search/         # Hybrid search pipeline (RRF fusion, reranking)
 │   ├── alembic/            # Database migrations
+│   ├── entrypoint.sh       # Runs migrations, then starts uvicorn (container boot)
 │   └── Dockerfile
 ├── frontend/
 │   ├── src/
@@ -282,6 +282,8 @@ Key tables: `users` (with JSONB `preferences`), `projects`, `project_members`, `
 │   └── research/           # Architecture decision records
 ├── docker-compose.yml      # Full stack: Postgres, Redis, backend, frontend
 ├── config.example.yaml     # Provider routing + search parameters
+├── setup.sh                # One-command bootstrap (human + agent friendly)
+├── DEPLOYMENT.md           # Production deployment guide
 └── Makefile                # Development and deployment shortcuts
 ```
 
@@ -289,6 +291,8 @@ Key tables: `users` (with JSONB `preferences`), `projects`, `project_members`, `
 
 | Command | Description |
 |---------|-------------|
+| `make quickstart` | One-command setup: build, start, migrate, wait for health (runs `./setup.sh`) |
+| `make seed` | Load showcase demo data into the running stack |
 | `make up` | Start all services via Docker Compose |
 | `make down` | Stop all services |
 | `make build` | Rebuild Docker images |
@@ -297,9 +301,11 @@ Key tables: `users` (with JSONB `preferences`), `projects`, `project_members`, `
 | `make backend-dev` | Run backend with hot reload |
 | `make frontend-dev` | Run frontend with hot reload |
 | `make db-shell` | Open a psql shell to the database |
-| `make migrate` | Run Alembic migrations |
+| `make migrate` | Run Alembic migrations (local dev; containers migrate on boot) |
 | `make migrate-new name="..."` | Create a new migration |
 | `make clean` | Stop services and remove volumes |
+
+For production deployment, see **[DEPLOYMENT.md](DEPLOYMENT.md)**.
 
 ## License
 

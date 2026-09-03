@@ -2,32 +2,23 @@
 
 import { useState, useRef, useEffect } from "react";
 import type { Source } from "@/lib/api";
+import { sourceTypeMeta } from "@/lib/sourceType";
 
 interface SourcesTableProps {
   sources: Source[];
   onEdit?: (source: Source) => void;
   onDelete?: (source: Source) => void;
   onSync?: (source: Source) => void;
+  /** Optional controlled status filter ("" = all). When provided with
+   *  onStatusFilterChange, the table's status dropdown becomes controlled. */
+  statusFilter?: string;
+  onStatusFilterChange?: (value: string) => void;
 }
 
-const TYPE_ICONS: Record<Source["type"], { icon: string; bg: string }> = {
-  code: { icon: "</>", bg: "bg-indigo-100 text-indigo-600 dark:bg-indigo-900/30 dark:text-indigo-400" },
-  custom: { icon: "D", bg: "bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400" },
-  slack: { icon: "#", bg: "bg-violet-100 text-violet-600 dark:bg-violet-900/30 dark:text-violet-400" },
-  wiki: { icon: "W", bg: "bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400" },
-};
-
-const TYPE_LABELS: Record<Source["type"], string> = {
-  code: "GitHub",
-  custom: "Custom",
-  slack: "Slack",
-  wiki: "Wiki",
-};
-
 const STATUS_CONFIG: Record<Source["status"], { label: string; color: string }> = {
-  healthy: { label: "Active", color: "text-emerald-600 bg-emerald-50 border-emerald-200 dark:bg-emerald-900/20 dark:text-emerald-400 dark:border-emerald-800" },
-  warning: { label: "Syncing", color: "text-amber-600 bg-amber-50 border-amber-200 dark:bg-amber-900/20 dark:text-amber-400 dark:border-amber-800" },
-  error: { label: "Error", color: "text-red-600 bg-red-50 border-red-200 dark:bg-red-900/20 dark:text-red-400 dark:border-red-800" },
+  healthy: { label: "Active", color: "text-emerald-600 bg-emerald-500/10 dark:text-emerald-400" },
+  warning: { label: "Syncing", color: "text-amber-600 bg-amber-500/10 dark:text-amber-400" },
+  error: { label: "Error", color: "text-red-600 bg-red-500/10 dark:text-red-400" },
 };
 
 const DOT_COLORS: Record<Source["status"], string> = {
@@ -111,9 +102,12 @@ function ActionMenu({ source, onEdit, onDelete, onSync }: {
   );
 }
 
-export default function SourcesTable({ sources, onEdit, onDelete, onSync }: SourcesTableProps) {
+export default function SourcesTable({ sources, onEdit, onDelete, onSync, statusFilter: statusFilterProp, onStatusFilterChange }: SourcesTableProps) {
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("");
+  const [statusFilterInternal, setStatusFilterInternal] = useState<string>("");
+  const controlled = statusFilterProp !== undefined && onStatusFilterChange !== undefined;
+  const statusFilter = controlled ? statusFilterProp : statusFilterInternal;
+  const setStatusFilter = controlled ? onStatusFilterChange : setStatusFilterInternal;
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -157,11 +151,11 @@ export default function SourcesTable({ sources, onEdit, onDelete, onSync }: Sour
     setSelected(next);
   };
 
-  const SortHeader = ({ label, sortField, minW }: { label: string; sortField: SortKey; minW?: string }) => (
-    <th className={`px-5 py-3 ${minW || ""}`}>
+  const SortHeader = ({ label, sortField }: { label: string; sortField: SortKey }) => (
+    <th className="px-6 py-3 text-start">
       <button
         onClick={() => toggleSort(sortField)}
-        className="inline-flex items-center gap-1 text-2sm font-semibold text-muted-foreground hover:text-foreground"
+        className="inline-flex items-center gap-1 text-2xs font-medium uppercase tracking-wider text-muted-foreground hover:text-foreground"
       >
         {label}
         <svg className={`h-3 w-3 transition-transform ${sortKey === sortField ? "text-foreground" : "text-muted-foreground/40"} ${sortKey === sortField && sortDir === "desc" ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
@@ -173,12 +167,15 @@ export default function SourcesTable({ sources, onEdit, onDelete, onSync }: Sour
 
   return (
     <div className="rounded-xl border border-border bg-card">
-      {/* Card Header — count + filters */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
-        <h3 className="text-sm font-medium text-foreground">
-          Showing {filtered.length} of {sources.length} sources
-        </h3>
-        <div className="flex flex-wrap items-center gap-2.5">
+      {/* Card Header */}
+      <div className="flex items-center justify-between border-b border-border px-6 py-4">
+        <div>
+          <h2 className="text-sm font-semibold text-card-foreground">All Sources</h2>
+          <p className="mt-0.5 text-2xs text-muted-foreground">
+            Showing {filtered.length} of {sources.length} source{sources.length !== 1 ? "s" : ""}
+          </p>
+        </div>
+        <div className="flex items-center gap-2.5">
           <label className="relative">
             <svg className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
@@ -209,7 +206,7 @@ export default function SourcesTable({ sources, onEdit, onDelete, onSync }: Sour
         <table className="w-full text-start">
           <thead>
             <tr className="border-b border-border">
-              <th className="w-[52px] px-5 py-3 text-center">
+              <th className="w-[52px] px-6 py-3 text-center">
                 <input
                   type="checkbox"
                   checked={allSelected}
@@ -217,22 +214,22 @@ export default function SourcesTable({ sources, onEdit, onDelete, onSync }: Sour
                   className="h-4 w-4 rounded border-border text-primary focus:ring-primary"
                 />
               </th>
-              <SortHeader label="Name" sortField="name" minW="min-w-[220px]" />
-              <SortHeader label="Type" sortField="type" minW="min-w-[120px]" />
-              <SortHeader label="Status" sortField="status" minW="min-w-[130px]" />
-              <SortHeader label="Documents" sortField="documentCount" minW="min-w-[120px]" />
-              <SortHeader label="Last Sync" sortField="lastSync" minW="min-w-[150px]" />
+              <SortHeader label="Name" sortField="name" />
+              <SortHeader label="Type" sortField="type" />
+              <SortHeader label="Status" sortField="status" />
+              <SortHeader label="Documents" sortField="documentCount" />
+              <SortHeader label="Last Sync" sortField="lastSync" />
               <th className="w-[52px]" />
             </tr>
           </thead>
           <tbody>
             {filtered.map((source) => {
-              const typeInfo = TYPE_ICONS[source.type];
+              const typeInfo = sourceTypeMeta(source.type);
               const statusInfo = STATUS_CONFIG[source.status];
 
               return (
                 <tr key={source.id} className="border-b border-border last:border-b-0 transition-colors hover:bg-muted/50">
-                  <td className="px-5 py-3 text-center">
+                  <td className="px-6 py-3.5 text-center">
                     <input
                       type="checkbox"
                       checked={selected.has(source.id)}
@@ -240,37 +237,37 @@ export default function SourcesTable({ sources, onEdit, onDelete, onSync }: Sour
                       className="h-4 w-4 rounded border-border text-primary focus:ring-primary"
                     />
                   </td>
-                  <td className="px-5 py-3">
+                  <td className="px-6 py-3.5">
                     <div className="flex items-center gap-2.5">
-                      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-mono font-semibold ${typeInfo.bg}`}>
-                        {typeInfo.icon}
+                      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${typeInfo.tint}`}>
+                        {typeInfo.icon("h-[18px] w-[18px]")}
                       </span>
                       <div className="flex flex-col">
-                        <span className="text-sm font-medium text-foreground hover:text-primary cursor-pointer">
+                        <span className="text-2sm font-medium text-card-foreground">
                           {source.name}
                         </span>
-                        <span className="text-2sm text-muted-foreground">
-                          {TYPE_LABELS[source.type]} · {source.schedule}
+                        <span className="text-2xs text-muted-foreground">
+                          {typeInfo.label} · {source.schedule}
                         </span>
                       </div>
                     </div>
                   </td>
-                  <td className="px-5 py-3 text-sm text-foreground">
-                    {TYPE_LABELS[source.type]}
+                  <td className="px-6 py-3.5 text-2sm text-card-foreground">
+                    {typeInfo.label}
                   </td>
-                  <td className="px-5 py-3">
-                    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-2xs font-medium ${statusInfo.color}`}>
+                  <td className="px-6 py-3.5">
+                    <span className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-2xs font-medium ${statusInfo.color}`}>
                       <span className={`h-1.5 w-1.5 rounded-full ${DOT_COLORS[source.status]}`} />
                       {statusInfo.label}
                     </span>
                   </td>
-                  <td className="px-5 py-3 text-sm text-foreground">
+                  <td className="px-6 py-3.5 text-2sm text-card-foreground">
                     {source.documentCount.toLocaleString()}
                   </td>
-                  <td className="px-5 py-3 text-sm text-muted-foreground">
+                  <td className="px-6 py-3.5 text-2sm text-muted-foreground">
                     {source.lastSync}
                   </td>
-                  <td className="px-5 py-3 text-center">
+                  <td className="px-6 py-3.5 text-center">
                     <ActionMenu source={source} onEdit={onEdit} onDelete={onDelete} onSync={onSync} />
                   </td>
                 </tr>

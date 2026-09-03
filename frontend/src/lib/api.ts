@@ -47,6 +47,7 @@ export interface Source {
   documentCount: number;
   config?: SourceConfig;
   lastError?: string | null;
+  projectIds?: string[];
 }
 
 export interface DashboardStats {
@@ -141,6 +142,7 @@ export async function fetchSources(): Promise<Source[]> {
       documentCount: s.document_count || 0,
       config: s.config || {},
       lastError: s.last_error || null,
+      projectIds: s.project_ids || [],
     }));
   } catch {
     return [];
@@ -168,6 +170,7 @@ export async function createSource(body: { name: string; type: string; sync_sche
     documentCount: s.document_count || 0,
     config: s.config || {},
     lastError: s.last_error || null,
+    projectIds: s.project_ids || [],
   };
 }
 
@@ -189,6 +192,7 @@ export async function updateSource(id: string, body: { name?: string; sync_sched
     documentCount: s.document_count || 0,
     config: s.config || {},
     lastError: s.last_error || null,
+    projectIds: s.project_ids || [],
   };
 }
 
@@ -305,6 +309,7 @@ export async function fetchProjectSources(projectId: string): Promise<Source[]> 
       documentCount: s.document_count || 0,
       config: s.config || {},
       lastError: s.last_error || null,
+      projectIds: s.project_ids || [],
     }));
   } catch {
     return [];

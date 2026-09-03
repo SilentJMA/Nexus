@@ -57,6 +57,14 @@ async def _document_count(db: AsyncSession, source_id: UUID) -> int:
     return total
 
 
+async def _source_project_ids(db: AsyncSession, source_id: UUID) -> list[str]:
+    """Return project IDs linked to a source."""
+    result = await db.execute(
+        select(ProjectSource.project_id).where(ProjectSource.source_id == source_id)
+    )
+    return [str(r) for r in result.scalars().all()]
+
+
 async def _total_documents(db: AsyncSession) -> int:
     """Count all documents across all embedding tables."""
     total = 0
@@ -132,6 +140,7 @@ class SourceResponse(BaseModel):
     last_sync_at: str | None
     last_error: str | None
     document_count: int
+    project_ids: list[str] = Field(default_factory=list)
 
     model_config = {"from_attributes": True}
 
@@ -654,6 +663,7 @@ async def list_sources(
     responses = []
     for s in sources:
         doc_count = await _document_count(db, s.id)
+        pids = await _source_project_ids(db, s.id)
         responses.append(SourceResponse(
             id=str(s.id),
             name=s.name,
@@ -664,6 +674,7 @@ async def list_sources(
             last_sync_at=s.last_sync_at.isoformat() if s.last_sync_at else None,
             last_error=s.last_error,
             document_count=doc_count,
+            project_ids=pids,
         ))
     return responses
 
@@ -696,6 +707,7 @@ async def create_source(
         last_sync_at=None,
         last_error=None,
         document_count=0,
+        project_ids=[],
     )
 
 
@@ -722,6 +734,7 @@ async def update_source(
     await db.commit()
     await db.refresh(source)
     doc_count = await _document_count(db, source.id)
+    pids = await _source_project_ids(db, source.id)
     return SourceResponse(
         id=str(source.id),
         name=source.name,
@@ -732,6 +745,7 @@ async def update_source(
         last_sync_at=source.last_sync_at.isoformat() if source.last_sync_at else None,
         last_error=source.last_error,
         document_count=doc_count,
+        project_ids=pids,
     )
 
 
@@ -1007,6 +1021,7 @@ async def list_project_sources(
     responses = []
     for s in sources:
         doc_count = await _document_count(db, s.id)
+        pids = await _source_project_ids(db, s.id)
         responses.append(SourceResponse(
             id=str(s.id),
             name=s.name,
@@ -1017,6 +1032,7 @@ async def list_project_sources(
             last_sync_at=s.last_sync_at.isoformat() if s.last_sync_at else None,
             last_error=s.last_error,
             document_count=doc_count,
+            project_ids=pids,
         ))
     return responses
 

@@ -17,9 +17,9 @@ import {
 } from "@/lib/api";
 
 const ROLES: { id: string; label: string; desc: string }[] = [
-  { id: "admin", label: "Admin", desc: "Full access — settings, users, all sources" },
+  { id: "admin", label: "Admin", desc: "Full access: settings, users, all sources" },
   { id: "member", label: "Member", desc: "Query, create sources and projects" },
-  { id: "viewer", label: "Viewer", desc: "Read-only — query the knowledge base" },
+  { id: "viewer", label: "Viewer", desc: "Read-only: query the knowledge base" },
 ];
 
 const ROLE_BADGE: Record<string, string> = {
@@ -319,8 +319,8 @@ export default function AdminUsersPage() {
                           {ROLES.find((r) => r.id === inv.role)?.label || inv.role}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-muted-foreground">{inv.invited_by_name || "—"}</td>
-                      <td className="px-4 py-3 text-muted-foreground">{inv.expires_at ? new Date(inv.expires_at).toLocaleDateString() : "—"}</td>
+                      <td className="px-4 py-3 text-muted-foreground">{inv.invited_by_name || "None"}</td>
+                      <td className="px-4 py-3 text-muted-foreground">{inv.expires_at ? new Date(inv.expires_at).toLocaleDateString() : "No expiry"}</td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
@@ -439,7 +439,7 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
         <div>
           <label className="mb-1 block text-2xs font-medium text-muted-foreground">Role</label>
           <select className="form-input" value={role} onChange={(e) => setRole(e.target.value)}>
-            {ROLES.map((r) => <option key={r.id} value={r.id}>{r.label} — {r.desc}</option>)}
+            {ROLES.map((r) => <option key={r.id} value={r.id}>{r.label}: {r.desc}</option>)}
           </select>
         </div>
       </div>
@@ -492,9 +492,9 @@ function EditUserModal({ user, isLastAdmin, onClose, onSaved }: { user: ManagedU
         <div>
           <label className="mb-1 block text-2xs font-medium text-muted-foreground">Role</label>
           <select className="form-input" value={role} onChange={(e) => setRole(e.target.value as ManagedUser["role"])} disabled={isLastAdmin}>
-            {ROLES.map((r) => <option key={r.id} value={r.id}>{r.label} — {r.desc}</option>)}
+            {ROLES.map((r) => <option key={r.id} value={r.id}>{r.label}: {r.desc}</option>)}
           </select>
-          {isLastAdmin && <p className="mt-1 text-2xs text-muted-foreground">This is the last admin — their role can&apos;t be changed.</p>}
+          {isLastAdmin && <p className="mt-1 text-2xs text-muted-foreground">This is the last admin; their role can&apos;t be changed.</p>}
         </div>
       </div>
       {err && <p className="mt-3 text-2xs text-destructive">{err}</p>}
@@ -559,7 +559,7 @@ function InviteModal({ onClose, onInvited }: { onClose: () => void; onInvited: (
 
   if (done) {
     return (
-      <Modal title="Invitations sent" subtitle="Share each link with the person you invited — it provisions their account when they open it." onClose={onClose}>
+      <Modal title="Invitations sent" subtitle="Share each link with the person you invited; it provisions their account when they open it." onClose={onClose}>
         <div className="mt-4 space-y-2">
           {done.map((inv) => (
             <div key={inv.id} className="rounded-lg border border-border p-3">

@@ -27,12 +27,31 @@ The following files were used as context for generating this wiki page:
 | Python | 3.12+ | Backend development |
 | Make | Any | Task runner |
 
-### Quick Start
+### Container Quick Start (one command)
+
+For a full containerised stack, `setup.sh` takes a fresh clone all the way to a
+running, migrated instance. It is idempotent and non-interactive, so a human or an
+agent can run it unattended. See [[Configuration and Deployment|09_configuration.md]]
+and the top-level `DEPLOYMENT.md` for details.
+
+```bash
+git clone https://github.com/SilentJMA/DieKG.git
+cd DieKG/cerebras-knowledge
+
+./setup.sh --seed        # create config, generate secrets, build, start, migrate, seed
+open http://localhost:3000
+```
+
+Database migrations run automatically each time the backend container boots
+(`backend/entrypoint.sh` runs `alembic upgrade head` before uvicorn), so there is
+no separate migrate step for the containerised stack.
+
+### Quick Start (local hot-reload dev)
 
 ```bash
 # Clone the repository
 git clone https://github.com/SilentJMA/DieKG.git
-cd DieKG
+cd DieKG/cerebras-knowledge
 
 # Copy configuration templates
 cp .env.example .env
@@ -45,7 +64,7 @@ cp config.example.yaml config.yaml
 # Start infrastructure (PostgreSQL + Redis)
 make up
 
-# Run database migrations
+# Run database migrations (local dev only; containers migrate on boot)
 make migrate
 
 # Start backend with hot reload (port 8000)

@@ -11,6 +11,7 @@ import {
   syncSource,
   uploadFile,
   addSourceToProject,
+  removeSourceFromProject,
   testConnection,
   type Source,
   type Project,
@@ -25,6 +26,8 @@ export default function SourcesPage() {
   const [editTarget, setEditTarget] = useState<Source | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Source | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: "info" | "success" | "error" } | null>(null);
 
   const loadSources = useCallback(async () => {
@@ -35,6 +38,13 @@ export default function SourcesPage() {
   }, []);
 
   useEffect(() => { loadSources(); }, [loadSources]);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    const data = await fetchSources();
+    setSources(data);
+    setRefreshing(false);
+  };
 
   const showToast = (message: string, type: "info" | "success" | "error" = "info") => {
     setToast({ message, type });
@@ -56,11 +66,19 @@ export default function SourcesPage() {
     }
   };
 
-  const handleEdit = async (name: string, schedule: string, config: SourceConfig) => {
+  const handleEdit = async (name: string, schedule: string, config: SourceConfig, projectId?: string) => {
     if (!editTarget) return;
     setError(null);
     try {
       const updated = await updateSource(editTarget.id, { name, sync_schedule: schedule, config });
+      const oldProjectId = editTarget.projectIds?.[0];
+      if (oldProjectId && oldProjectId !== projectId) {
+        try { await removeSourceFromProject(oldProjectId, editTarget.id); } catch { /* best-effort */ }
+      }
+      if (projectId && projectId !== oldProjectId) {
+        try { await addSourceToProject(projectId, editTarget.id); } catch { /* best-effort */ }
+      }
+      updated.projectIds = projectId ? [projectId] : [];
       setSources((prev) => prev.map((s) => (s.id === editTarget.id ? updated : s)));
       setEditTarget(null);
       showToast(`Source "${name}" updated`, "success");
@@ -96,51 +114,107 @@ export default function SourcesPage() {
     }
   };
 
+  const activeCount = sources.filter(s => s.status === "healthy").length;
+  const errorCount = sources.filter(s => s.status === "error").length;
+  const syncingCount = sources.filter(s => s.status === "warning").length;
+
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-5 pb-1">
-        <div className="flex flex-col gap-2">
-          <h1 className="text-xl font-medium leading-none text-foreground">Data Sources</h1>
-          <div className="flex items-center gap-1.5 text-sm">
-            <span className="text-muted-foreground">Total Sources:</span>
-            <span className="font-medium text-foreground me-3">{sources.length}</span>
-            <span className="text-muted-foreground">Active:</span>
-            <span className="font-medium text-foreground">{sources.filter(s => s.status === "healthy").length}</span>
-          </div>
+    <div className="mx-auto max-w-6xl">
+      {/* Header */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">Data sources</h1>
+          <p className="text-2sm text-muted-foreground">Connect and manage the integrations that feed your knowledge base.</p>
         </div>
         <div className="flex items-center gap-2.5">
           <button
+            type="button"
+            onClick={handleRefresh}
+            disabled={loading || refreshing}
+            className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary disabled:opacity-50"
+          >
+            <svg className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182" />
+            </svg>
+            Refresh
+          </button>
+          <button
+            type="button"
             onClick={() => setShowAddModal(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-2sm font-medium text-primary-foreground hover:opacity-90"
+            className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
             </svg>
-            Add Source
+            Add source
           </button>
         </div>
       </div>
 
+      {/* Stat strip — click a tile to filter the table by status */}
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <StatTile
+          label="Total"
+          value={sources.length}
+          active={statusFilter === ""}
+          dot="bg-primary"
+          onClick={() => setStatusFilter("")}
+          loading={loading}
+        />
+        <StatTile
+          label="Active"
+          value={activeCount}
+          active={statusFilter === "healthy"}
+          dot="bg-emerald-500"
+          onClick={() => setStatusFilter((f) => (f === "healthy" ? "" : "healthy"))}
+          loading={loading}
+        />
+        <StatTile
+          label="Syncing"
+          value={syncingCount}
+          active={statusFilter === "warning"}
+          dot="bg-amber-500"
+          onClick={() => setStatusFilter((f) => (f === "warning" ? "" : "warning"))}
+          loading={loading}
+        />
+        <StatTile
+          label="Error"
+          value={errorCount}
+          active={statusFilter === "error"}
+          dot="bg-red-500"
+          onClick={() => setStatusFilter((f) => (f === "error" ? "" : "error"))}
+          loading={loading}
+        />
+      </div>
+
       {error && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-2sm text-destructive">
+        <div className="mb-6 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-2sm text-destructive">
           {error}
         </div>
       )}
 
       {loading ? (
-        <div className="rounded-xl border border-border bg-card px-5 py-12 text-center text-2sm text-muted-foreground">
-          Loading sources...
+        <div className="overflow-hidden rounded-xl border border-border bg-card">
+          <div className="flex items-center justify-between border-b border-border px-6 py-4">
+            <div className="h-8 w-40 animate-pulse rounded bg-secondary" />
+            <div className="h-9 w-56 animate-pulse rounded bg-secondary" />
+          </div>
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="border-b border-border px-6 py-4 last:border-0">
+              <div className="h-6 animate-pulse rounded bg-secondary" />
+            </div>
+          ))}
         </div>
       ) : sources.length === 0 ? (
-        <div className="rounded-xl border border-border bg-card px-5 py-12 text-center">
-          <svg className="mx-auto h-12 w-12 text-muted-foreground/30" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
+        <div className="rounded-xl border border-border bg-card px-5 py-16 text-center">
+          <svg className="mx-auto h-14 w-14 text-muted-foreground/20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
           </svg>
-          <p className="mt-4 text-sm font-medium text-foreground">No data sources yet</p>
-          <p className="mt-1 text-2sm text-muted-foreground">Connect a GitHub repo or add custom documents to get started.</p>
+          <p className="mt-4 text-sm font-semibold text-foreground">No data sources yet</p>
+          <p className="mt-1.5 text-2sm text-muted-foreground">Connect a GitHub repo, Slack workspace, or add custom documents to get started.</p>
           <button
             onClick={() => setShowAddModal(true)}
-            className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:opacity-90"
+            className="mt-5 inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-2sm font-medium text-primary-foreground hover:bg-primary/90"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
@@ -149,7 +223,14 @@ export default function SourcesPage() {
           </button>
         </div>
       ) : (
-        <SourcesTable sources={sources} onEdit={(source) => setEditTarget(source)} onDelete={(source) => setDeleteTarget(source)} onSync={handleSync} />
+        <SourcesTable
+          sources={sources}
+          onEdit={(source) => setEditTarget(source)}
+          onDelete={(source) => setDeleteTarget(source)}
+          onSync={handleSync}
+          statusFilter={statusFilter}
+          onStatusFilterChange={setStatusFilter}
+        />
       )}
 
       {showAddModal && (
@@ -165,7 +246,7 @@ export default function SourcesPage() {
           mode="edit"
           source={editTarget}
           onClose={() => { setEditTarget(null); setError(null); }}
-          onSubmit={(_name, _type, _schedule, _config) => handleEdit(_name, _schedule, _config)}
+          onSubmit={(_name, _type, _schedule, _config, _projectId) => handleEdit(_name, _schedule, _config, _projectId)}
         />
       )}
 
@@ -247,13 +328,13 @@ function SourceModal({
   const [type, setType] = useState<Source["type"]>(source?.type || "code");
   const [schedule, setSchedule] = useState(source?.schedule || "Every 1 hour");
   const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [selectedProjectId, setSelectedProjectId] = useState(
+    source?.projectIds?.[0] || ""
+  );
 
   useEffect(() => {
-    if (mode === "add") {
-      fetchProjects().then(setProjects);
-    }
-  }, [mode]);
+    fetchProjects().then(setProjects);
+  }, []);
 
   // GitHub config
   const [ghRepo, setGhRepo] = useState((source?.config?.repos || []).join(", ") || "");
@@ -381,7 +462,7 @@ function SourceModal({
           </div>
 
           {/* Project */}
-          {mode === "add" && projects.length > 0 && (
+          {projects.length > 0 && (
             <div>
               <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
                 Assign to Project
@@ -783,6 +864,44 @@ function TypeCard({
       {icon}
       <span className="text-2sm font-medium">{title}</span>
       <span className="text-2xs opacity-70">{desc}</span>
+    </button>
+  );
+}
+
+function StatTile({
+  label,
+  value,
+  active,
+  dot,
+  onClick,
+  loading,
+}: {
+  label: string;
+  value: number;
+  active: boolean;
+  dot: string;
+  onClick: () => void;
+  loading: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={loading}
+      aria-pressed={active}
+      className={`flex flex-col gap-1 rounded-xl border bg-card p-4 text-left transition-colors disabled:cursor-default ${
+        active ? "border-primary ring-1 ring-primary" : "border-border hover:border-muted-foreground/30 hover:bg-secondary/40"
+      }`}
+    >
+      <span className="flex items-center gap-1.5 text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+        <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
+        {label}
+      </span>
+      {loading ? (
+        <span className="mt-0.5 h-7 w-10 animate-pulse rounded bg-secondary" />
+      ) : (
+        <span className="text-2xl font-semibold tracking-tight text-card-foreground">{value}</span>
+      )}
     </button>
   );
 }

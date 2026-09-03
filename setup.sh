@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# Nexus one-command setup.
+#
+# Brings a fresh clone from zero to a running stack. Idempotent and
+# non-interactive by design, so a human or an agent can run it unattended:
+#
+#   ./setup.sh                 # create config, generate secrets, build & start
+#   ./setup.sh --seed          # ...and load showcase demo data
+#   ./setup.sh --no-build      # start without rebuilding images
+#   ./setup.sh --help
+#
+# Re-running is safe: existing config and secrets are preserved, and
+# `docker compose up` / migrations are no-ops when already current.
+# ---------------------------------------------------------------------------
+set -euo pipefail
+cd "$(dirname "$0")"
+
+SEED=0
+BUILD=1
+
+for arg in "$@"; do
+  case "$arg" in
+    --seed) SEED=1 ;;
+    --no-build) BUILD=0 ;;
+    -h|--help)
+      sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *) echo "Unknown option: $arg (try --help)" >&2; exit 1 ;;
+  esac
+done
+
+log()  { printf '\033[1;36m[setup]\033[0m %s\n' "$1"; }
+warn() { printf '\033[1;33m[setup]\033[0m %s\n' "$1"; }
+
+# --- Preflight -------------------------------------------------------------
+if ! command -v docker >/dev/null 2>&1; then
+  echo "Docker is required but was not found on PATH. Install Docker Desktop or Docker Engine first." >&2
+  exit 1
+fi
+if ! docker compose version >/dev/null 2>&1; then
+  echo "The 'docker compose' plugin is required (Docker Compose v2)." >&2
+  exit 1
+fi
+
+# Prefer openssl for secret generation; fall back to python3.
+gen_fernet_key() {
+  if command -v openssl >/dev/null 2>&1; then
+    # Fernet keys are url-safe base64 of 32 random bytes.
+    openssl rand -base64 32 | tr '+/' '-_'
+  else
+    python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+  fi
+}
+gen_hex_secret() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 32
+  else
+    python3 -c "import secrets; print(secrets.token_hex(32))"
+  fi
+}
+
+# Set KEY=VALUE in .env, replacing an existing (possibly empty) assignment.
+# Portable across GNU and BSD sed.
+set_env_var() {
+  local key="$1" value="$2" tmp
+  tmp="$(mktemp)"
+  # Escape characters that are special on the sed replacement side.
+  local esc
+  esc=$(printf '%s' "$value" | sed -e 's/[&/\]/\\&/g')
+  if grep -q "^${key}=" .env; then
+    sed "s/^${key}=.*/${key}=${esc}/" .env > "$tmp" && mv "$tmp" .env
+  else
+    cat .env > "$tmp" && printf '%s=%s\n' "$key" "$value" >> "$tmp" && mv "$tmp" .env
+  fi
+}
+
+env_value() { grep "^$1=" .env | head -1 | cut -d= -f2- || true; }
+
+# --- 1. Config files -------------------------------------------------------
+if [ ! -f .env ]; then
+  cp .env.example .env
+  log "Created .env from .env.example"
+else
+  log ".env already exists; leaving it untouched"
+fi
+
+if [ ! -f config.yaml ]; then
+  cp config.example.yaml config.yaml
+  log "Created config.yaml from config.example.yaml"
+else
+  log "config.yaml already exists; leaving it untouched"
+fi
+
+# --- 2. Secrets ------------------------------------------------------------
+# Generate secrets only when missing or still the placeholder value.
+current_session="$(env_value SESSION_SECRET)"
+case "$current_session" in
+  ""|changeme_session_secret)
+    set_env_var SESSION_SECRET "$(gen_hex_secret)"
+    log "Generated SESSION_SECRET"
+    ;;
+  *) log "SESSION_SECRET already set" ;;
+esac
+
+current_enc="$(env_value ENCRYPTION_KEY)"
+if [ -z "$current_enc" ]; then
+  set_env_var ENCRYPTION_KEY "$(gen_fernet_key)"
+  log "Generated ENCRYPTION_KEY (Fernet)"
+else
+  log "ENCRYPTION_KEY already set"
+fi
+
+# --- 3. Build & start ------------------------------------------------------
+if [ "$BUILD" -eq 1 ]; then
+  log "Building images..."
+  docker compose build
+fi
+
+log "Starting services (Postgres, Redis, backend, frontend)..."
+docker compose up -d
+
+# --- 4. Wait for backend health -------------------------------------------
+BACKEND_PORT="$(env_value BACKEND_PORT)"; BACKEND_PORT="${BACKEND_PORT:-8000}"
+FRONTEND_PORT="$(env_value FRONTEND_PORT)"; FRONTEND_PORT="${FRONTEND_PORT:-3000}"
+
+log "Waiting for the backend to become healthy (migrations run on boot)..."
+ok=0
+for _ in $(seq 1 60); do
+  if curl -fsS "http://localhost:${BACKEND_PORT}/health" >/dev/null 2>&1; then
+    ok=1; break
+  fi
+  sleep 2
+done
+if [ "$ok" -ne 1 ]; then
+  warn "Backend did not report healthy in time. Check logs with: docker compose logs -f backend"
+  exit 1
+fi
+log "Backend is healthy."
+
+# --- 5. Optional demo data -------------------------------------------------
+if [ "$SEED" -eq 1 ]; then
+  log "Seeding showcase demo data..."
+  docker compose exec -T backend python -m scripts.seed_showcase_data
+  log "Demo data loaded."
+fi
+
+# --- 6. Done ---------------------------------------------------------------
+cat <<EOF
+
+  Nexus is up.
+
+    Frontend  ->  http://localhost:${FRONTEND_PORT}
+    Backend   ->  http://localhost:${BACKEND_PORT}
+    API docs  ->  http://localhost:${BACKEND_PORT}/docs
+
+  Next steps:
+    - Add your LLM provider key(s) to .env (ANTHROPIC_API_KEY / OPENAI_API_KEY / OPENROUTER_API_KEY)
+      and set provider routing in config.yaml, then: docker compose restart backend
+    - Load demo data anytime with: make seed  (or ./setup.sh --seed)
+    - Tail logs with: make logs
+
+EOF

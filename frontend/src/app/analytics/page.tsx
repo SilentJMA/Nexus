@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { fetchAnalytics, type AnalyticsData } from "@/lib/api";
+import { sourceTypeMeta } from "@/lib/sourceType";
 
 export default function AnalyticsPage() {
   const [data, setData] = useState<AnalyticsData | null>(null);
@@ -39,15 +40,15 @@ export default function AnalyticsPage() {
       <div className="grid gap-4 sm:grid-cols-3">
         <StatBox
           label="Total Queries"
-          value={loading ? "—" : (data?.total_queries ?? 0).toLocaleString()}
+          value={loading ? "…" : (data?.total_queries ?? 0).toLocaleString()}
         />
         <StatBox
           label="Unique Query Patterns"
-          value={loading ? "—" : (data?.top_queries?.length ?? 0).toLocaleString()}
+          value={loading ? "…" : (data?.top_queries?.length ?? 0).toLocaleString()}
         />
         <StatBox
           label="Data Sources"
-          value={loading ? "—" : (data?.source_usage?.length ?? 0).toLocaleString()}
+          value={loading ? "…" : (data?.source_usage?.length ?? 0).toLocaleString()}
         />
       </div>
 
@@ -65,7 +66,7 @@ export default function AnalyticsPage() {
             ) : (
               <div className="flex h-48 items-end gap-1">
                 {data.query_volume.map((d) => (
-                  <div key={d.date} className="group relative flex flex-1 flex-col items-center">
+                  <div key={d.date} className="group relative flex h-full flex-1 flex-col items-center justify-end">
                     <div className="absolute -top-6 hidden rounded bg-foreground px-1.5 py-0.5 text-2xs text-background group-hover:block">
                       {d.count}
                     </div>
@@ -142,9 +143,15 @@ export default function AnalyticsPage() {
                     <tr key={i} className="transition-colors hover:bg-muted/50">
                       <td className="px-5 py-3 text-2sm font-medium text-card-foreground">{s.source_name}</td>
                       <td className="px-5 py-3">
-                        <span className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground capitalize">
-                          {s.source_type}
-                        </span>
+                        {(() => {
+                          const m = sourceTypeMeta(s.source_type);
+                          return (
+                            <span className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-2xs font-medium ${m.tint}`}>
+                              {m.icon("h-3.5 w-3.5")}
+                              {m.label}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="px-5 py-3 text-end text-2sm text-muted-foreground">
                         {s.document_count.toLocaleString()}

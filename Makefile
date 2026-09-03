@@ -1,4 +1,12 @@
-.PHONY: up down build logs db-shell migrate backend frontend dev lint test clean
+.PHONY: quickstart seed up down build logs db-shell migrate backend frontend dev lint test clean
+
+# One command from a fresh clone to a running, migrated, healthy stack.
+quickstart:
+	./setup.sh
+
+# Load showcase demo data into the running stack (sources, projects, docs, analytics).
+seed:
+	docker compose exec -T backend python -m scripts.seed_showcase_data
 
 up:
 	docker compose up -d
@@ -19,8 +27,10 @@ logs-frontend:
 	docker compose logs -f frontend
 
 db-shell:
-	docker compose exec postgres psql -U $${POSTGRES_USER:-ck_user} -d $${POSTGRES_DB:-cerebras_knowledge}
+	docker compose exec postgres psql -U $${POSTGRES_USER:-ck_user} -d $${POSTGRES_DB:-nexus}
 
+# Migrations run automatically when the backend container boots (see
+# backend/entrypoint.sh). This target is for local, non-Docker development.
 migrate:
 	cd backend && alembic upgrade head
 
@@ -36,12 +46,14 @@ frontend-dev:
 dev:
 	./dev.sh
 
+# Local (non-Docker) dev setup: install deps and scaffold config files.
+# For a full containerised stack, prefer `make quickstart`.
 setup:
 	cp -n .env.example .env || true
 	cp -n config.example.yaml config.yaml || true
 	cd frontend && npm install
 	cd backend && pip install -r requirements.txt
-	@echo "Setup complete. Edit .env and config.yaml, then run 'make up'"
+	@echo "Setup complete. Edit .env and config.yaml, then run 'make up' (or 'make dev')"
 
 clean:
 	docker compose down -v
