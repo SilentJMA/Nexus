@@ -121,9 +121,14 @@ class SearchPipeline:
         if self._config.context_expansion_chunks > 0:
             fused = await self._expand_context(fused)
         t_end = time.perf_counter()
+        cs = embed_cache.stats()
         logger.info(
-            "search timings: embed=%.2fs retrieve=%.2fs rerank=%.2fs expand=%.2fs total=%.2fs tools=%s results=%d",
-            t_embed - t0, t_retrieve - t_embed, t_rerank - t_retrieve, t_end - t_rerank, t_end - t0, active, len(fused),
+            "search timings: embed=%.2fs retrieve=%.2fs rerank=%.2fs expand=%.2fs total=%.2fs "
+            "tools=%s results=%d cache=embed %d/%d rerank %d/%d",
+            t_embed - t0, t_retrieve - t_embed, t_rerank - t_retrieve, t_end - t_rerank, t_end - t0,
+            active, len(fused),
+            cs["embed_hit"], cs["embed_hit"] + cs["embed_miss"],
+            cs["rerank_hit"], cs["rerank_hit"] + cs["rerank_miss"],
         )
 
         return fused
@@ -524,17 +529,28 @@ class SearchPipeline:
     # ------------------------------------------------------------------
 
     async def _rerank(self, query: str, rows: list[EvidenceRow]) -> list[EvidenceRow]:
-        provider = self._registry.get_rerank_provider()
-        documents = [row.content for row in rows]
-        ranked = await provider.rerank(query, documents)
-        reordered: list[EvidenceRow] = []
-        for item in ranked:
-            idx = item["index"]
-            if idx < len(rows):
-                row = rows[idx]
-                row.score = item["score"]
-                reordered.append(row)
-        return reordered
+        # Rerank scores are deterministic per (model, query, document): reuse cached
+        # scores and only ask the LLM about the documents we haven't scored yet. When
+        # every top-N document is cached (e.g. a repeated query) the LLM call is skipped.
+        model_id = self._registry.rerank_model_id()
+        keys = [embed_cache.rerank_key(model_id, query, r.content) for r in rows]
+        scores: list[float | None] = [await embed_cache.get_rerank_score(k) for k in keys]
+
+        miss_idx = [i for i, s in enumerate(scores) if s is None]
+        if miss_idx:
+            provider = self._registry.get_rerank_provider()
+            ranked = await provider.rerank(query, [rows[i].content for i in miss_idx])
+            for item in ranked:
+                j = item["index"]
+                if j < len(miss_idx):
+                    row_i = miss_idx[j]
+                    scores[row_i] = item["score"]
+                    await embed_cache.set_rerank_score(keys[row_i], item["score"])
+
+        for row, score in zip(rows, scores):
+            row.score = score if score is not None else 0.0
+        rows.sort(key=lambda r: r.score, reverse=True)
+        return rows
 
     # ------------------------------------------------------------------
     # Context expansion

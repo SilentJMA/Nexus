@@ -22,3 +22,14 @@ Decide:
   "TTFT < Y ms at p50").
 
 This gates 004, 005, 006, 007: none of them close without a before/after against this baseline.
+
+## Progress (partial)
+
+Landed the measurement **mechanism**:
+- Process-wide cache **hit/miss counters** (`cache.stats()` / `reset_stats()`) for embeddings and rerank.
+- The `search timings:` log line now carries `cache=embed h/total rerank h/total` alongside the existing
+  per-stage timings.
+
+Still open (needs your call): **per-capability prompt/completion token counts** (needs provider `usage`
+plumbing through `complete`/`embed`), whether to surface counters via `/api/analytics` or a counter
+table, and the **numeric targets** each optimization is judged against. Kept open until those are decided.
