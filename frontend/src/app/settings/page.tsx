@@ -116,8 +116,14 @@ interface SettingsForm {
   search: {
     rrf_k: number; rerank_top_n: number; rerank_enabled: boolean; rerank_timeout_s: number;
     max_results_per_source: number; context_expansion_chunks: number;
+    context_expansion_top_n: number;
+    synthesis_max_chars_per_item: number; synthesis_max_total_chars: number;
     retriever_weights: Record<string, number>;
     age_decay: Record<string, number>;
+    answer_cache: {
+      enabled: boolean; project_ids: string[]; similarity_threshold: number;
+      ttl_seconds: number; max_entries_per_scope: number;
+    };
   };
   auth: {
     oidc_provider: string; oidc_issuer: string; oidc_audience: string; oidc_jwks_url: string;
@@ -164,12 +170,22 @@ function toForm(s: AppSettings): SettingsForm {
       rerank_timeout_s: Number(q.rerank_timeout_s ?? 4),
       max_results_per_source: Number(q.max_results_per_source ?? 3),
       context_expansion_chunks: Number(q.context_expansion_chunks ?? 2),
+      context_expansion_top_n: Number(q.context_expansion_top_n ?? 10),
+      synthesis_max_chars_per_item: Number(q.synthesis_max_chars_per_item ?? 2000),
+      synthesis_max_total_chars: Number(q.synthesis_max_total_chars ?? 14000),
       retriever_weights: Object.fromEntries(RETRIEVERS.map((r) => [r.id, Number(q.retriever_weights?.[r.id] ?? 1)])),
       age_decay: {
         slack_half_life_days: Number(q.age_decay?.slack_half_life_days ?? 90),
         wiki_half_life_days: Number(q.age_decay?.wiki_half_life_days ?? 365),
         code_half_life_days: Number(q.age_decay?.code_half_life_days ?? 180),
         custom_half_life_days: Number(q.age_decay?.custom_half_life_days ?? 365),
+      },
+      answer_cache: {
+        enabled: q.answer_cache?.enabled ?? false,
+        project_ids: Array.isArray(q.answer_cache?.project_ids) ? q.answer_cache.project_ids.map(String) : [],
+        similarity_threshold: Number(q.answer_cache?.similarity_threshold ?? 0.97),
+        ttl_seconds: Number(q.answer_cache?.ttl_seconds ?? 3600),
+        max_entries_per_scope: Number(q.answer_cache?.max_entries_per_scope ?? 32),
       },
     },
     auth: {
@@ -379,9 +395,10 @@ export default function SettingsPage() {
 
       <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
         {/* Side nav */}
-        <nav className="flex gap-1 overflow-x-auto rounded-xl border border-border bg-card p-1.5 lg:flex-col lg:self-start">
+        <nav className="flex gap-1 overflow-x-auto rounded-xl border border-border bg-card p-1.5 lg:sticky lg:top-6 lg:flex-col lg:self-start">
           {TABS.map((tab) => {
             const active = activeTab === tab.id;
+            const dirty = tabIsDirty(tab.id);
             return (
               <button
                 key={tab.id}
@@ -394,7 +411,7 @@ export default function SettingsPage() {
                   <path strokeLinecap="round" strokeLinejoin="round" d={tab.icon} />
                 </svg>
                 <span className="flex-1">{tab.label}</span>
-                {tabIsDirty(tab.id) && <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-primary-foreground" : "bg-warning"}`} title="Unsaved changes" />}
+                {dirty && <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-primary-foreground" : "bg-warning"}`} title="Unsaved changes" />}
               </button>
             );
           })}
@@ -494,7 +511,7 @@ export default function SettingsPage() {
                                 </button>
                               </div>
                             </div>
-                            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+                            <div className="grid gap-4 lg:grid-cols-2">
                               <Labeled label="Provider">
                                 <select
                                   className="form-input"
@@ -642,6 +659,62 @@ ${Array.from(new Set(CAPABILITIES.map((c) => form.providers[c.id].provider)))
                         <NumberField label="Rerank top N" stacked value={form.search.rerank_top_n} min={1} max={50} onChange={(v) => update("search", { rerank_top_n: v })} />
                         <NumberField label="Rerank timeout (s)" stacked help="Falls back to fusion order if the model is slower than this." value={form.search.rerank_timeout_s} min={0.5} max={60} step={0.5} onChange={(v) => update("search", { rerank_timeout_s: v })} />
                       </div>
+                    )}
+                  </Card>
+
+                  <Card title="Answer context" description="How much evidence is expanded and how much of it is sent to the synthesis model. Trimming lowers cost and speeds up the first token; the UI always keeps the full source text.">
+                    <NumberField label="Expand top N hits" help="Neighbouring chunks are only merged into this many top hits (one batched query). Lower is faster." value={form.search.context_expansion_top_n} min={0} max={50} onChange={(v) => update("search", { context_expansion_top_n: v })} />
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <NumberField label="Max chars per evidence item" stacked help={`≈ ${Math.round(form.search.synthesis_max_chars_per_item / 4)} tokens each`} value={form.search.synthesis_max_chars_per_item} min={200} max={20000} step={100} onChange={(v) => update("search", { synthesis_max_chars_per_item: v })} />
+                      <NumberField label="Max chars total" stacked help={`≈ ${Math.round(form.search.synthesis_max_total_chars / 4)} tokens of evidence per answer`} value={form.search.synthesis_max_total_chars} min={1000} max={120000} step={500} onChange={(v) => update("search", { synthesis_max_total_chars: v })} />
+                    </div>
+                  </Card>
+
+                  <Card title="Answer cache" description="Return a stored answer for a near-identical question instead of re-running search and synthesis. Opt in per project — cached answers are dropped the moment a project's source finishes a sync, so they never go stale.">
+                    <Toggle label="Enable semantic answer cache" description="Off by default. Only first-turn questions whose every selected project is opted in are eligible." checked={form.search.answer_cache.enabled} onChange={(v) => update("search", { answer_cache: { ...form.search.answer_cache, enabled: v } })} />
+                    {form.search.answer_cache.enabled && (
+                      <>
+                        <Field label="Match threshold" help={`Two questions count as the same above this cosine similarity. ${form.search.answer_cache.similarity_threshold.toFixed(2)} — higher is stricter.`} stacked>
+                          <input
+                            type="range" min={0.9} max={1} step={0.005}
+                            value={form.search.answer_cache.similarity_threshold}
+                            onChange={(e) => update("search", { answer_cache: { ...form.search.answer_cache, similarity_threshold: Number(e.target.value) } })}
+                            className="w-full accent-[var(--primary)]"
+                          />
+                        </Field>
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <Field label="Time to live" stacked help="How long a cached answer can live before it expires.">
+                            <select className="form-input" value={form.search.answer_cache.ttl_seconds} onChange={(e) => update("search", { answer_cache: { ...form.search.answer_cache, ttl_seconds: Number(e.target.value) } })}>
+                              {[[300, "5 minutes"], [900, "15 minutes"], [1800, "30 minutes"], [3600, "1 hour"], [21600, "6 hours"], [86400, "1 day"]].map(([s, l]) => <option key={s} value={s}>{l}</option>)}
+                            </select>
+                          </Field>
+                          <NumberField label="Max cached answers per scope" stacked help="Oldest answers are evicted beyond this count." value={form.search.answer_cache.max_entries_per_scope} min={1} max={512} onChange={(v) => update("search", { answer_cache: { ...form.search.answer_cache, max_entries_per_scope: v } })} />
+                        </div>
+                        <Field label="Opted-in projects" help="Only questions scoped to these projects are cached. Leave empty to keep the cache effectively off." stacked>
+                          {projects.length === 0 ? (
+                            <p className="text-2xs text-muted-foreground">No projects yet.</p>
+                          ) : (
+                            <div className="flex flex-wrap gap-2">
+                              {projects.map((p) => {
+                                const on = form.search.answer_cache.project_ids.includes(p.id);
+                                return (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    onClick={() => update("search", { answer_cache: { ...form.search.answer_cache, project_ids: on ? form.search.answer_cache.project_ids.filter((x) => x !== p.id) : [...form.search.answer_cache.project_ids, p.id] } })}
+                                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-2xs font-medium transition-colors ${on ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}
+                                  >
+                                    {on && (
+                                      <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" /></svg>
+                                    )}
+                                    {p.name}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </Field>
+                      </>
                     )}
                   </Card>
 

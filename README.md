@@ -10,8 +10,9 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across six parallel r
 - **Pluggable LLM Providers** — Four capabilities (embed, distill, rerank, synthesize) independently routable to Anthropic, OpenAI, or local models (Ollama/vLLM) through YAML configuration
 - **Multi-Source Ingestion** — Built-in connectors for Slack (Socket Mode), GitHub, Confluence, Notion, and arbitrary URLs, plus a unified web ingestion pipeline that auto-routes to the best extraction engine (trafilatura for static HTML/feeds/sitemaps, crawl4ai for JS-heavy pages/PDFs/deep crawls)
 - **Conversational Chat** — Persisted conversation history with history-aware follow-ups, rename/delete, Markdown answers with clickable numbered citations, and search across one, several, or all projects at once
-- **Fast Retrieval** — Source-type-aware retriever planning (no LLM planning call), cached query embeddings, concurrent retrievers, and a bounded LLM rerank that falls back to fusion order — search phase typically < 1 s
-- **Self-service Settings** — Every config section (instance, providers, search, auth, server) editable in the UI and hot-reloaded, with live provider connection tests and an equivalent-YAML preview
+- **Fast Retrieval** — Source-type-aware retriever planning (no LLM planning call), concurrent retrievers, and a bounded LLM rerank that falls back to fusion order — search phase typically < 1 s
+- **Caching & Cost Control** — A shared Redis + in-process cache layer for the paid query path: query embeddings and LLM rerank scores are cached across requests, the synthesis prompt is structured as a cacheable prefix for provider prompt caching (Anthropic `cache_control`, OpenAI/OpenRouter automatic), and an opt-in per-project semantic answer cache returns a stored answer for near-identical questions. Per-query token usage and cache hit-rates are logged and exposed on `/api/analytics`
+- **Self-service Settings** — Every config section (instance, providers, search, auth, server) editable in the UI and hot-reloaded, with live provider connection tests and an equivalent-YAML preview. The Search tab tunes the full pipeline including context shaping and the opt-in answer cache (threshold, TTL, per-project opt-in)
 - **Operations Built In** — Derived notifications (sync failures, stale sources) with per-user preferences, analytics from the query log, retention purge, and a watchdog that resets syncs stuck in `running`
 - **Three Interfaces** — Web UI, CLI, and MCP server for integration with Claude Code, Cursor, or any MCP-compatible client
 - **Project Scoping** — Organize sources into projects with role-based access (admin/member/viewer) and per-project API keys
@@ -37,7 +38,7 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across six parallel r
 | Frontend | Next.js 15, Tailwind CSS v4, Inter font, TypeScript |
 | Backend | Python 3.12, FastAPI, SQLAlchemy 2.0 (async), Alembic |
 | Database | PostgreSQL 17 + pgvector (HNSW indexes) |
-| Cache | Redis 7 |
+| Cache | Redis 7 — rate limiting + query-path cache (embeddings, rerank scores, semantic answers), with a bounded in-process fallback |
 | Search | 6 retriever strategies → RRF fusion → LLM reranking |
 | Auth | OIDC (Google, Okta, Azure AD) + API key authentication |
 
@@ -134,13 +135,28 @@ search:
   rerank_top_n: 10
   rerank_timeout_s: 4.0         # fall back to fusion order if the model is slower
   max_results_per_source: 3
-  context_expansion_chunks: 2
+  context_expansion_chunks: 2      # neighbouring chunks merged into a hit for context
+  context_expansion_top_n: 10      # only expand the top-N hits (one batched query)
+  synthesis_max_chars_per_item: 2000  # cap each evidence item sent to the synthesizer
+  synthesis_max_total_chars: 14000    # cap the whole evidence block (UI keeps full text)
   age_decay:
     slack_half_life_days: 90    # Slack messages lose relevance faster
     wiki_half_life_days: 365    # Wiki pages stay relevant longer
     code_half_life_days: 180
     custom_half_life_days: 365
+  answer_cache:                  # opt-in semantic answer cache (default off)
+    enabled: false
+    project_ids: []              # only these projects are eligible
+    similarity_threshold: 0.97   # cosine similarity for a cache hit
+    ttl_seconds: 3600
+    max_entries_per_scope: 32
 ```
+
+The **answer cache** returns a stored answer for a near-identical first-turn query instead of
+re-running retrieval and synthesis. It is invalidated instantly when a project's source finishes a
+sync or its source links change, so a cached answer never outlives the corpus it was drawn from.
+Enable it per project only after checking answer quality — it trades staleness risk for latency and
+token savings, which is why it is off by default.
 
 ### Instance & Operations (`config.yaml`)
 
@@ -266,13 +282,15 @@ Key tables: `users` (with JSONB `preferences`), `projects`, `project_members`, `
 │   │   ├── connectors/     # Source connectors + web ingestion pipeline
 │   │   ├── models/         # SQLAlchemy models (users, projects, sources, embeddings)
 │   │   ├── providers/      # LLM provider abstraction (Anthropic, OpenAI, Ollama)
-│   │   └── search/         # Hybrid search pipeline (RRF fusion, reranking)
+│   │   ├── search/         # Hybrid search pipeline (RRF fusion, reranking)
+│   │   ├── cache.py        # Query-path cache: embeddings, rerank scores, answer cache
+│   │   └── synthesis_prompt.py  # Cacheable synthesis system prompt (stable prefix)
 │   ├── alembic/            # Database migrations
 │   ├── entrypoint.sh       # Runs migrations, then starts uvicorn (container boot)
 │   └── Dockerfile
 ├── frontend/
 │   ├── src/
-│   │   ├── app/            # Next.js pages (dashboard, sources, projects, query)
+│   │   ├── app/            # Next.js pages (dashboard, sources, projects, query, profile, settings, admin)
 │   │   ├── components/     # Sidebar, Header, StatsCard, SourcesTable, SearchBar
 │   │   └── lib/            # API client + types
 │   └── Dockerfile

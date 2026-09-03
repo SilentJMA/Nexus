@@ -1,6 +1,7 @@
 # Wiki Documentation Summary
 
 Generated: 2026-09-01 09:52:43
+Manually updated: 2026-09-04 — query-path caching layer (`app/cache.py`, `synthesis_prompt.py`), context shaping, opt-in answer cache, provider token accounting, the redesigned Profile page, and the reworked Settings page (context-shaping + answer-cache controls, editable via `/api/settings`).
 Repository: DieKG
 Commit: `c3d2cb0b4e388dc6c77952fac856a2dcc83ae083`
 

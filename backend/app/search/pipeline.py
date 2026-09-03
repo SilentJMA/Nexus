@@ -13,6 +13,7 @@ from typing import Any, Callable
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import cache as embed_cache
 from app.config import SearchConfig
 from app.providers.registry import ProviderRegistry
 
@@ -58,7 +59,6 @@ class SearchPipeline:
         self._registry = registry
         self._config = search_config or SearchConfig()
         self._session_factory = session_factory
-        self._embed_cache: dict[str, list[float]] = {}
 
     async def search(
         self,
@@ -77,13 +77,21 @@ class SearchPipeline:
 
         t0 = time.perf_counter()
         pids = project_ids or []
-        source_types = await self._available_source_types(pids)
+
+        # Embed once up front so concurrent retrievers share the vector. The embed
+        # call (external, ~100-300ms on a cache miss) is independent of the source-type
+        # lookup that drives planning, so overlap the two. If the caller pinned a tool
+        # list without any vector retriever we skip embedding entirely.
+        vector_tools = ("vector", "code", "thread_summary", "wiki_vector")
+        needs_embed = tools is None or not tools or any(n in vector_tools for n in tools)
+        if needs_embed:
+            source_types, _ = await asyncio.gather(
+                self._available_source_types(pids), self._embed_query(query)
+            )
+        else:
+            source_types = await self._available_source_types(pids)
         active = tools if tools else self._plan(source_types)
         active = [n for n in active if n in available_retrievers]
-
-        # Embed once up front so concurrent retrievers share the vector.
-        if any(n in ("vector", "code", "thread_summary", "wiki_vector") for n in active):
-            await self._embed_query(query)
         t_embed = time.perf_counter()
 
         async def run(name: str) -> tuple[str, list[EvidenceRow]]:
@@ -121,9 +129,14 @@ class SearchPipeline:
         if self._config.context_expansion_chunks > 0:
             fused = await self._expand_context(fused)
         t_end = time.perf_counter()
+        cs = embed_cache.stats()
         logger.info(
-            "search timings: embed=%.2fs retrieve=%.2fs rerank=%.2fs expand=%.2fs total=%.2fs tools=%s results=%d",
-            t_embed - t0, t_retrieve - t_embed, t_rerank - t_retrieve, t_end - t_rerank, t_end - t0, active, len(fused),
+            "search timings: embed=%.2fs retrieve=%.2fs rerank=%.2fs expand=%.2fs total=%.2fs "
+            "tools=%s results=%d cache=embed %d/%d rerank %d/%d",
+            t_embed - t0, t_retrieve - t_embed, t_rerank - t_retrieve, t_end - t_rerank, t_end - t0,
+            active, len(fused),
+            cs["embed_hit"], cs["embed_hit"] + cs["embed_miss"],
+            cs["rerank_hit"], cs["rerank_hit"] + cs["rerank_miss"],
         )
 
         return fused
@@ -156,14 +169,20 @@ class SearchPipeline:
     # Embedding helper
     # ------------------------------------------------------------------
 
+    async def embed_query(self, query: str) -> list[float]:
+        """Public access to the (cached) query embedding, e.g. for the answer cache."""
+        return await self._embed_query(query)
+
     async def _embed_query(self, query: str) -> list[float]:
-        cached = self._embed_cache.get(query)
+        key = embed_cache.embedding_key(self._registry.embed_model_id(), query)
+        cached = await embed_cache.get_embedding(key)
         if cached is not None:
             return cached
         provider = self._registry.get_embed_provider()
         embeddings = await provider.embed([query])
-        self._embed_cache[query] = embeddings[0]
-        return embeddings[0]
+        vec = embeddings[0]
+        await embed_cache.set_embedding(key, vec)
+        return vec
 
     # ------------------------------------------------------------------
     # Retrievers
@@ -522,70 +541,96 @@ class SearchPipeline:
     # ------------------------------------------------------------------
 
     async def _rerank(self, query: str, rows: list[EvidenceRow]) -> list[EvidenceRow]:
-        provider = self._registry.get_rerank_provider()
-        documents = [row.content for row in rows]
-        ranked = await provider.rerank(query, documents)
-        reordered: list[EvidenceRow] = []
-        for item in ranked:
-            idx = item["index"]
-            if idx < len(rows):
-                row = rows[idx]
-                row.score = item["score"]
-                reordered.append(row)
-        return reordered
+        # Rerank scores are deterministic per (model, query, document): reuse cached
+        # scores and only ask the LLM about the documents we haven't scored yet. When
+        # every top-N document is cached (e.g. a repeated query) the LLM call is skipped.
+        model_id = self._registry.rerank_model_id()
+        keys = [embed_cache.rerank_key(model_id, query, r.content) for r in rows]
+        scores: list[float | None] = [await embed_cache.get_rerank_score(k) for k in keys]
+
+        miss_idx = [i for i, s in enumerate(scores) if s is None]
+        if miss_idx:
+            provider = self._registry.get_rerank_provider()
+            ranked = await provider.rerank(query, [rows[i].content for i in miss_idx])
+            for item in ranked:
+                j = item["index"]
+                if j < len(miss_idx):
+                    row_i = miss_idx[j]
+                    scores[row_i] = item["score"]
+                    await embed_cache.set_rerank_score(keys[row_i], item["score"])
+
+        for row, score in zip(rows, scores):
+            row.score = score if score is not None else 0.0
+        rows.sort(key=lambda r: r.score, reverse=True)
+        return rows
 
     # ------------------------------------------------------------------
     # Context expansion
     # ------------------------------------------------------------------
 
     async def _expand_context(self, rows: list[EvidenceRow]) -> list[EvidenceRow]:
-        """Expand top results with neighboring chunks from the same document."""
+        """Expand the top results with neighbouring chunks from the same document.
+
+        Only the top ``context_expansion_top_n`` rows are expanded (the rest never reach
+        the synthesizer), and all neighbours are fetched in a **single** query instead of
+        one round-trip per row.
+        """
         n = self._config.context_expansion_chunks
         if n <= 0:
             return rows
 
-        expanded: list[EvidenceRow] = []
-        for row in rows:
+        top_n = self._config.context_expansion_top_n
+        head = rows[:top_n] if top_n > 0 else rows
+        tail = rows[top_n:] if top_n > 0 else []
+
+        # Work out, per row, which neighbour chunk indices we want.
+        wanted: dict[int, tuple[str, int, set[int]]] = {}
+        for i, row in enumerate(head):
             chunk_index = row.metadata.get("chunk_index")
             total_chunks = row.metadata.get("total_chunks")
             if chunk_index is None or total_chunks is None:
-                expanded.append(row)
                 continue
+            neighbours = {
+                chunk_index + off
+                for off in range(-n, n + 1)
+                if off != 0 and 0 <= chunk_index + off < total_chunks
+            }
+            if neighbours:
+                wanted[i] = (row.source_url, chunk_index, neighbours)
 
-            neighbor_indices = []
-            for offset in range(-n, n + 1):
-                idx = chunk_index + offset
-                if idx != chunk_index and 0 <= idx < total_chunks:
-                    neighbor_indices.append(idx)
+        if not wanted:
+            return rows
 
-            if not neighbor_indices:
-                expanded.append(row)
+        refs = sorted({ref for ref, _, _ in wanted.values()})
+        indices = sorted({idx for _, _, nb in wanted.values() for idx in nb})
+        try:
+            result = await self._db.execute(
+                text("""
+                    SELECT source_ref, content, metadata
+                    FROM embeddings_unified
+                    WHERE source_ref = ANY(:refs)
+                      AND (metadata->>'chunk_index')::int = ANY(:indices)
+                """),
+                {"refs": refs, "indices": indices},
+            )
+            fetched = result.fetchall()
+        except Exception:
+            logger.debug("Context expansion query failed", exc_info=True)
+            return rows
+
+        by_ref: dict[str, list[tuple[int, str]]] = {}
+        for rec in fetched:
+            ci = (rec.metadata or {}).get("chunk_index")
+            if ci is None:
                 continue
+            by_ref.setdefault(rec.source_ref, []).append((int(ci), rec.content))
 
-            try:
-                result = await self._db.execute(
-                    text("""
-                        SELECT content, metadata
-                        FROM embeddings_unified
-                        WHERE source_ref = :source_ref
-                          AND (metadata->>'chunk_index')::int = ANY(:indices)
-                        ORDER BY (metadata->>'chunk_index')::int
-                    """),
-                    {
-                        "source_ref": row.source_url,
-                        "indices": neighbor_indices,
-                    },
-                )
-                neighbors = result.fetchall()
+        for i, (ref, chunk_index, neighbours) in wanted.items():
+            chunks = sorted(c for c in by_ref.get(ref, []) if c[0] in neighbours)
+            if not chunks:
+                continue
+            before = [c for ci, c in chunks if ci < chunk_index]
+            after = [c for ci, c in chunks if ci > chunk_index]
+            head[i].content = "\n".join(before + [head[i].content] + after)
 
-                before = [n.content for n in neighbors if (n.metadata or {}).get("chunk_index", 999) < chunk_index]
-                after = [n.content for n in neighbors if (n.metadata or {}).get("chunk_index", -1) > chunk_index]
-
-                merged_content = "\n".join(before + [row.content] + after)
-                row.content = merged_content
-            except Exception:
-                logger.debug("Context expansion failed for %s", row.source_url)
-
-            expanded.append(row)
-
-        return expanded
+        return head + tail

@@ -127,6 +127,23 @@ Targets locally-hosted models via the Ollama HTTP API ([ollama.py:1-69](https://
 
 Ollama's `base_url` defaults to `http://localhost:11434`, configurable via `config.yaml` ([ollama.py:12-16](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/ollama.py#L12-L16)).
 
+### Prompt caching & token accounting
+
+The `complete()` streaming paths carry the query-path cost optimizations (see
+[Search Pipeline → Caching & Cost Control](04_search-pipeline.md#caching--cost-control)):
+
+- **Anthropic** sends the system prompt as a text block with a `cache_control: {"type": "ephemeral"}`
+  breakpoint, so the stable synthesis prefix is billed at the cached-read rate once it clears the
+  provider's ~1 k-token minimum. Usage is parsed from the `message_start` / `message_delta` events.
+- **OpenAI** requests `stream_options.include_usage` and reads `prompt_tokens_details.cached_tokens`;
+  its automatic prefix caching needs no marker.
+- **OpenRouter** (an `OpenAIProvider` subclass) wraps system messages in content parts carrying
+  `cache_control`, which it forwards to Anthropic-family models and ignores for auto-caching ones.
+- **LM Studio** opts out of `stream_options` (older local builds reject unknown fields).
+
+Each call funnels its usage into `cache.record_usage()`, which accumulates
+`tokens_input/output/cache_read/cache_write` and emits one `llm usage:` log line per LLM call.
+
 Sources: [anthropic.py:1-77](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/anthropic.py#L1-L77), [openai_provider.py:1-85](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/openai_provider.py#L1-L85), [ollama.py:1-69](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/ollama.py#L1-L69)
 <!-- END:AUTOGEN diekg_05_providers_implementations -->
 

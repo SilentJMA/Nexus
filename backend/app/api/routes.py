@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -18,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import yaml
 from pathlib import Path
 
+from app import cache as answer_cache
 from app.api.auth import get_current_user, require_role, _hash_key
 from app.api.ratelimit import check_rate_limit, check_token_budget, track_token_usage, get_usage_stats
 from app.models.schema import (
@@ -258,8 +260,68 @@ async def query(
     await db.commit()
     conversation_id = str(conversation.id)
 
+    async def _persist(answer_text: str, citations: list[dict[str, Any]]) -> None:
+        try:
+            db.add(ConversationMessage(
+                conversation_id=conversation.id,
+                role="assistant",
+                content=answer_text,
+                citations=citations,
+            ))
+            await db.execute(
+                update(Conversation)
+                .where(Conversation.id == conversation.id)
+                .values(updated_at=func.now())
+            )
+            await db.commit()
+        except Exception:
+            logger.exception("Failed to persist assistant message")
+
     async def _stream():
+        t_request = time.perf_counter()
         yield _sse_event("conversation", {"id": conversation_id, "title": conversation.title})
+
+        # Opt-in semantic answer cache (wayfinder ticket 007): only first-turn queries
+        # whose every project is opted in are eligible; follow-ups depend on history.
+        ac_cfg = request.app.state.settings.search.answer_cache
+        ac_scope: str | None = None
+        ac_vec: list[float] | None = None
+        if (
+            ac_cfg.enabled
+            and not history
+            and body.project_ids
+            and all(p in ac_cfg.project_ids for p in body.project_ids)
+        ):
+            try:
+                registry = request.app.state.provider_registry
+                ac_vec = await pipeline.embed_query(body.query)
+                ac_scope = await answer_cache.answer_scope_key(registry.embed_model_id(), body.project_ids)
+                hit = await answer_cache.find_answer(ac_scope, ac_vec, ac_cfg.similarity_threshold)
+            except Exception:
+                logger.debug("answer cache lookup failed", exc_info=True)
+                hit = None
+            if hit is not None:
+                cached_evidence = hit.get("citations") or []
+                yield _sse_event("status", {"stage": "cached", "similarity": round(hit["similarity"], 4)})
+                yield _sse_event("evidence", {"items": cached_evidence})
+                try:
+                    await _record_audit(
+                        db, user.id, "query", f"conversations/{conversation_id}",
+                        {"query": body.query, "project_ids": body.project_ids,
+                         "results": len(cached_evidence), "cached": True},
+                    )
+                    await db.commit()
+                except Exception:
+                    logger.exception("Failed to record query audit entry")
+                yield _sse_event("token", {"text": hit["answer"]})
+                yield _sse_event("done", {"cached": True})
+                logger.info(
+                    "synthesis timings: answer-cache hit similarity=%.4f total=%.2fs",
+                    hit["similarity"], time.perf_counter() - t_request,
+                )
+                await _persist(hit["answer"], cached_evidence)
+                return
+
         yield _sse_event("status", {"stage": "planning"})
 
         tools = body.tools
@@ -295,18 +357,26 @@ async def query(
         yield _sse_event("status", {"stage": "synthesizing"})
 
         answer_parts: list[str] = []
+        t_synth = time.perf_counter()
+        t_first: float | None = None
+        evidence_chars = 0
         try:
             synthesizer = request.app.state.provider_registry.get_synthesize_provider()
+            search_cfg = request.app.state.settings.search
 
             messages: list[dict[str, str]] = [{"role": "system", "content": SYNTHESIS_PROMPT}]
             for m in history:
                 messages.append({"role": m.role, "content": m.content})
 
             if evidence:
-                numbered = "\n\n".join(
-                    f"[{i + 1}] {e['source_name']} — {e['source_url']}\n{e['content']}"
-                    for i, e in enumerate(evidence)
+                # The LLM sees a size-capped view of the evidence; the UI and stored
+                # citations keep the full content.
+                numbered = _shape_evidence(
+                    evidence,
+                    per_item=search_cfg.synthesis_max_chars_per_item,
+                    total=search_cfg.synthesis_max_total_chars,
                 )
+                evidence_chars = len(numbered)
                 user_content = f"Evidence:\n{numbered}\n\nQuestion: {body.query}"
             else:
                 user_content = (
@@ -315,28 +385,38 @@ async def query(
             messages.append({"role": "user", "content": user_content})
 
             async for chunk in synthesizer.complete(messages):
+                if t_first is None:
+                    t_first = time.perf_counter()
                 answer_parts.append(chunk)
                 yield _sse_event("token", {"text": chunk})
 
             yield _sse_event("done", {})
+
+            if ac_scope is not None and ac_vec is not None and evidence and answer_parts:
+                try:
+                    await answer_cache.store_answer(
+                        ac_scope, ac_vec,
+                        query=body.query,
+                        answer="".join(answer_parts),
+                        citations=evidence,
+                        ttl=ac_cfg.ttl_seconds,
+                        max_entries=ac_cfg.max_entries_per_scope,
+                    )
+                except Exception:
+                    logger.debug("answer cache store failed", exc_info=True)
         except Exception as exc:
             yield _sse_event("error", {"message": str(exc)})
-
-        try:
-            db.add(ConversationMessage(
-                conversation_id=conversation.id,
-                role="assistant",
-                content="".join(answer_parts),
-                citations=evidence,
-            ))
-            await db.execute(
-                update(Conversation)
-                .where(Conversation.id == conversation.id)
-                .values(updated_at=func.now())
+        finally:
+            t_done = time.perf_counter()
+            logger.info(
+                "synthesis timings: ttft=%.2fs stream=%.2fs total=%.2fs evidence_items=%d evidence_chars=%d answer_chars=%d",
+                (t_first - t_synth) if t_first else -1.0,
+                t_done - t_synth,
+                t_done - t_request,
+                len(evidence), evidence_chars, sum(len(p) for p in answer_parts),
             )
-            await db.commit()
-        except Exception:
-            logger.exception("Failed to persist assistant message")
+
+        await _persist("".join(answer_parts), evidence)
 
     return StreamingResponse(
         _stream(),
@@ -349,21 +429,47 @@ def _sse_event(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
+def _clip(text_: str, limit: int) -> str:
+    """Cut ``text_`` to at most ``limit`` chars, preferring a whitespace boundary."""
+    if limit <= 0:
+        return ""
+    if len(text_) <= limit:
+        return text_
+    cut = text_.rfind(" ", int(limit * 0.6), limit)
+    if cut == -1:
+        cut = limit
+    return text_[:cut].rstrip() + " …"
+
+
+def _shape_evidence(evidence: list[dict[str, Any]], *, per_item: int, total: int) -> str:
+    """Render the numbered evidence block sent to the synthesizer within a size budget.
+
+    Each item is capped at ``per_item`` chars and the whole block at ``total`` chars.
+    Numbering matches the ``evidence`` list so citations stay valid; items that do not
+    fit are listed by header only so the model knows they exist but has no text for
+    them (and therefore cannot cite them for content).
+    """
+    parts: list[str] = []
+    used = 0
+    for i, e in enumerate(evidence):
+        header = f"[{i + 1}] {e['source_name']} — {e['source_url']}"
+        remaining = total - used - len(header) - 1
+        if remaining <= 0:
+            parts.append(f"{header}\n(omitted for length)")
+            continue
+        content = _clip(e["content"], min(per_item, remaining))
+        used += len(header) + 1 + len(content)
+        parts.append(f"{header}\n{content}")
+    return "\n\n".join(parts)
+
+
 logger = logging.getLogger(__name__)
 
 HISTORY_TURNS = 6
 
-SYNTHESIS_PROMPT = """You are Nexus, a friendly assistant for a company knowledge base.
-
-How to answer:
-- Lead with the direct answer in one or two sentences. Then add supporting detail only if useful.
-- Write in plain, conversational language. Prefer short paragraphs and bullet points over walls of text.
-- Use Markdown: **bold** for the key facts the user asked for, bullet lists for multiple items, and tables when comparing several values.
-- Cite evidence inline with numbered references like [1] or [2] matching the evidence list. Do not paste raw URLs or JSON into the answer.
-- Never wrap file names, identifiers, or URLs in underscores or asterisks — put them in `inline code` instead.
-- Use the conversation history to understand follow-up questions ("what about .at?" refers to the previous topic).
-- If the evidence does not answer the question, say so briefly and suggest what to try (rephrase, select more projects, or sync a source). Do not invent facts.
-"""
+# The synthesis system prompt lives in its own module: it is the cacheable stable
+# prefix of every synthesis request and must stay query-independent.
+from app.synthesis_prompt import SYNTHESIS_PROMPT  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -1057,6 +1163,7 @@ async def set_project_sources(
         db.add(ProjectSource(project_id=project_id, source_id=UUID(sid)))
 
     await db.commit()
+    await answer_cache.bump_project_generation([str(project_id)])
     return {"status": "ok", "source_count": len(body.source_ids)}
 
 
@@ -1079,6 +1186,7 @@ async def add_source_to_project(
 
     db.add(ProjectSource(project_id=project_id, source_id=source_id))
     await db.commit()
+    await answer_cache.bump_project_generation([str(project_id)])
     return {"status": "linked"}
 
 
@@ -1097,6 +1205,7 @@ async def remove_source_from_project(
         )
     )
     await db.commit()
+    await answer_cache.bump_project_generation([str(project_id)])
 
 
 @router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
@@ -1380,8 +1489,12 @@ async def get_settings(
             "rerank_timeout_s": settings.search.rerank_timeout_s,
             "max_results_per_source": settings.search.max_results_per_source,
             "context_expansion_chunks": settings.search.context_expansion_chunks,
+            "context_expansion_top_n": settings.search.context_expansion_top_n,
+            "synthesis_max_chars_per_item": settings.search.synthesis_max_chars_per_item,
+            "synthesis_max_total_chars": settings.search.synthesis_max_total_chars,
             "retriever_weights": weights,
             "age_decay": settings.search.age_decay.model_dump(),
+            "answer_cache": settings.search.answer_cache.model_dump(),
         },
         auth={
             "mode": "oidc" if auth.oidc_issuer else "api_key",
@@ -1476,7 +1589,10 @@ async def update_settings(
 
     if body.search:
         existing_search = raw.get("search", {}) or {}
-        for key in ("rrf_k", "rerank_top_n", "max_results_per_source", "context_expansion_chunks"):
+        for key in (
+            "rrf_k", "rerank_top_n", "max_results_per_source", "context_expansion_chunks",
+            "context_expansion_top_n", "synthesis_max_chars_per_item", "synthesis_max_total_chars",
+        ):
             if key in body.search:
                 existing_search[key] = int(body.search[key])
         if "rerank_enabled" in body.search:
@@ -1491,6 +1607,20 @@ async def update_settings(
             existing_decay = existing_search.get("age_decay", {}) or {}
             existing_decay.update({k: int(v) for k, v in (body.search["age_decay"] or {}).items()})
             existing_search["age_decay"] = existing_decay
+        if "answer_cache" in body.search:
+            ac_in = body.search["answer_cache"] or {}
+            ac = existing_search.get("answer_cache", {}) or {}
+            if "enabled" in ac_in:
+                ac["enabled"] = bool(ac_in["enabled"])
+            if "project_ids" in ac_in:
+                ac["project_ids"] = [str(p) for p in (ac_in["project_ids"] or [])]
+            if "similarity_threshold" in ac_in:
+                ac["similarity_threshold"] = min(1.0, max(0.5, float(ac_in["similarity_threshold"])))
+            if "ttl_seconds" in ac_in:
+                ac["ttl_seconds"] = max(60, int(ac_in["ttl_seconds"]))
+            if "max_entries_per_scope" in ac_in:
+                ac["max_entries_per_scope"] = max(1, int(ac_in["max_entries_per_scope"]))
+            existing_search["answer_cache"] = ac
         raw["search"] = existing_search
 
     if body.server:
@@ -2194,6 +2324,9 @@ async def get_analytics(
         "query_volume": volume_data,
         "top_queries": top_queries,
         "source_usage": source_usage,
+        # Process-wide counters since this worker started: cache hit/miss per layer
+        # (embedding, rerank, answer) and LLM token usage incl. provider-cached reads.
+        "cache": answer_cache.stats(),
     }
 
 

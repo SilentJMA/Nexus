@@ -151,6 +151,12 @@ PUT  /api/settings                   # any of app | server | providers | search 
 POST /api/settings/test-provider     # {capability, provider, model, api_key?, base_url?} → {ok, latency_ms, detail | error}
 ```
 
+The `search` section covers the full pipeline tuning: `rrf_k`, rerank settings, retriever weights,
+age decay, context shaping (`context_expansion_top_n`, `synthesis_max_chars_per_item`,
+`synthesis_max_total_chars`) and the opt-in `answer_cache` block (`enabled`, `project_ids`,
+`similarity_threshold`, `ttl_seconds`, `max_entries_per_scope`). PUT clamps each value server-side
+before writing it to `config.yaml`.
+
 ### Sync
 
 ```

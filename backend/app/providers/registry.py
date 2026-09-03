@@ -50,11 +50,19 @@ class ProviderRegistry:
     def get_embed_provider(self) -> LLMProvider:
         return self._get_or_create(self._config.embed)
 
+    def embed_model_id(self) -> str:
+        """Identity of the configured embed model, for namespacing cache keys."""
+        return f"{self._config.embed.provider}:{self._config.embed.model}"
+
     def get_distill_provider(self) -> LLMProvider:
         return self._get_or_create(self._config.distill)
 
     def get_rerank_provider(self) -> LLMProvider:
         return self._get_or_create(self._config.rerank)
+
+    def rerank_model_id(self) -> str:
+        """Identity of the configured rerank model, for namespacing cache keys."""
+        return f"{self._config.rerank.provider}:{self._config.rerank.model}"
 
     def get_synthesize_provider(self) -> LLMProvider:
         return self._get_or_create(self._config.synthesize)

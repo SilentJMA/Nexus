@@ -92,7 +92,16 @@ search:
   rerank_timeout_s: 4.0
   max_results_per_source: 3
   context_expansion_chunks: 2
+  context_expansion_top_n: 10          # only expand the top-N hits (one batched query)
+  synthesis_max_chars_per_item: 2000   # cap each evidence item sent to the synthesizer
+  synthesis_max_total_chars: 14000     # cap the whole evidence block (UI keeps full text)
   age_decay: { slack_half_life_days: 90, wiki_half_life_days: 365, code_half_life_days: 180, custom_half_life_days: 365 }
+  answer_cache:                        # opt-in semantic answer cache (default off)
+    enabled: false
+    project_ids: []                    # only these projects are eligible
+    similarity_threshold: 0.97         # cosine similarity for a cache hit
+    ttl_seconds: 3600
+    max_entries_per_scope: 32
 
 encryption:
   key: ${ENCRYPTION_KEY}
@@ -109,7 +118,8 @@ The configuration is validated via Pydantic models in `backend/app/config.py`:
 | `ProviderModelConfig` | `provider`, `model`, `api_key`, `base_url` | Per-capability provider settings |
 | `ProvidersConfig` | `embed`, `distill`, `rerank`, `synthesize` | All 4 capability mappings |
 | `AuthConfig` | `oidc_provider`, `oidc_client_id`, `oidc_client_secret`, `oidc_issuer`, `oidc_audience`, `oidc_jwks_url`, `default_role`, `allow_api_keys`, `require_project_scope`, `invite_expiry_days`, `invite_allowed_domains` | `auth.oidc.*` is flattened into these fields; unresolved `${VAR}` values become empty. `invite_*` control the invitation link TTL and email-domain allow-list, edited under Settings → Authentication → Invitations |
-| `SearchConfig` | `rrf_k`, `retriever_weights`, `rerank_enabled`, `rerank_top_n`, `rerank_timeout_s`, `max_results_per_source`, `context_expansion_chunks`, `age_decay` | Pipeline tuning |
+| `SearchConfig` | `rrf_k`, `retriever_weights`, `rerank_enabled`, `rerank_top_n`, `rerank_timeout_s`, `max_results_per_source`, `context_expansion_chunks`, `context_expansion_top_n`, `synthesis_max_chars_per_item`, `synthesis_max_total_chars`, `age_decay`, `answer_cache` | Pipeline tuning + context shaping |
+| `AnswerCacheConfig` | `enabled`, `project_ids`, `similarity_threshold`, `ttl_seconds`, `max_entries_per_scope` | Opt-in per-project semantic answer cache (default off) |
 | `DatabaseConfig` | `url`, `pool_size`, `max_overflow` | Database connection |
 | `ServerConfig` | `host`, `port`, `log_level`, `cors_origins` | Server binding |
 
