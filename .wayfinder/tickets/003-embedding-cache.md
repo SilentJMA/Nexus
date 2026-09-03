@@ -2,10 +2,24 @@
 id: "003"
 title: Query-embedding cache hardening
 type: grilling
-status: open
-assignee:
+status: closed
+assignee: kilwanitro
 blocked_by: ["002"]
 ---
+
+## Resolution
+
+Implemented — `SearchPipeline._embed_query` (`backend/app/search/pipeline.py`) now reads/writes the
+shared cache (002) instead of the unbounded per-instance `dict`, which is deleted.
+
+- Cross-request/cross-worker: the pipeline is rebuilt per request, so the old instance dict never hit
+  across queries; the shared LRU+Redis does.
+- Normalization + model namespacing handled by `cache.embedding_key` (002).
+- Query-side only for now; document-side embedding dedup during ingestion left as fog (not needed for
+  the response-path win).
+- **Verified**: unit checks on the cache (normalization, hit/miss, bounded eviction) and an
+  end-to-end pipeline check — two whitespace/case-equivalent queries trigger a single provider
+  `embed()` call.
 
 ## Question
 

@@ -50,6 +50,10 @@ class ProviderRegistry:
     def get_embed_provider(self) -> LLMProvider:
         return self._get_or_create(self._config.embed)
 
+    def embed_model_id(self) -> str:
+        """Identity of the configured embed model, for namespacing cache keys."""
+        return f"{self._config.embed.provider}:{self._config.embed.model}"
+
     def get_distill_provider(self) -> LLMProvider:
         return self._get_or_create(self._config.distill)
 

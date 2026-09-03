@@ -27,6 +27,10 @@ implementation — this map produces decisions, not the code.
 
 <!-- one line per closed ticket -->
 
+- [Cache substrate & key scheme](tickets/002-cache-substrate.md) — **implemented** (`app/cache.py`): Redis
+  when reachable + bounded in-process LRU fallback; key `emb:{sha256(model_id ∥ normalized_query)}`; 24h TTL; global scope.
+- [Query-embedding cache hardening](tickets/003-embedding-cache.md) — **implemented**: `_embed_query` now
+  uses the shared cache; unbounded per-instance dict deleted. Verified: 2 equivalent queries → 1 embed call.
 - [Provider prompt-caching semantics](tickets/R01-provider-prompt-caching-semantics.md) — Anthropic needs
   explicit `cache_control` breakpoints (reads 0.1×, ~1k-token min); OpenAI caches automatically on exact
   prefix (~1k tokens); OpenRouter passes both through. → 005: one prompt order (stable prefix first),

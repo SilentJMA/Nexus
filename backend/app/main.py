@@ -42,6 +42,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.session_factory = session_factory
     app.state.provider_registry = registry
 
+    # Shared sub-computation cache (query embeddings). Reuses the same Redis as
+    # rate limiting when configured; falls back to a bounded in-process LRU.
+    from app import cache as embed_cache
+    embed_cache.configure(getattr(settings, "redis_url", None))
+
     # Search pipeline requires a session per request, but we keep a reference
     # to the factory so routes can create pipelines on demand
     app.state.search_pipeline_factory = lambda db: SearchPipeline(
@@ -72,6 +77,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await engine.dispose()
     from app.api.ratelimit import close_redis
     await close_redis()
+    from app import cache as embed_cache
+    await embed_cache.close()
 
 
 async def _retention_loop(app: FastAPI) -> None:

@@ -13,6 +13,7 @@ from typing import Any, Callable
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import cache as embed_cache
 from app.config import SearchConfig
 from app.providers.registry import ProviderRegistry
 
@@ -58,7 +59,6 @@ class SearchPipeline:
         self._registry = registry
         self._config = search_config or SearchConfig()
         self._session_factory = session_factory
-        self._embed_cache: dict[str, list[float]] = {}
 
     async def search(
         self,
@@ -157,13 +157,15 @@ class SearchPipeline:
     # ------------------------------------------------------------------
 
     async def _embed_query(self, query: str) -> list[float]:
-        cached = self._embed_cache.get(query)
+        key = embed_cache.embedding_key(self._registry.embed_model_id(), query)
+        cached = await embed_cache.get_embedding(key)
         if cached is not None:
             return cached
         provider = self._registry.get_embed_provider()
         embeddings = await provider.embed([query])
-        self._embed_cache[query] = embeddings[0]
-        return embeddings[0]
+        vec = embeddings[0]
+        await embed_cache.set_embedding(key, vec)
+        return vec
 
     # ------------------------------------------------------------------
     # Retrievers

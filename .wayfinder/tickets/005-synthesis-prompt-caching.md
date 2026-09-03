@@ -21,3 +21,13 @@ Decide:
 
 Depends on the facts from R01 (min cacheable size, TTL, price deltas, ordering rules). Judge the token
 $ saving against baseline (001).
+
+## Note (found while implementing 002/003)
+
+The synthesis prompt is already ordered correctly: `system = SYNTHESIS_PROMPT` (stable) → history →
+evidence+query (volatile) — `routes.py:301-315`. **But** the stable prefix (`SYNTHESIS_PROMPT`) is only
+~350 tokens, below R01's ~1,024-token provider minimum, so adding `cache_control` today caches nothing.
+The real decision this ticket must make is therefore: **is there enough legitimately-stable material to
+push the prefix over ~1k tokens** (richer system instructions, few-shot exemplars, a pinned
+glossary/style guide), and is that worth it — or does the cost win stay marginal and we lean on
+retrieval/context shaping (006) instead? Do not add breakpoints until that's settled.
