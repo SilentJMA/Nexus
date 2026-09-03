@@ -30,6 +30,11 @@ Landed the measurement **mechanism**:
 - The `search timings:` log line now carries `cache=embed h/total rerank h/total` alongside the existing
   per-stage timings.
 
-Still open (needs your call): **per-capability prompt/completion token counts** (needs provider `usage`
-plumbing through `complete`/`embed`), whether to surface counters via `/api/analytics` or a counter
-table, and the **numeric targets** each optimization is judged against. Kept open until those are decided.
+- (with 005) **Token counts** from the providers' usage blocks: `tokens_input / tokens_output /
+  tokens_cache_read / tokens_cache_write` accumulate in `cache.stats()`, and each LLM call logs one
+  `llm usage: provider=… model=… input=… cache_read=… cache_write=… output=…` line. Counts are per
+  provider+model (the log line), not per capability — rerank and synthesize on the same model are
+  summed in the counters.
+
+Still open (needs your call): whether to surface counters via `/api/analytics` or a counter table,
+and the **numeric targets** each optimization is judged against. Kept open until those are decided.

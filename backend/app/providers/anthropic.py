@@ -46,15 +46,27 @@ class AnthropicProvider:
             else:
                 api_messages.append({"role": msg["role"], "content": msg.get("content", "")})
 
+        model = kwargs.get("model", self.model)
         payload: dict[str, Any] = {
-            "model": kwargs.get("model", self.model),
+            "model": model,
             "messages": api_messages,
             "max_tokens": kwargs.get("max_tokens", 4096),
             "stream": True,
         }
         if system_parts:
-            payload["system"] = "\n\n".join(system_parts)
+            # The system prompt is the stable prefix of every request, so mark it as a
+            # prompt-cache breakpoint. Anthropic only honours it once the prefix reaches
+            # the model's minimum (~1k tokens) and silently ignores it below that, so
+            # this is safe for short prompts too (e.g. rerank).
+            payload["system"] = [
+                {
+                    "type": "text",
+                    "text": "\n\n".join(system_parts),
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ]
 
+        usage: dict[str, int] = {}
         async with self._client.stream("POST", "/v1/messages", json=payload) as response:
             response.raise_for_status()
             async for line in response.aiter_lines():
@@ -67,10 +79,27 @@ class AnthropicProvider:
                     event = json.loads(data)
                 except json.JSONDecodeError:
                     continue
-                if event.get("type") == "content_block_delta":
+                etype = event.get("type")
+                if etype == "content_block_delta":
                     delta = event.get("delta", {})
                     if text := delta.get("text", ""):
                         yield text
+                elif etype == "message_start":
+                    usage.update(event.get("message", {}).get("usage", {}) or {})
+                elif etype == "message_delta":
+                    usage.update(event.get("usage", {}) or {})
+
+        if usage:
+            from app import cache
+
+            cache.record_usage(
+                "anthropic",
+                model,
+                input_tokens=int(usage.get("input_tokens", 0) or 0),
+                output_tokens=int(usage.get("output_tokens", 0) or 0),
+                cache_read=int(usage.get("cache_read_input_tokens", 0) or 0),
+                cache_write=int(usage.get("cache_creation_input_tokens", 0) or 0),
+            )
 
     async def rerank(self, query: str, documents: list[str], **kwargs: Any) -> list[dict[str, Any]]:
         """Rerank documents by asking the model to score relevance."""

@@ -33,6 +33,10 @@ implementation — this map produces decisions, not the code.
   uses the shared cache; unbounded per-instance dict deleted. Verified: 2 equivalent queries → 1 embed call.
 - [Rerank cost & latency posture](tickets/004-rerank-cost-latency.md) — **implemented** score caching (option a):
   `_rerank` scores only uncached docs; a repeated query skips the LLM call entirely. (b/c/d deferred to a tuning pass.)
+- [Synthesis prompt caching on external providers](tickets/005-synthesis-prompt-caching.md) — **implemented**:
+  stable prefix grown to ~1.2k tokens (`app/synthesis_prompt.py`, few-shot exemplars + rules, strictly
+  query-independent); Anthropic/OpenRouter send it with a `cache_control` breakpoint, OpenAI caches it
+  automatically; every completion now records input/output/cache-read/cache-write tokens.
 - [Provider prompt-caching semantics](tickets/R01-provider-prompt-caching-semantics.md) — Anthropic needs
   explicit `cache_control` breakpoints (reads 0.1×, ~1k-token min); OpenAI caches automatically on exact
   prefix (~1k tokens); OpenRouter passes both through. → 005: one prompt order (stable prefix first),

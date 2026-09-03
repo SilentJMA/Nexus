@@ -42,13 +42,44 @@ _redis_tried = False
 _lru: "OrderedDict[str, list[float]]" = OrderedDict()
 _score_lru: "OrderedDict[str, float]" = OrderedDict()
 
-# Process-wide hit/miss counters — the baseline measurement hook (ticket 001).
-_stats = {"embed_hit": 0, "embed_miss": 0, "rerank_hit": 0, "rerank_miss": 0}
+# Process-wide counters — the baseline measurement hook (ticket 001).
+# ``tokens_*`` are accumulated by the providers from the usage blocks the paid
+# APIs return; ``tokens_cache_read`` is the prompt-caching win (ticket 005).
+_stats = {
+    "embed_hit": 0,
+    "embed_miss": 0,
+    "rerank_hit": 0,
+    "rerank_miss": 0,
+    "tokens_input": 0,
+    "tokens_output": 0,
+    "tokens_cache_read": 0,
+    "tokens_cache_write": 0,
+}
 
 
 def stats() -> dict[str, int]:
-    """Snapshot of cache hit/miss counters."""
+    """Snapshot of cache hit/miss and token counters."""
     return dict(_stats)
+
+
+def record_usage(
+    provider: str,
+    model: str,
+    *,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    cache_read: int = 0,
+    cache_write: int = 0,
+) -> None:
+    """Accumulate a completion's token usage and log it (one line per LLM call)."""
+    _stats["tokens_input"] += input_tokens
+    _stats["tokens_output"] += output_tokens
+    _stats["tokens_cache_read"] += cache_read
+    _stats["tokens_cache_write"] += cache_write
+    logger.info(
+        "llm usage: provider=%s model=%s input=%d cache_read=%d cache_write=%d output=%d",
+        provider, model, input_tokens, cache_read, cache_write, output_tokens,
+    )
 
 
 def reset_stats() -> None:

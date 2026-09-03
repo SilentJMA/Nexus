@@ -11,6 +11,12 @@ import httpx
 class OpenAIProvider:
     """LLM provider backed by the OpenAI API (or any compatible endpoint)."""
 
+    # Name used in usage logs / counters; subclasses override.
+    provider_name = "openai"
+    # Whether the endpoint accepts ``stream_options.include_usage`` (OpenAI and
+    # OpenRouter do; some local OpenAI-compatible servers reject unknown fields).
+    supports_stream_usage = True
+
     def __init__(self, model: str, api_key: str = "", base_url: str = "") -> None:
         self.model = model
         self.api_key = api_key
@@ -41,16 +47,21 @@ class OpenAIProvider:
 
     async def complete(self, messages: list[dict[str, Any]], **kwargs: Any) -> AsyncIterator[str]:
         """Stream a chat completion from the OpenAI API."""
+        model = kwargs.get("model", self.model)
         payload: dict[str, Any] = {
-            "model": kwargs.get("model", self.model),
-            "messages": messages,
+            "model": model,
+            "messages": self._prepare_messages(messages),
             "stream": True,
         }
         if max_tokens := kwargs.get("max_tokens"):
             payload["max_tokens"] = max_tokens
         if temperature := kwargs.get("temperature"):
             payload["temperature"] = temperature
+        if self.supports_stream_usage:
+            # Ask for the trailing usage chunk so cached-prefix tokens are measurable.
+            payload["stream_options"] = {"include_usage": True}
 
+        usage: dict[str, Any] = {}
         async with self._client.stream("POST", "/chat/completions", json=payload) as response:
             response.raise_for_status()
             async for line in response.aiter_lines():
@@ -63,11 +74,29 @@ class OpenAIProvider:
                     event = json.loads(data)
                 except json.JSONDecodeError:
                     continue
+                if event.get("usage"):
+                    usage = event["usage"]
                 choices = event.get("choices", [])
                 if choices:
                     delta = choices[0].get("delta", {})
                     if content := delta.get("content", ""):
                         yield content
+
+        if usage:
+            from app import cache
+
+            details = usage.get("prompt_tokens_details") or {}
+            cache.record_usage(
+                self.provider_name,
+                model,
+                input_tokens=int(usage.get("prompt_tokens", 0) or 0),
+                output_tokens=int(usage.get("completion_tokens", 0) or 0),
+                cache_read=int(details.get("cached_tokens", 0) or 0),
+            )
+
+    def _prepare_messages(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Hook for subclasses to reshape messages (e.g. add cache markers)."""
+        return messages
 
     async def rerank(self, query: str, documents: list[str], **kwargs: Any) -> list[dict[str, Any]]:
         """Rerank documents by asking the model to score relevance."""
