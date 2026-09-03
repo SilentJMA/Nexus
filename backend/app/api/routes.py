@@ -1489,8 +1489,12 @@ async def get_settings(
             "rerank_timeout_s": settings.search.rerank_timeout_s,
             "max_results_per_source": settings.search.max_results_per_source,
             "context_expansion_chunks": settings.search.context_expansion_chunks,
+            "context_expansion_top_n": settings.search.context_expansion_top_n,
+            "synthesis_max_chars_per_item": settings.search.synthesis_max_chars_per_item,
+            "synthesis_max_total_chars": settings.search.synthesis_max_total_chars,
             "retriever_weights": weights,
             "age_decay": settings.search.age_decay.model_dump(),
+            "answer_cache": settings.search.answer_cache.model_dump(),
         },
         auth={
             "mode": "oidc" if auth.oidc_issuer else "api_key",
@@ -1585,7 +1589,10 @@ async def update_settings(
 
     if body.search:
         existing_search = raw.get("search", {}) or {}
-        for key in ("rrf_k", "rerank_top_n", "max_results_per_source", "context_expansion_chunks"):
+        for key in (
+            "rrf_k", "rerank_top_n", "max_results_per_source", "context_expansion_chunks",
+            "context_expansion_top_n", "synthesis_max_chars_per_item", "synthesis_max_total_chars",
+        ):
             if key in body.search:
                 existing_search[key] = int(body.search[key])
         if "rerank_enabled" in body.search:
@@ -1600,6 +1607,20 @@ async def update_settings(
             existing_decay = existing_search.get("age_decay", {}) or {}
             existing_decay.update({k: int(v) for k, v in (body.search["age_decay"] or {}).items()})
             existing_search["age_decay"] = existing_decay
+        if "answer_cache" in body.search:
+            ac_in = body.search["answer_cache"] or {}
+            ac = existing_search.get("answer_cache", {}) or {}
+            if "enabled" in ac_in:
+                ac["enabled"] = bool(ac_in["enabled"])
+            if "project_ids" in ac_in:
+                ac["project_ids"] = [str(p) for p in (ac_in["project_ids"] or [])]
+            if "similarity_threshold" in ac_in:
+                ac["similarity_threshold"] = min(1.0, max(0.5, float(ac_in["similarity_threshold"])))
+            if "ttl_seconds" in ac_in:
+                ac["ttl_seconds"] = max(60, int(ac_in["ttl_seconds"]))
+            if "max_entries_per_scope" in ac_in:
+                ac["max_entries_per_scope"] = max(1, int(ac_in["max_entries_per_scope"]))
+            existing_search["answer_cache"] = ac
         raw["search"] = existing_search
 
     if body.server:
