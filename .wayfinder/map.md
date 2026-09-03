@@ -27,6 +27,14 @@ implementation — this map produces decisions, not the code.
 
 <!-- one line per closed ticket -->
 
+- [Baseline metrics & targets](tickets/001-baseline-metrics.md) — **closed**: per-stage timings, TTFT,
+  cache hit-rates per layer and LLM token usage (incl. provider-cached tokens) are logged per query and
+  exposed as a `cache` block on `GET /api/analytics`; numeric targets recorded (TTFT targets provisional
+  until a real trace is captured).
+- [Semantic answer caching (opt-in, per-project)](tickets/007-semantic-answer-cache.md) — **implemented,
+  default off**: `search.answer_cache` (enabled + project allow-list, cos ≥ 0.97, 1h TTL); first-turn,
+  scoped queries only; invalidated instantly via per-project generation counters bumped on sync
+  completion and on project-source link changes.
 - [Cache substrate & key scheme](tickets/002-cache-substrate.md) — **implemented** (`app/cache.py`): Redis
   when reachable + bounded in-process LRU fallback; key `emb:{sha256(model_id ∥ normalized_query)}`; 24h TTL; global scope.
 - [Query-embedding cache hardening](tickets/003-embedding-cache.md) — **implemented**: `_embed_query` now
@@ -46,13 +54,28 @@ implementation — this map produces decisions, not the code.
   prefix (~1k tokens); OpenRouter passes both through. → 005: one prompt order (stable prefix first),
   branch only to add Claude's breakpoint. Full table: `research/R01-findings.md`.
 
+## Status
+
+**All seven decision tickets are closed and implemented** on PR #53. The map has reached its
+destination: the caching architecture is locked (deterministic sub-computation caching for
+embeddings + rerank scores; cache-eligible synthesis prefix; opt-in semantic answer cache) and every
+piece is instrumented. What remains below is a *second-pass* frontier — only worth opening once a
+real trace against the 001 targets says where the residual cost is.
+
 ## Not yet specified
 
-- Cross-request **retrieval** caching (caching fused retrieval results for repeated/similar queries) —
-  shape depends on the cache substrate (002) and semantic-answer-cache (007) decisions.
-- **Multi-turn conversation** context growth — token shaping for long conversations (history is capped
-  at 6 turns but each stored assistant turn is unbounded); now specifiable since 006 landed, not yet ticketed.
-- **Per-capability model routing for cost** (e.g. a cheaper/faster model just for rerank) — surfaces after the rerank posture (004) is set.
+- **Capture the real baseline** — run ~20 representative queries twice against a configured external
+  provider and read `search timings:` / `synthesis timings:` / `llm usage:` to replace the provisional
+  TTFT targets in 001 and to decide whether any of the deferred tuning knobs below are worth it.
+- **Rerank tuning pass** (deferred from 004: lower `rerank_top_n`, local cross-encoder, tighter gating)
+  — only with baseline data.
+- Cross-request **retrieval** caching (fused retrieval results for repeated queries) — now largely
+  subsumed by the answer cache for opted-in projects; open only if non-opted-in projects show heavy
+  repeat traffic.
+- **Multi-turn conversation** context growth — history is capped at 6 turns but each stored assistant
+  turn is unbounded; specifiable now, not yet ticketed.
+- **Per-capability model routing for cost** (e.g. a cheaper/faster model just for rerank) — and a
+  per-capability token split in the counters to judge it.
 
 ## Out of scope
 

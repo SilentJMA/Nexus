@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import yaml
 from pathlib import Path
 
+from app import cache as answer_cache
 from app.api.auth import get_current_user, require_role, _hash_key
 from app.api.ratelimit import check_rate_limit, check_token_budget, track_token_usage, get_usage_stats
 from app.models.schema import (
@@ -259,9 +260,68 @@ async def query(
     await db.commit()
     conversation_id = str(conversation.id)
 
+    async def _persist(answer_text: str, citations: list[dict[str, Any]]) -> None:
+        try:
+            db.add(ConversationMessage(
+                conversation_id=conversation.id,
+                role="assistant",
+                content=answer_text,
+                citations=citations,
+            ))
+            await db.execute(
+                update(Conversation)
+                .where(Conversation.id == conversation.id)
+                .values(updated_at=func.now())
+            )
+            await db.commit()
+        except Exception:
+            logger.exception("Failed to persist assistant message")
+
     async def _stream():
         t_request = time.perf_counter()
         yield _sse_event("conversation", {"id": conversation_id, "title": conversation.title})
+
+        # Opt-in semantic answer cache (wayfinder ticket 007): only first-turn queries
+        # whose every project is opted in are eligible; follow-ups depend on history.
+        ac_cfg = request.app.state.settings.search.answer_cache
+        ac_scope: str | None = None
+        ac_vec: list[float] | None = None
+        if (
+            ac_cfg.enabled
+            and not history
+            and body.project_ids
+            and all(p in ac_cfg.project_ids for p in body.project_ids)
+        ):
+            try:
+                registry = request.app.state.provider_registry
+                ac_vec = await pipeline.embed_query(body.query)
+                ac_scope = await answer_cache.answer_scope_key(registry.embed_model_id(), body.project_ids)
+                hit = await answer_cache.find_answer(ac_scope, ac_vec, ac_cfg.similarity_threshold)
+            except Exception:
+                logger.debug("answer cache lookup failed", exc_info=True)
+                hit = None
+            if hit is not None:
+                cached_evidence = hit.get("citations") or []
+                yield _sse_event("status", {"stage": "cached", "similarity": round(hit["similarity"], 4)})
+                yield _sse_event("evidence", {"items": cached_evidence})
+                try:
+                    await _record_audit(
+                        db, user.id, "query", f"conversations/{conversation_id}",
+                        {"query": body.query, "project_ids": body.project_ids,
+                         "results": len(cached_evidence), "cached": True},
+                    )
+                    await db.commit()
+                except Exception:
+                    logger.exception("Failed to record query audit entry")
+                yield _sse_event("token", {"text": hit["answer"]})
+                yield _sse_event("done", {"cached": True})
+                logger.info(
+                    "synthesis timings: answer-cache hit similarity=%.4f total=%.2fs",
+                    hit["similarity"], time.perf_counter() - t_request,
+                )
+                await _persist(hit["answer"], cached_evidence)
+                return
+
         yield _sse_event("status", {"stage": "planning"})
 
         tools = body.tools
@@ -331,6 +391,19 @@ async def query(
                 yield _sse_event("token", {"text": chunk})
 
             yield _sse_event("done", {})
+
+            if ac_scope is not None and ac_vec is not None and evidence and answer_parts:
+                try:
+                    await answer_cache.store_answer(
+                        ac_scope, ac_vec,
+                        query=body.query,
+                        answer="".join(answer_parts),
+                        citations=evidence,
+                        ttl=ac_cfg.ttl_seconds,
+                        max_entries=ac_cfg.max_entries_per_scope,
+                    )
+                except Exception:
+                    logger.debug("answer cache store failed", exc_info=True)
         except Exception as exc:
             yield _sse_event("error", {"message": str(exc)})
         finally:
@@ -343,21 +416,7 @@ async def query(
                 len(evidence), evidence_chars, sum(len(p) for p in answer_parts),
             )
 
-        try:
-            db.add(ConversationMessage(
-                conversation_id=conversation.id,
-                role="assistant",
-                content="".join(answer_parts),
-                citations=evidence,
-            ))
-            await db.execute(
-                update(Conversation)
-                .where(Conversation.id == conversation.id)
-                .values(updated_at=func.now())
-            )
-            await db.commit()
-        except Exception:
-            logger.exception("Failed to persist assistant message")
+        await _persist("".join(answer_parts), evidence)
 
     return StreamingResponse(
         _stream(),
@@ -1104,6 +1163,7 @@ async def set_project_sources(
         db.add(ProjectSource(project_id=project_id, source_id=UUID(sid)))
 
     await db.commit()
+    await answer_cache.bump_project_generation([str(project_id)])
     return {"status": "ok", "source_count": len(body.source_ids)}
 
 
@@ -1126,6 +1186,7 @@ async def add_source_to_project(
 
     db.add(ProjectSource(project_id=project_id, source_id=source_id))
     await db.commit()
+    await answer_cache.bump_project_generation([str(project_id)])
     return {"status": "linked"}
 
 
@@ -1144,6 +1205,7 @@ async def remove_source_from_project(
         )
     )
     await db.commit()
+    await answer_cache.bump_project_generation([str(project_id)])
 
 
 @router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
@@ -2241,6 +2303,9 @@ async def get_analytics(
         "query_volume": volume_data,
         "top_queries": top_queries,
         "source_usage": source_usage,
+        # Process-wide counters since this worker started: cache hit/miss per layer
+        # (embedding, rerank, answer) and LLM token usage incl. provider-cached reads.
+        "cache": answer_cache.stats(),
     }
 
 

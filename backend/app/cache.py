@@ -50,6 +50,8 @@ _stats = {
     "embed_miss": 0,
     "rerank_hit": 0,
     "rerank_miss": 0,
+    "answer_hit": 0,
+    "answer_miss": 0,
     "tokens_input": 0,
     "tokens_output": 0,
     "tokens_cache_read": 0,
@@ -230,3 +232,146 @@ def _lru_clear() -> None:
     """Test helper — drop the in-process layers."""
     _lru.clear()
     _score_lru.clear()
+
+
+# ---------------------------------------------------------------------------
+# Semantic answer cache (ticket 007) — opt-in, per-project scope
+# ---------------------------------------------------------------------------
+#
+# Entries live under a *scope key* derived from the embedding model, the sorted
+# project ids in scope, and each project's **generation** counter. Finishing a
+# sync of any source linked to a project bumps that project's generation, which
+# silently orphans every answer cached under the old scope key — no scanning or
+# explicit deletes, and the orphans expire with their TTL. A stale answer can
+# therefore never outlive the sources it was drawn from.
+
+ANSWER_TTL_SECONDS = 3_600
+_ANSWER_LRU_MAX_SCOPES = 64
+_ANSWER_MIRROR_MAX_AGE = 30.0  # seconds before a locally mirrored scope is re-read from Redis
+
+_answer_lru: "OrderedDict[str, tuple[float, dict[str, dict]]]" = OrderedDict()
+_generations: dict[str, int] = {}  # process-local fallback when Redis is down
+
+
+async def project_generation(project_id: str) -> int:
+    r = await _get_redis()
+    if r is not None:
+        try:
+            v = await r.get(f"acgen:{project_id}")
+            return int(v or 0)
+        except Exception:
+            pass
+    return _generations.get(project_id, 0)
+
+
+async def bump_project_generation(project_ids: list[str]) -> None:
+    """Invalidate every cached answer whose scope includes any of these projects."""
+    if not project_ids:
+        return
+    r = await _get_redis()
+    for pid in project_ids:
+        pid = str(pid)
+        _generations[pid] = _generations.get(pid, 0) + 1
+        if r is not None:
+            try:
+                await r.incr(f"acgen:{pid}")
+            except Exception:
+                logger.debug("Redis generation bump failed for %s", pid, exc_info=True)
+    # Local mirrors are keyed by the old scope key; drop them so they can't serve stale hits.
+    _answer_lru.clear()
+
+
+async def answer_scope_key(embed_model_id: str, project_ids: list[str]) -> str:
+    pids = sorted(str(p) for p in project_ids)
+    gens = [await project_generation(p) for p in pids]
+    raw = embed_model_id + "\x00" + "\x00".join(f"{p}@{g}" for p, g in zip(pids, gens))
+    return "ac:" + hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    if len(a) != len(b) or not a:
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = sum(x * x for x in a) ** 0.5
+    nb = sum(y * y for y in b) ** 0.5
+    if na == 0.0 or nb == 0.0:
+        return 0.0
+    return dot / (na * nb)
+
+
+async def _load_answers(scope_key: str) -> dict[str, dict]:
+    import time as _time
+
+    now = _time.monotonic()
+    mirrored = _answer_lru.get(scope_key)
+    if mirrored is not None and now - mirrored[0] < _ANSWER_MIRROR_MAX_AGE:
+        _answer_lru.move_to_end(scope_key)
+        return mirrored[1]
+    entries: dict[str, dict] = mirrored[1] if mirrored is not None else {}
+    r = await _get_redis()
+    if r is not None:
+        try:
+            raw = await r.hgetall(scope_key)
+            entries = {k: json.loads(v) for k, v in raw.items()}
+        except Exception:
+            logger.debug("Redis answer-cache read failed", exc_info=True)
+    _answer_lru[scope_key] = (now, entries)
+    _answer_lru.move_to_end(scope_key)
+    while len(_answer_lru) > _ANSWER_LRU_MAX_SCOPES:
+        _answer_lru.popitem(last=False)
+    return entries
+
+
+async def find_answer(scope_key: str, vec: list[float], threshold: float) -> dict | None:
+    """Return the best cached answer whose query embedding is within ``threshold``."""
+    entries = await _load_answers(scope_key)
+    best: dict | None = None
+    best_sim = threshold
+    for entry in entries.values():
+        sim = _cosine(vec, entry.get("embedding", []))
+        if sim >= best_sim:
+            best, best_sim = entry, sim
+    if best is None:
+        _stats["answer_miss"] += 1
+        return None
+    _stats["answer_hit"] += 1
+    return {**best, "similarity": best_sim}
+
+
+async def store_answer(
+    scope_key: str,
+    vec: list[float],
+    *,
+    query: str,
+    answer: str,
+    citations: list[dict],
+    ttl: int = ANSWER_TTL_SECONDS,
+    max_entries: int = 32,
+) -> None:
+    import time as _time
+
+    entry_id = hashlib.sha256(f"{scope_key}\x00{' '.join(query.split()).lower()}".encode()).hexdigest()[:16]
+    entry = {
+        "query": query,
+        "embedding": [round(x, 4) for x in vec],
+        "answer": answer,
+        "citations": citations,
+        "created": _time.time(),
+    }
+    entries = await _load_answers(scope_key)
+    entries[entry_id] = entry
+    # Evict oldest beyond the per-scope cap.
+    evicted: list[str] = []
+    while len(entries) > max_entries:
+        oldest = min(entries, key=lambda k: entries[k].get("created", 0.0))
+        entries.pop(oldest)
+        evicted.append(oldest)
+    r = await _get_redis()
+    if r is not None:
+        try:
+            await r.hset(scope_key, entry_id, json.dumps(entry))
+            if evicted:
+                await r.hdel(scope_key, *evicted)
+            await r.expire(scope_key, ttl)
+        except Exception:
+            logger.debug("Redis answer-cache write failed", exc_info=True)

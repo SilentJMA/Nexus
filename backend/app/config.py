@@ -88,6 +88,23 @@ class AgeDecayConfig(BaseModel):
     custom_half_life_days: int = 365
 
 
+class AnswerCacheConfig(BaseModel):
+    """Opt-in semantic answer cache: serve a stored answer for a near-identical query.
+
+    Off by default. A query is eligible only when it is the first turn of a conversation
+    and every project in its scope is listed in ``project_ids``. Cached answers are
+    invalidated whenever a source linked to one of those projects finishes a sync.
+    """
+
+    enabled: bool = False
+    project_ids: list[str] = Field(default_factory=list)
+    # Cosine similarity between query embeddings required for a hit. 0.97 ≈ the same
+    # question with trivial rewording; lower it only with a quality check.
+    similarity_threshold: float = 0.97
+    ttl_seconds: int = 3_600
+    max_entries_per_scope: int = 32
+
+
 class SearchConfig(BaseModel):
     rrf_k: int = 60
     retriever_weights: dict[str, float] = Field(default_factory=lambda: {
@@ -106,6 +123,7 @@ class SearchConfig(BaseModel):
     synthesis_max_chars_per_item: int = 2_000
     synthesis_max_total_chars: int = 14_000
     age_decay: AgeDecayConfig = Field(default_factory=AgeDecayConfig)
+    answer_cache: AnswerCacheConfig = Field(default_factory=AnswerCacheConfig)
 
 
 class ServerConfig(BaseModel):

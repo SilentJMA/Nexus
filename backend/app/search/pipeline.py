@@ -169,6 +169,10 @@ class SearchPipeline:
     # Embedding helper
     # ------------------------------------------------------------------
 
+    async def embed_query(self, query: str) -> list[float]:
+        """Public access to the (cached) query embedding, e.g. for the answer cache."""
+        return await self._embed_query(query)
+
     async def _embed_query(self, query: str) -> list[float]:
         key = embed_cache.embedding_key(self._registry.embed_model_id(), query)
         cached = await embed_cache.get_embedding(key)

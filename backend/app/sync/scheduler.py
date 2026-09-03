@@ -19,6 +19,7 @@ from app.models.schema import (
     CodeEmbedding,
     CustomEmbedding,
     DataSource,
+    ProjectSource,
     SlackEmbedding,
     SourceType,
     SyncStatus,
@@ -240,6 +241,18 @@ class SyncScheduler:
                 await db.commit()
                 await self._mark_status(db, source_id, SyncStatus.idle)
                 logger.info("Synced %d chunks for source %s", doc_count, source_id)
+
+                # The corpus behind every project linked to this source just changed:
+                # invalidate cached answers for those projects (wayfinder ticket 007).
+                try:
+                    from app import cache as answer_cache
+
+                    pid_rows = await db.execute(
+                        select(ProjectSource.project_id).where(ProjectSource.source_id == source_id)
+                    )
+                    await answer_cache.bump_project_generation([str(p) for p in pid_rows.scalars().all()])
+                except Exception:
+                    logger.debug("answer-cache invalidation failed for %s", source_id, exc_info=True)
 
                 await connector.close()
 
