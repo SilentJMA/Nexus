@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -259,6 +260,7 @@ async def query(
     conversation_id = str(conversation.id)
 
     async def _stream():
+        t_request = time.perf_counter()
         yield _sse_event("conversation", {"id": conversation_id, "title": conversation.title})
         yield _sse_event("status", {"stage": "planning"})
 
@@ -295,18 +297,26 @@ async def query(
         yield _sse_event("status", {"stage": "synthesizing"})
 
         answer_parts: list[str] = []
+        t_synth = time.perf_counter()
+        t_first: float | None = None
+        evidence_chars = 0
         try:
             synthesizer = request.app.state.provider_registry.get_synthesize_provider()
+            search_cfg = request.app.state.settings.search
 
             messages: list[dict[str, str]] = [{"role": "system", "content": SYNTHESIS_PROMPT}]
             for m in history:
                 messages.append({"role": m.role, "content": m.content})
 
             if evidence:
-                numbered = "\n\n".join(
-                    f"[{i + 1}] {e['source_name']} — {e['source_url']}\n{e['content']}"
-                    for i, e in enumerate(evidence)
+                # The LLM sees a size-capped view of the evidence; the UI and stored
+                # citations keep the full content.
+                numbered = _shape_evidence(
+                    evidence,
+                    per_item=search_cfg.synthesis_max_chars_per_item,
+                    total=search_cfg.synthesis_max_total_chars,
                 )
+                evidence_chars = len(numbered)
                 user_content = f"Evidence:\n{numbered}\n\nQuestion: {body.query}"
             else:
                 user_content = (
@@ -315,12 +325,23 @@ async def query(
             messages.append({"role": "user", "content": user_content})
 
             async for chunk in synthesizer.complete(messages):
+                if t_first is None:
+                    t_first = time.perf_counter()
                 answer_parts.append(chunk)
                 yield _sse_event("token", {"text": chunk})
 
             yield _sse_event("done", {})
         except Exception as exc:
             yield _sse_event("error", {"message": str(exc)})
+        finally:
+            t_done = time.perf_counter()
+            logger.info(
+                "synthesis timings: ttft=%.2fs stream=%.2fs total=%.2fs evidence_items=%d evidence_chars=%d answer_chars=%d",
+                (t_first - t_synth) if t_first else -1.0,
+                t_done - t_synth,
+                t_done - t_request,
+                len(evidence), evidence_chars, sum(len(p) for p in answer_parts),
+            )
 
         try:
             db.add(ConversationMessage(
@@ -347,6 +368,40 @@ async def query(
 
 def _sse_event(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+def _clip(text_: str, limit: int) -> str:
+    """Cut ``text_`` to at most ``limit`` chars, preferring a whitespace boundary."""
+    if limit <= 0:
+        return ""
+    if len(text_) <= limit:
+        return text_
+    cut = text_.rfind(" ", int(limit * 0.6), limit)
+    if cut == -1:
+        cut = limit
+    return text_[:cut].rstrip() + " …"
+
+
+def _shape_evidence(evidence: list[dict[str, Any]], *, per_item: int, total: int) -> str:
+    """Render the numbered evidence block sent to the synthesizer within a size budget.
+
+    Each item is capped at ``per_item`` chars and the whole block at ``total`` chars.
+    Numbering matches the ``evidence`` list so citations stay valid; items that do not
+    fit are listed by header only so the model knows they exist but has no text for
+    them (and therefore cannot cite them for content).
+    """
+    parts: list[str] = []
+    used = 0
+    for i, e in enumerate(evidence):
+        header = f"[{i + 1}] {e['source_name']} — {e['source_url']}"
+        remaining = total - used - len(header) - 1
+        if remaining <= 0:
+            parts.append(f"{header}\n(omitted for length)")
+            continue
+        content = _clip(e["content"], min(per_item, remaining))
+        used += len(header) + 1 + len(content)
+        parts.append(f"{header}\n{content}")
+    return "\n\n".join(parts)
 
 
 logger = logging.getLogger(__name__)

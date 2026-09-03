@@ -98,6 +98,13 @@ class SearchConfig(BaseModel):
     rerank_timeout_s: float = 4.0
     max_results_per_source: int = 3
     context_expansion_chunks: int = 2
+    # Only the top-N fused rows get neighbouring chunks merged in; the rest are
+    # never shown to the synthesizer, so expanding them is pure latency.
+    context_expansion_top_n: int = 10
+    # Budget for the evidence text sent to synthesis (characters, ~4 chars/token).
+    # The UI/citations still receive the full content; only the LLM input is clipped.
+    synthesis_max_chars_per_item: int = 2_000
+    synthesis_max_total_chars: int = 14_000
     age_decay: AgeDecayConfig = Field(default_factory=AgeDecayConfig)
 
 

@@ -37,6 +37,10 @@ implementation — this map produces decisions, not the code.
   stable prefix grown to ~1.2k tokens (`app/synthesis_prompt.py`, few-shot exemplars + rules, strictly
   query-independent); Anthropic/OpenRouter send it with a `cache_control` breakpoint, OpenAI caches it
   automatically; every completion now records input/output/cache-read/cache-write tokens.
+- [Time-to-first-token & context shaping](tickets/006-ttft-context-shaping.md) — **implemented**: evidence
+  sent to synthesis is size-budgeted (2k chars/item, 14k total; UI keeps full text); context expansion
+  runs on the top-10 only via one batched query instead of one query per row; source-type lookup and
+  query embedding overlap; `synthesis timings:` (TTFT) logged per query.
 - [Provider prompt-caching semantics](tickets/R01-provider-prompt-caching-semantics.md) — Anthropic needs
   explicit `cache_control` breakpoints (reads 0.1×, ~1k-token min); OpenAI caches automatically on exact
   prefix (~1k tokens); OpenRouter passes both through. → 005: one prompt order (stable prefix first),
@@ -46,7 +50,8 @@ implementation — this map produces decisions, not the code.
 
 - Cross-request **retrieval** caching (caching fused retrieval results for repeated/similar queries) —
   shape depends on the cache substrate (002) and semantic-answer-cache (007) decisions.
-- **Multi-turn conversation** context growth — token shaping for long conversations; surfaces after TTFT/context-shaping (006).
+- **Multi-turn conversation** context growth — token shaping for long conversations (history is capped
+  at 6 turns but each stored assistant turn is unbounded); now specifiable since 006 landed, not yet ticketed.
 - **Per-capability model routing for cost** (e.g. a cheaper/faster model just for rerank) — surfaces after the rerank posture (004) is set.
 
 ## Out of scope
