@@ -1,0 +1,50 @@
+---
+label: wayfinder:map
+title: Faster, cheaper query path — caching & external-LLM cost plan
+---
+
+# Faster, cheaper query path — caching & external-LLM cost plan
+
+## Destination
+
+A **decided optimization plan** for the live query path (embed → rerank → synthesize) that cuts
+perceived latency and paid-external-provider token cost, with the **caching architecture locked**
+(deterministic sub-computation caching + opt-in semantic answer caching). Handed off for
+implementation — this map produces decisions, not the code.
+
+## Notes
+
+- **Domain**: Nexus RAG query path. Hot files: `backend/app/search/pipeline.py` (embed cache at :61,
+  rerank at :110-118), `backend/app/api/routes.py` (SSE synthesis), `backend/app/providers/*`.
+- **Standing preferences**: every change stays **provider-abstract**; optimize primarily for the
+  **paid externals** (OpenAI, Anthropic, OpenRouter) where caching pays off, but structural wins
+  (dedup, shaping, parallelism) must also help local (Ollama/LMStudio). **Measurement-first**: no
+  optimization ticket closes without a before/after against the baseline (ticket 001).
+- **Skills**: `/grilling` + `/domain-modeling` for decision tickets; `/research` for research tickets.
+- Redis is already deployed (rate limiting only today) — the intended cache substrate.
+
+## Decisions so far
+
+<!-- one line per closed ticket -->
+
+- [Provider prompt-caching semantics](tickets/R01-provider-prompt-caching-semantics.md) — Anthropic needs
+  explicit `cache_control` breakpoints (reads 0.1×, ~1k-token min); OpenAI caches automatically on exact
+  prefix (~1k tokens); OpenRouter passes both through. → 005: one prompt order (stable prefix first),
+  branch only to add Claude's breakpoint. Full table: `research/R01-findings.md`.
+
+## Not yet specified
+
+- Cross-request **retrieval** caching (caching fused retrieval results for repeated/similar queries) —
+  shape depends on the cache substrate (002) and semantic-answer-cache (007) decisions.
+- **Multi-turn conversation** context growth — token shaping for long conversations; surfaces after TTFT/context-shaping (006).
+- **Per-capability model routing for cost** (e.g. a cheaper/faster model just for rerank) — surfaces after the rerank posture (004) is set.
+
+## Out of scope
+
+- **Cerebras / faster-provider routing** — sending synthesis or rerank to a faster external is a
+  change of provider *strategy*, not of the current path; separate effort. **Spike done**
+  (`research/cerebras-spike.md`): ~1,500–3,000 tok/s vs ~40–130 for hosted Claude/GPT (~15–60× generation
+  speed), OpenAI-compatible API, cheap — but **open-weight models only** (no Claude/GPT-4-class) and
+  **no embeddings/rerank endpoint**. Verdict: routing *streaming synthesis* is worth a future dedicated
+  effort **gated on a quality eval of gpt-oss-120b**; routing *rerank* is marginal. Stays out of scope here.
+- **Distill / ingestion-time LLM cost** — batch path, off the response path.
