@@ -94,7 +94,7 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
               <button onClick={handleSkip} className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-muted-foreground hover:text-foreground">
                 {t("onb.skipNow")}
               </button>
-              <button onClick={() => setStep("project")} className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-white hover:bg-primary/90">
+              <button onClick={() => setStep("project")} className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90">
                 {t("onb.getStarted")}
               </button>
             </div>
@@ -138,7 +138,7 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
               <button
                 onClick={handleCreateProject}
                 disabled={!projectName.trim() || saving}
-                className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-white hover:bg-primary/90 disabled:opacity-50"
+                className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               >
                 {saving ? t("onb.creating") : t("onb.nextSource")}
               </button>
@@ -187,7 +187,7 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
               <button
                 onClick={handleCreateSource}
                 disabled={!sourceName.trim() || saving}
-                className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-white hover:bg-primary/90 disabled:opacity-50"
+                className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               >
                 {saving ? t("onb.creating") : t("onb.nextSync")}
               </button>
@@ -218,7 +218,7 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
               <button
                 onClick={handleSync}
                 disabled={saving}
-                className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-white hover:bg-primary/90 disabled:opacity-50"
+                className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               >
                 {saving ? t("onb.startingSync") : t("onb.startSync")}
               </button>
@@ -236,7 +236,7 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
             <h2 className="text-lg font-semibold text-card-foreground">{t("onb.doneTitle")}</h2>
             <p className="text-2sm text-muted-foreground">{t("onb.doneBody")}</p>
             <div className="flex justify-center gap-3 pt-2">
-              <button onClick={handleFinish} className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-white hover:bg-primary/90">
+              <button onClick={handleFinish} className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90">
                 {t("onb.goDashboard")}
               </button>
             </div>
@@ -257,7 +257,7 @@ function StepIndicator({ current }: { current: number }) {
               s < current
                 ? "bg-success text-white"
                 : s === current
-                  ? "bg-primary text-white"
+                  ? "bg-primary text-primary-foreground"
                   : "bg-muted text-muted-foreground"
             }`}
           >
