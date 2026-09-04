@@ -18,28 +18,30 @@ import {
   type CurrentUser,
 } from "@/lib/api";
 import { sourceTypeMeta } from "@/lib/sourceType";
+import { useI18n, type TFunc } from "@/lib/i18n";
 
 
-function greeting(): string {
+function greeting(t: TFunc): string {
   const h = new Date().getHours();
-  if (h < 12) return "Good morning";
-  if (h < 18) return "Good afternoon";
-  return "Good evening";
+  if (h < 12) return t("dash.greeting.morning");
+  if (h < 18) return t("dash.greeting.afternoon");
+  return t("dash.greeting.evening");
 }
 
-function timeAgo(iso: string): string {
+function timeAgo(iso: string, t: TFunc): string {
   if (!iso) return "";
   const diff = Math.max(0, Date.now() - new Date(iso).getTime());
   const m = Math.floor(diff / 60_000);
-  if (m < 1) return "just now";
-  if (m < 60) return `${m}m ago`;
+  if (m < 1) return t("time.justNow");
+  if (m < 60) return t("time.minutesAgo", { n: m });
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
+  if (h < 24) return t("time.hoursAgo", { n: h });
+  return t("time.daysAgo", { n: Math.floor(h / 24) });
 }
 
 export default function Dashboard() {
   const router = useRouter();
+  const { t } = useI18n();
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
@@ -130,17 +132,17 @@ export default function Dashboard() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-              {greeting()}{firstName ? `, ${firstName}` : ""}
+              {greeting(t)}{firstName ? `, ${firstName}` : ""}
             </h1>
             <p className="mt-1 text-2sm text-muted-foreground">
               {loading
-                ? "Loading your knowledge base…"
-                : `${totals.documents.toLocaleString()} documents across ${sources.length} source${sources.length === 1 ? "" : "s"} are ready to answer questions.`}
+                ? t("dash.hero.loading")
+                : t("dash.hero.ready", { documents: totals.documents.toLocaleString(), sources: sources.length })}
             </p>
           </div>
           <div className="flex gap-2">
-            <QuickAction label="Add source" onClick={() => router.push("/sources")} icon="M12 4.5v15m7.5-7.5h-15" />
-            <QuickAction label="Projects" onClick={() => router.push("/projects")} icon="M2.25 12.75V12A2.25 2.25 0 0 1 4.5 9.75h15A2.25 2.25 0 0 1 21.75 12v.75m-8.69-6.44-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z" />
+            <QuickAction label={t("dash.addSource")} onClick={() => router.push("/sources")} icon="M12 4.5v15m7.5-7.5h-15" />
+            <QuickAction label={t("dash.projects")} onClick={() => router.push("/projects")} icon="M2.25 12.75V12A2.25 2.25 0 0 1 4.5 9.75h15A2.25 2.25 0 0 1 21.75 12v.75m-8.69-6.44-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z" />
           </div>
         </div>
         <div className="mt-5 flex items-center gap-2 rounded-xl border border-border bg-background p-2 shadow-sm">
@@ -151,11 +153,11 @@ export default function Dashboard() {
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && ask()}
-            placeholder="Ask anything about your knowledge base…"
+            placeholder={t("dash.askPlaceholder")}
             className="h-10 flex-1 bg-transparent text-sm text-foreground placeholder-muted-foreground focus:outline-none"
           />
           <button onClick={ask} disabled={!question.trim()} className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-40">
-            Ask
+            {t("dash.ask")}
           </button>
         </div>
       </div>
@@ -169,33 +171,33 @@ export default function Dashboard() {
             </span>
             <div>
               <p className="text-2sm font-medium text-foreground">
-                {totals.errors.length} source{totals.errors.length === 1 ? "" : "s"} failed to sync
+                {t("dash.syncFailed", { n: totals.errors.length })}
               </p>
               <p className="text-2xs text-muted-foreground">{totals.errors.map((s) => s.name).join(", ")}</p>
             </div>
           </div>
-          <button onClick={() => router.push("/sources")} className="text-2sm font-medium text-destructive hover:underline">Review sources</button>
+          <button onClick={() => router.push("/sources")} className="text-2sm font-medium text-destructive hover:underline">{t("dash.reviewSources")}</button>
         </div>
       )}
 
       {/* Stats */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat label="Questions (7 days)" value={loading ? "…" : (analytics?.total_queries ?? 0)} sub={loading ? "" : `${volume[6].count} today`}>
+        <Stat label={t("dash.stat.questions7d")} value={loading ? "…" : (analytics?.total_queries ?? 0)} sub={loading ? "" : t("dash.stat.today", { n: volume[6].count })}>
           <Sparkline data={volume.map((d) => d.count)} />
         </Stat>
-        <Stat label="Documents indexed" value={loading ? "…" : totals.documents} sub={loading ? "" : `across ${sources.length} source${sources.length === 1 ? "" : "s"}`} />
+        <Stat label={t("dash.stat.docsIndexed")} value={loading ? "…" : totals.documents} sub={loading ? "" : t("dash.stat.acrossSources", { n: sources.length })} />
         <Stat
-          label="Source health"
+          label={t("dash.stat.sourceHealth")}
           value={loading ? "…" : `${totals.healthy}/${sources.length}`}
-          sub={loading ? "" : totals.errors.length ? `${totals.errors.length} failing` : totals.syncingNow ? `${totals.syncingNow} syncing` : "all healthy"}
+          sub={loading ? "" : totals.errors.length ? t("dash.stat.failing", { n: totals.errors.length }) : totals.syncingNow ? t("dash.stat.syncing", { n: totals.syncingNow }) : t("dash.stat.allHealthy")}
           tone={totals.errors.length ? "danger" : "success"}
         />
-        <Stat label="Projects" value={loading ? "…" : (stats?.totalProjects ?? 0)} sub={loading ? "" : "scopes for search & access"} />
+        <Stat label={t("dash.stat.projects")} value={loading ? "…" : (stats?.totalProjects ?? 0)} sub={loading ? "" : t("dash.stat.projectsSub")} />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-3">
         {/* Activity */}
-        <Panel title="Query activity" subtitle="Questions asked per day" action={{ label: "Analytics", onClick: () => router.push("/analytics") }} className="xl:col-span-2">
+        <Panel title={t("dash.panel.queryActivity")} subtitle={t("dash.panel.queryActivitySub")} action={{ label: t("nav.analytics"), onClick: () => router.push("/analytics") }} className="xl:col-span-2">
           <div className="flex h-44 items-end gap-2 px-1">
             {volume.map((d) => (
               <div key={d.date} className="group flex h-full flex-1 flex-col items-center gap-1.5">
@@ -212,7 +214,7 @@ export default function Dashboard() {
           </div>
           {analytics && analytics.top_queries.length > 0 && (
             <div className="mt-5 border-t border-border pt-4">
-              <p className="mb-2 text-2xs font-semibold uppercase tracking-wide text-muted-foreground">Most asked this week</p>
+              <p className="mb-2 text-2xs font-semibold uppercase tracking-wide text-muted-foreground">{t("dash.mostAsked")}</p>
               <ul className="space-y-1.5">
                 {analytics.top_queries.slice(0, 4).map((q) => (
                   <li key={q.query}>
@@ -228,11 +230,11 @@ export default function Dashboard() {
         </Panel>
 
         {/* Recent conversations */}
-        <Panel title="Recent conversations" subtitle="Pick up where you left off" action={{ label: "All chats", onClick: () => router.push("/query") }}>
+        <Panel title={t("dash.panel.recentConvos")} subtitle={t("dash.panel.recentConvosSub")} action={{ label: t("dash.allChats"), onClick: () => router.push("/query") }}>
           {loading ? (
             <Skeleton rows={4} />
           ) : conversations.length === 0 ? (
-            <Empty text="No conversations yet. Ask your first question above." />
+            <Empty text={t("dash.noConvos")} />
           ) : (
             <ul className="-mx-2 space-y-0.5">
               {conversations.map((c) => (
@@ -242,7 +244,7 @@ export default function Dashboard() {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-2sm font-medium text-foreground">{c.title}</span>
                       <span className="block text-2xs text-muted-foreground">
-                        {Math.ceil(c.message_count / 2)} question{c.message_count > 2 ? "s" : ""} · {timeAgo(c.updated_at)}
+                        {t("dash.questions", { n: Math.ceil(c.message_count / 2) })} · {timeAgo(c.updated_at, t)}
                       </span>
                     </span>
                   </button>
@@ -254,22 +256,22 @@ export default function Dashboard() {
       </div>
 
       {/* Sources */}
-      <Panel title="Data sources" subtitle="Sync status and coverage" action={{ label: "Manage sources", onClick: () => router.push("/sources") }} flush>
+      <Panel title={t("dash.panel.dataSources")} subtitle={t("dash.panel.dataSourcesSub")} action={{ label: t("dash.manageSources"), onClick: () => router.push("/sources") }} flush>
         {loading ? (
           <div className="p-5"><Skeleton rows={3} /></div>
         ) : sources.length === 0 ? (
-          <div className="p-5"><Empty text="No sources yet. Add a wiki, repository, Slack workspace or documents to start answering questions." action={{ label: "Add a source", onClick: () => router.push("/sources") }} /></div>
+          <div className="p-5"><Empty text={t("dash.emptySources")} action={{ label: t("dash.addASource"), onClick: () => router.push("/sources") }} /></div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
                 <tr className="border-b border-border text-left text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  <th className="px-5 py-2.5">Source</th>
-                  <th className="px-5 py-2.5">Type</th>
-                  <th className="px-5 py-2.5">Status</th>
-                  <th className="px-5 py-2.5 text-right">Documents</th>
-                  <th className="px-5 py-2.5">Last sync</th>
-                  <th className="px-5 py-2.5 text-right">Coverage</th>
+                  <th className="px-5 py-2.5">{t("dash.col.source")}</th>
+                  <th className="px-5 py-2.5">{t("dash.col.type")}</th>
+                  <th className="px-5 py-2.5">{t("dash.col.status")}</th>
+                  <th className="px-5 py-2.5 text-right">{t("dash.col.documents")}</th>
+                  <th className="px-5 py-2.5">{t("dash.col.lastSync")}</th>
+                  <th className="px-5 py-2.5 text-right">{t("dash.col.coverage")}</th>
                   <th className="px-5 py-2.5"></th>
                 </tr>
               </thead>
@@ -289,7 +291,7 @@ export default function Dashboard() {
                       <td className="px-5 py-3">
                         <span className="inline-flex items-center gap-1.5 text-2sm text-foreground">
                           <span className={`h-2 w-2 rounded-full ${s.status === "healthy" ? "bg-success" : s.status === "warning" ? "animate-pulse bg-warning" : "bg-destructive"}`} />
-                          {s.status === "healthy" ? "Active" : s.status === "warning" ? "Syncing" : "Error"}
+                          {s.status === "healthy" ? t("dash.status.active") : s.status === "warning" ? t("dash.status.syncing") : t("dash.status.error")}
                         </span>
                       </td>
                       <td className="px-5 py-3 text-right text-2sm tabular-nums text-foreground">{s.documentCount.toLocaleString()}</td>
@@ -302,7 +304,7 @@ export default function Dashboard() {
                       </td>
                       <td className="px-5 py-3 text-right">
                         <button onClick={() => handleSync(s.id)} disabled={busy} className="rounded-md border border-border px-2.5 py-1 text-2xs font-medium text-foreground hover:bg-secondary disabled:opacity-50">
-                          {busy ? "Syncing…" : "Sync now"}
+                          {busy ? t("dash.syncingBtn") : t("dash.syncNow")}
                         </button>
                       </td>
                     </tr>

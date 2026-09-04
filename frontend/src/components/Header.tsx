@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import ProjectSelector from "./ProjectSelector";
+import { useI18n, LOCALES, type TFunc } from "@/lib/i18n";
 import {
   fetchMe,
   fetchNotifications,
@@ -18,15 +19,15 @@ const KIND_DOT: Record<Notification["kind"], string> = {
   error: "bg-destructive",
 };
 
-function timeAgo(iso: string): string {
+function timeAgo(iso: string, t: TFunc): string {
   const diff = Math.max(0, Date.now() - new Date(iso).getTime());
   const m = Math.floor(diff / 60_000);
-  if (m < 1) return "just now";
-  if (m < 60) return `${m} min ago`;
+  if (m < 1) return t("time.justNow");
+  if (m < 60) return t("time.minutesAgo", { n: m });
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h} hour${h === 1 ? "" : "s"} ago`;
+  if (h < 24) return t("time.hoursAgo", { n: h });
   const d = Math.floor(h / 24);
-  return `${d} day${d === 1 ? "" : "s"} ago`;
+  return t("time.daysAgo", { n: d });
 }
 
 interface HeaderProps {
@@ -39,6 +40,7 @@ export default function Header({
   onMobileMenuToggle,
 }: HeaderProps) {
   const router = useRouter();
+  const { t, locale, setLocale } = useI18n();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -134,7 +136,7 @@ export default function Header({
           <input
             ref={searchRef}
             type="text"
-            placeholder="Search anything..."
+            placeholder={t("header.searchPlaceholder")}
             className="h-10 w-full rounded-lg border border-border bg-card ps-10 pe-4 text-sm text-foreground placeholder-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
           />
         </form>
@@ -149,7 +151,7 @@ export default function Header({
           <div className="relative" ref={notifRef}>
             <button
               onClick={openNotifications}
-              aria-label={unread > 0 ? `${unread} unread notifications` : "Notifications"}
+              aria-label={t("header.notifications")}
               className="relative rounded-lg p-2 text-muted-foreground hover:bg-secondary hover:text-foreground"
             >
               <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -164,12 +166,12 @@ export default function Header({
             {notifOpen && (
               <div className="absolute end-0 top-full mt-2 w-80 rounded-lg border border-border bg-popover shadow-lg">
                 <div className="flex items-center justify-between border-b border-border px-4 py-3">
-                  <h3 className="text-sm font-semibold text-popover-foreground">Notifications</h3>
-                  <span className="text-2xs text-muted-foreground">{notifications.length} recent</span>
+                  <h3 className="text-sm font-semibold text-popover-foreground">{t("header.notifications")}</h3>
+                  <span className="text-2xs text-muted-foreground">{t("header.recent", { n: notifications.length })}</span>
                 </div>
                 <div className="max-h-96 divide-y divide-border overflow-y-auto">
                   {notifications.length === 0 && (
-                    <p className="px-4 py-6 text-center text-2sm text-muted-foreground">You&apos;re all caught up.</p>
+                    <p className="px-4 py-6 text-center text-2sm text-muted-foreground">{t("header.allCaughtUp")}</p>
                   )}
                   {notifications.map((n) => (
                     <button
@@ -184,7 +186,7 @@ export default function Header({
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-2sm font-medium text-popover-foreground">{n.title}</span>
                         <span className="mt-0.5 block text-2xs text-muted-foreground">{n.description}</span>
-                        <span className="mt-1 block text-2xs text-muted-foreground/60">{timeAgo(n.created_at)}</span>
+                        <span className="mt-1 block text-2xs text-muted-foreground/60">{timeAgo(n.created_at, t)}</span>
                       </span>
                     </button>
                   ))}
@@ -194,7 +196,7 @@ export default function Header({
                     onClick={() => { setNotifOpen(false); router.push("/settings"); }}
                     className="w-full rounded-md py-2 text-center text-2sm font-medium text-primary hover:bg-accent"
                   >
-                    Notification settings
+                    {t("header.notificationSettings")}
                   </button>
                 </div>
               </div>
@@ -212,7 +214,7 @@ export default function Header({
             {userMenuOpen && (
               <div className="absolute end-0 top-full mt-2 w-56 rounded-lg border border-border bg-popover p-1.5 shadow-lg">
                 <div className="border-b border-border px-3 py-2.5">
-                  <p className="truncate text-sm font-medium text-popover-foreground">{me?.name || "Signed in"}</p>
+                  <p className="truncate text-sm font-medium text-popover-foreground">{me?.name || t("header.signedIn")}</p>
                   <p className="truncate text-2sm text-muted-foreground">{me?.email || ""}</p>
                 </div>
                 <div className="py-1">
@@ -220,21 +222,48 @@ export default function Header({
                     <svg className="h-4 w-4 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z" />
                     </svg>
-                    Profile
+                    {t("header.profile")}
                   </button>
                   <button onClick={() => { setUserMenuOpen(false); router.push("/profile?tab=api-keys"); }} className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-2sm text-popover-foreground hover:bg-accent">
                     <svg className="h-4 w-4 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 5.25a3 3 0 0 1 3 3m3 0a6 6 0 0 1-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1 1 21.75 8.25Z" />
                     </svg>
-                    API Keys
+                    {t("header.apiKeys")}
                   </button>
+                </div>
+                {/* Quick language switcher */}
+                <div className="border-t border-border py-1">
+                  <p className="flex items-center gap-2.5 px-3 pb-1 pt-1.5 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="m10.5 21 5.25-11.25L21 21m-9-3h7.5M3 5.621a48.474 48.474 0 0 1 6-.371m0 0c1.12 0 2.233.038 3.334.114M9 5.25V3m3.334 2.364C11.176 10.658 7.69 15.08 3 17.502m9.334-12.138c.896.061 1.785.147 2.666.257m-4.589 8.495a18.023 18.023 0 0 1-3.827-5.802" />
+                    </svg>
+                    {t("header.language")}
+                  </p>
+                  <div className="flex flex-wrap gap-1 px-2 pb-1.5">
+                    {LOCALES.map((l) => (
+                      <button
+                        key={l.code}
+                        onClick={() => setLocale(l.code)}
+                        aria-label={l.english}
+                        aria-pressed={locale === l.code}
+                        className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-2xs font-medium transition-colors ${
+                          locale === l.code
+                            ? "bg-primary/10 text-primary"
+                            : "text-popover-foreground hover:bg-accent"
+                        }`}
+                      >
+                        <span aria-hidden>{l.flag}</span>
+                        {l.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 <div className="border-t border-border pt-1">
                   <button className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-2sm text-destructive hover:bg-accent">
                     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0 0 13.5 3h-6a2.25 2.25 0 0 0-2.25 2.25v13.5A2.25 2.25 0 0 0 7.5 21h6a2.25 2.25 0 0 0 2.25-2.25V15m3 0 3-3m0 0-3-3m3 3H9" />
                     </svg>
-                    Log out
+                    {t("header.logout")}
                   </button>
                 </div>
               </div>

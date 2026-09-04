@@ -14,6 +14,7 @@ import {
   type ApiKeyInfo,
   type AuditLogEntry,
 } from "@/lib/api";
+import { useI18n, type TFunc } from "@/lib/i18n";
 
 const ACTIVITY_PAGE_SIZE = 20;
 
@@ -27,18 +28,18 @@ const TIMEZONE_LABELS: Record<string, string> = {
   "Asia/Tokyo": "Tokyo (UTC+9)",
 };
 
-function formatTimeAgo(isoDate: string): string {
+function formatTimeAgo(isoDate: string, t: TFunc): string {
   const diff = Date.now() - new Date(isoDate).getTime();
   const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "Just now";
-  if (mins < 60) return `${mins} min ago`;
+  if (mins < 1) return t("adm.justNow");
+  if (mins < 60) return t("time.minutesAgo", { n: mins });
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} hr ago`;
+  if (hours < 24) return t("time.hoursAgo", { n: hours });
   const days = Math.floor(hours / 24);
-  return `${days} day${days > 1 ? "s" : ""} ago`;
+  return t("time.daysAgo", { n: days });
 }
 
-function formatTimestamp(isoDate: string): string {
+function formatTimestamp(isoDate: string, t: TFunc): string {
   const d = new Date(isoDate);
   const today = new Date();
   const isToday = d.toDateString() === today.toDateString();
@@ -46,23 +47,14 @@ function formatTimestamp(isoDate: string): string {
   yesterday.setDate(today.getDate() - 1);
   const isYesterday = d.toDateString() === yesterday.toDateString();
   const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  if (isToday) return `Today, ${time}`;
-  if (isYesterday) return `Yesterday, ${time}`;
+  if (isToday) return t("prof.todayAt", { time });
+  if (isYesterday) return t("prof.yesterdayAt", { time });
   return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
 }
 
-function actionLabel(action: string): string {
-  const labels: Record<string, string> = {
-    query: "Ran a search",
-    create_source: "Added a source",
-    create_project: "Created a project",
-    update_settings: "Updated settings",
-    create_key: "Created an API key",
-    revoke_key: "Revoked an API key",
-    delete_source: "Deleted a source",
-    delete_project: "Deleted a project",
-  };
-  return labels[action] || action.replace(/_/g, " ");
+function actionLabel(action: string, t: TFunc): string {
+  const known = ["query","create_source","create_project","update_settings","create_key","revoke_key","delete_source","delete_project"];
+  return known.includes(action) ? t("prof.action." + action) : action.replace(/_/g, " ");
 }
 
 function actionDetail(item: AuditLogEntry): string {
@@ -96,6 +88,7 @@ export default function ProfilePage() {
 }
 
 function ProfileContent() {
+  const { t } = useI18n();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
   const validTabs = ["profile", "api-keys", "activity"] as const;
@@ -140,10 +133,10 @@ function ProfileContent() {
   const memberSinceFull = me?.created_at
     ? new Date(me.created_at).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
     : "—";
-  const roleLabel = me ? me.role.charAt(0).toUpperCase() + me.role.slice(1) : "";
+  const roleLabel = me ? t("role." + me.role) : "";
   const defaultProjectName = defaultProject
     ? projects.find((p) => p.id === defaultProject)?.name || "—"
-    : "All projects";
+    : t("proj.all");
 
   // API Keys state
   const [apiKeys, setApiKeys] = useState<ApiKeyInfo[]>([]);
@@ -223,7 +216,7 @@ function ProfileContent() {
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Failed to save profile");
+      setSaveError(err instanceof Error ? err.message : t("prof.saveFailed"));
     } finally {
       setSaving(false);
     }
@@ -238,7 +231,7 @@ function ProfileContent() {
       setShowCreateKey(false);
       await loadApiKeys();
     } catch {
-      alert("Failed to create API key");
+      alert(t("prof.keyCreateFail"));
     }
   };
 
@@ -247,20 +240,20 @@ function ProfileContent() {
       await revokeApiKey(id);
       await loadApiKeys();
     } catch {
-      alert("Failed to revoke API key");
+      alert(t("prof.keyRevokeFail"));
     }
   };
 
   const tabs = [
-    { id: "profile" as const, label: "Profile" },
-    { id: "api-keys" as const, label: "API Keys" },
-    { id: "activity" as const, label: "Activity" },
+    { id: "profile" as const, label: t("header.profile") },
+    { id: "api-keys" as const, label: t("header.apiKeys") },
+    { id: "activity" as const, label: t("prof.tab.activity") },
   ];
 
   const stats = [
-    { label: "Projects", value: projects.length },
-    { label: "API Keys", value: apiKeys.length },
-    { label: "Member since", value: memberSince || "—" },
+    { label: t("nav.projects"), value: projects.length },
+    { label: t("header.apiKeys"), value: apiKeys.length },
+    { label: t("prof.memberSince"), value: memberSince || "—" },
   ];
 
   return (
@@ -331,16 +324,16 @@ function ProfileContent() {
           {/* Personal Info summary */}
           <div className="rounded-xl border border-border bg-card">
             <div className="border-b border-border px-6 py-4">
-              <h2 className="text-sm font-semibold text-card-foreground">Personal Info</h2>
+              <h2 className="text-sm font-semibold text-card-foreground">{t("prof.personalInfo")}</h2>
             </div>
             <dl className="divide-y divide-border">
               {[
-                { label: "Name", value: me?.name || "—" },
-                { label: "Email", value: me?.email || "—" },
-                { label: "Role", value: roleLabel || "—" },
-                { label: "Timezone", value: TIMEZONE_LABELS[timezone] || timezone },
-                { label: "Default project", value: defaultProjectName },
-                { label: "Member since", value: memberSinceFull },
+                { label: t("common.name"), value: me?.name || "—" },
+                { label: t("common.email"), value: me?.email || "—" },
+                { label: t("common.role"), value: roleLabel || "—" },
+                { label: t("prof.timezone"), value: TIMEZONE_LABELS[timezone] || timezone },
+                { label: t("prof.defaultProject"), value: defaultProjectName },
+                { label: t("prof.memberSince"), value: memberSinceFull },
               ].map((row) => (
                 <div key={row.label} className="flex items-start justify-between gap-4 px-6 py-3">
                   <dt className="text-2sm text-muted-foreground">{row.label}</dt>
@@ -354,28 +347,28 @@ function ProfileContent() {
           <div className="space-y-6">
             <div className="rounded-xl border border-border bg-card">
               <div className="border-b border-border px-6 py-4">
-                <h2 className="text-sm font-semibold text-card-foreground">Personal Information</h2>
-                <p className="mt-0.5 text-2xs text-muted-foreground">Update your name and contact details</p>
+                <h2 className="text-sm font-semibold text-card-foreground">{t("prof.personalInformation")}</h2>
+                <p className="mt-0.5 text-2xs text-muted-foreground">{t("prof.personalInfoSub")}</p>
               </div>
               <div className="space-y-5 px-6 py-5">
                 <div className="grid gap-1.5 sm:grid-cols-[180px_1fr] sm:items-center">
-                  <label className="text-2sm font-medium text-card-foreground">Full Name</label>
+                  <label className="text-2sm font-medium text-card-foreground">{t("prof.fullName")}</label>
                   <input type="text" value={name} onChange={(e) => setName(e.target.value)} className="form-input" />
                 </div>
                 <div className="grid gap-1.5 sm:grid-cols-[180px_1fr] sm:items-center">
-                  <label className="text-2sm font-medium text-card-foreground">Email</label>
-                  <input type="email" value={me?.email || ""} readOnly disabled className="form-input opacity-70" title="Email is managed by your identity provider" />
+                  <label className="text-2sm font-medium text-card-foreground">{t("common.email")}</label>
+                  <input type="email" value={me?.email || ""} readOnly disabled className="form-input opacity-70" title={t("prof.emailManaged")} />
                 </div>
                 <div className="grid gap-1.5 sm:grid-cols-[180px_1fr] sm:items-center">
-                  <label className="text-2sm font-medium text-card-foreground">Role</label>
+                  <label className="text-2sm font-medium text-card-foreground">{t("common.role")}</label>
                   <div className="flex h-10 items-center">
                     <span className="inline-flex items-center rounded-md bg-primary/10 px-2.5 py-1 text-2xs font-medium text-primary">
-                      {roleLabel || "Not set"}
+                      {roleLabel || t("prof.notSet")}
                     </span>
                   </div>
                 </div>
                 <div className="grid gap-1.5 sm:grid-cols-[180px_1fr] sm:items-center">
-                  <label className="text-2sm font-medium text-card-foreground">Timezone</label>
+                  <label className="text-2sm font-medium text-card-foreground">{t("prof.timezone")}</label>
                   <select value={timezone} onChange={(e) => setTimezone(e.target.value)} className="form-input">
                     {Object.entries(TIMEZONE_LABELS).map(([tz, label]) => (
                       <option key={tz} value={tz}>{label}</option>
@@ -387,21 +380,21 @@ function ProfileContent() {
 
             <div className="rounded-xl border border-border bg-card">
               <div className="border-b border-border px-6 py-4">
-                <h2 className="text-sm font-semibold text-card-foreground">Preferences</h2>
-                <p className="mt-0.5 text-2xs text-muted-foreground">Customize your experience</p>
+                <h2 className="text-sm font-semibold text-card-foreground">{t("prof.preferences")}</h2>
+                <p className="mt-0.5 text-2xs text-muted-foreground">{t("prof.preferencesSub")}</p>
               </div>
               <div className="space-y-5 px-6 py-5">
                 <div className="grid gap-1.5 sm:grid-cols-[180px_1fr] sm:items-center">
-                  <label className="text-2sm font-medium text-card-foreground">Default Project</label>
+                  <label className="text-2sm font-medium text-card-foreground">{t("prof.defaultProjectLabel")}</label>
                   <select value={defaultProject} onChange={(e) => setDefaultProject(e.target.value)} className="form-input">
-                    <option value="">All projects</option>
+                    <option value="">{t("proj.all")}</option>
                     {projects.map((p) => (
                       <option key={p.id} value={p.id}>{p.name}</option>
                     ))}
                   </select>
                 </div>
                 <div className="grid gap-1.5 sm:grid-cols-[180px_1fr] sm:items-center">
-                  <label className="text-2sm font-medium text-card-foreground">Results Per Query</label>
+                  <label className="text-2sm font-medium text-card-foreground">{t("prof.resultsPerQuery")}</label>
                   <select value={resultsPerQuery} onChange={(e) => setResultsPerQuery(Number(e.target.value))} className="form-input">
                     <option value={5}>5</option>
                     <option value={10}>10</option>
@@ -426,12 +419,12 @@ function ProfileContent() {
                     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" />
                     </svg>
-                    Saved
+                    {t("prof.saved")}
                   </>
                 ) : saving ? (
-                  "Saving…"
+                  t("common.saving")
                 ) : (
-                  "Save Changes"
+                  t("common.saveChanges")
                 )}
               </button>
             </div>
@@ -444,17 +437,17 @@ function ProfileContent() {
         <div className="space-y-6">
           {createdKey && (
             <div className="rounded-lg border border-success/30 bg-success/10 px-4 py-3">
-              <p className="text-2sm font-medium text-success">API key created! Copy it now; it won&apos;t be shown again.</p>
+              <p className="text-2sm font-medium text-success">{t("prof.keyCreated")}</p>
               <code className="mt-1 block rounded bg-secondary px-3 py-2 text-2sm text-secondary-foreground">{createdKey}</code>
-              <button onClick={() => setCreatedKey(null)} className="mt-2 text-2xs text-muted-foreground hover:underline">Dismiss</button>
+              <button onClick={() => setCreatedKey(null)} className="mt-2 text-2xs text-muted-foreground hover:underline">{t("prof.dismiss")}</button>
             </div>
           )}
 
           <div className="rounded-xl border border-border bg-card">
             <div className="flex items-center justify-between border-b border-border px-6 py-4">
               <div>
-                <h2 className="text-sm font-semibold text-card-foreground">API Keys</h2>
-                <p className="mt-0.5 text-2xs text-muted-foreground">Manage keys for programmatic access</p>
+                <h2 className="text-sm font-semibold text-card-foreground">{t("header.apiKeys")}</h2>
+                <p className="mt-0.5 text-2xs text-muted-foreground">{t("prof.keysSub")}</p>
               </div>
               <button
                 onClick={() => setShowCreateKey(true)}
@@ -463,7 +456,7 @@ function ProfileContent() {
                 <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
                 </svg>
-                Create Key
+                {t("prof.createKey")}
               </button>
             </div>
 
@@ -471,18 +464,18 @@ function ProfileContent() {
               <div className="border-b border-border px-6 py-4">
                 <div className="flex items-end gap-3">
                   <div className="flex-1">
-                    <label className="mb-1.5 block text-2sm font-medium text-card-foreground">Key Name</label>
+                    <label className="mb-1.5 block text-2sm font-medium text-card-foreground">{t("prof.keyName")}</label>
                     <input
                       type="text"
                       value={newKeyName}
                       onChange={(e) => setNewKeyName(e.target.value)}
-                      placeholder="e.g., CI Pipeline"
+                      placeholder={t("prof.keyNamePlaceholder")}
                       className="form-input"
                       autoFocus
                     />
                   </div>
-                  <button onClick={handleCreateKey} disabled={!newKeyName.trim()} className="rounded-lg bg-primary px-4 py-2.5 text-2sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">Create</button>
-                  <button onClick={() => { setShowCreateKey(false); setNewKeyName(""); }} className="rounded-lg border border-border px-4 py-2.5 text-2sm font-medium text-foreground hover:bg-secondary">Cancel</button>
+                  <button onClick={handleCreateKey} disabled={!newKeyName.trim()} className="rounded-lg bg-primary px-4 py-2.5 text-2sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">{t("common.create")}</button>
+                  <button onClick={() => { setShowCreateKey(false); setNewKeyName(""); }} className="rounded-lg border border-border px-4 py-2.5 text-2sm font-medium text-foreground hover:bg-secondary">{t("common.cancel")}</button>
                 </div>
               </div>
             )}
@@ -491,31 +484,31 @@ function ProfileContent() {
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-border">
-                    <th className="px-6 py-3 text-start text-2xs font-medium uppercase tracking-wider text-muted-foreground">Name</th>
-                    <th className="px-6 py-3 text-start text-2xs font-medium uppercase tracking-wider text-muted-foreground">Key</th>
-                    <th className="px-6 py-3 text-start text-2xs font-medium uppercase tracking-wider text-muted-foreground">Last Used</th>
-                    <th className="px-6 py-3 text-end text-2xs font-medium uppercase tracking-wider text-muted-foreground">Actions</th>
+                    <th className="px-6 py-3 text-start text-2xs font-medium uppercase tracking-wider text-muted-foreground">{t("common.name")}</th>
+                    <th className="px-6 py-3 text-start text-2xs font-medium uppercase tracking-wider text-muted-foreground">{t("prof.col.key")}</th>
+                    <th className="px-6 py-3 text-start text-2xs font-medium uppercase tracking-wider text-muted-foreground">{t("prof.col.lastUsed")}</th>
+                    <th className="px-6 py-3 text-end text-2xs font-medium uppercase tracking-wider text-muted-foreground">{t("common.actions")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {keysLoading ? (
-                    <tr><td colSpan={4} className="px-6 py-8 text-center text-2sm text-muted-foreground">Loading...</td></tr>
+                    <tr><td colSpan={4} className="px-6 py-8 text-center text-2sm text-muted-foreground">{t("common.loading")}</td></tr>
                   ) : apiKeys.length === 0 ? (
-                    <tr><td colSpan={4} className="px-6 py-8 text-center text-2sm text-muted-foreground">No API keys yet. Create one to get started.</td></tr>
+                    <tr><td colSpan={4} className="px-6 py-8 text-center text-2sm text-muted-foreground">{t("prof.noKeys")}</td></tr>
                   ) : apiKeys.map((key) => (
                     <tr key={key.id}>
                       <td className="px-6 py-3.5">
                         <p className="text-2sm font-medium text-card-foreground">{key.name}</p>
-                        <p className="text-2xs text-muted-foreground">Created {formatTimeAgo(key.created_at)}</p>
+                        <p className="text-2xs text-muted-foreground">{t("prof.createdAgo", { ago: formatTimeAgo(key.created_at, t) })}</p>
                       </td>
                       <td className="px-6 py-3.5">
                         <code className="rounded bg-secondary px-2 py-1 text-2xs text-secondary-foreground">{key.key_prefix}</code>
                       </td>
                       <td className="px-6 py-3.5 text-2sm text-muted-foreground">
-                        {key.last_used_at ? formatTimeAgo(key.last_used_at) : "Never"}
+                        {key.last_used_at ? formatTimeAgo(key.last_used_at, t) : t("adm.never")}
                       </td>
                       <td className="px-6 py-3.5 text-end">
-                        <button onClick={() => handleRevokeKey(key.id)} className="text-2sm font-medium text-destructive hover:underline">Revoke</button>
+                        <button onClick={() => handleRevokeKey(key.id)} className="text-2sm font-medium text-destructive hover:underline">{t("adm.revoke")}</button>
                       </td>
                     </tr>
                   ))}
@@ -532,16 +525,16 @@ function ProfileContent() {
           {/* Activity card */}
           <div className="grow rounded-xl border border-border bg-card">
             <div className="flex items-center justify-between border-b border-border px-6 py-4">
-              <h2 className="text-sm font-semibold text-card-foreground">Activity</h2>
+              <h2 className="text-sm font-semibold text-card-foreground">{t("prof.tab.activity")}</h2>
               <label className="inline-flex items-center gap-2 text-2xs font-medium text-muted-foreground">
                 <span>
-                  Auto refresh: <span className="text-card-foreground">{autoRefresh ? "On" : "Off"}</span>
+                  {t("prof.autoRefresh")} <span className="text-card-foreground">{autoRefresh ? t("prof.on") : t("prof.off")}</span>
                 </span>
                 <button
                   type="button"
                   role="switch"
                   aria-checked={autoRefresh}
-                  aria-label="Auto refresh activity"
+                  aria-label={t("prof.autoRefreshAria")}
                   onClick={() => setAutoRefresh((v) => !v)}
                   className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${autoRefresh ? "bg-primary" : "bg-input"}`}
                 >
@@ -553,9 +546,9 @@ function ProfileContent() {
             </div>
             <div className="px-6 py-5">
               {activityLoading ? (
-                <div className="py-8 text-center text-2sm text-muted-foreground">Loading...</div>
+                <div className="py-8 text-center text-2sm text-muted-foreground">{t("common.loading")}</div>
               ) : visibleActivity.length === 0 ? (
-                <div className="py-8 text-center text-2sm text-muted-foreground">No activity yet.</div>
+                <div className="py-8 text-center text-2sm text-muted-foreground">{t("prof.noActivity")}</div>
               ) : (
                 <div className="flex flex-col">
                   {visibleActivity.map((item, idx) => {
@@ -575,7 +568,7 @@ function ProfileContent() {
                         <div className="grow ps-2.5 pb-7">
                           <div className="flex flex-col gap-0.5">
                             <div className="text-2sm text-foreground">
-                              {actionLabel(item.action)}
+                              {actionLabel(item.action, t)}
                               {detail && (
                                 <>
                                   {" "}
@@ -583,7 +576,7 @@ function ProfileContent() {
                                 </>
                               )}
                             </div>
-                            <span className="text-2xs text-muted-foreground">{formatTimestamp(item.created_at)}</span>
+                            <span className="text-2xs text-muted-foreground">{formatTimestamp(item.created_at, t)}</span>
                           </div>
                         </div>
                       </div>
@@ -599,7 +592,7 @@ function ProfileContent() {
                     onClick={() => setActivityYear("all")}
                     className="text-2sm font-medium text-primary underline decoration-dashed underline-offset-4 hover:opacity-80"
                   >
-                    All-time Activity
+                    {t("prof.allTimeActivity")}
                   </button>
                 </div>
               )}
@@ -615,7 +608,7 @@ function ProfileContent() {
                   activityYear === "all" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                All-time
+                {t("prof.allTime")}
               </button>
               <div className="flex flex-col gap-1">
                 {activityYears.map((year) => (

@@ -2,10 +2,10 @@
 
 import { use, useEffect, useState } from "react";
 import { lookupInvitation, acceptInvitation, type InvitationLookup } from "@/lib/api";
-
-const ROLE_LABEL: Record<string, string> = { admin: "Admin", member: "Member", viewer: "Viewer" };
+import { useI18n } from "@/lib/i18n";
 
 export default function InviteAcceptPage({ params }: { params: Promise<{ token: string }> }) {
+  const { t } = useI18n();
   const { token } = use(params);
   const [lookup, setLookup] = useState<InvitationLookup | null>(null);
   const [loading, setLoading] = useState(true);
@@ -51,32 +51,30 @@ export default function InviteAcceptPage({ params }: { params: Promise<{ token: 
           </div>
         ) : accepted ? (
           <div>
-            <h1 className="text-lg font-semibold text-card-foreground">You&apos;re in 🎉</h1>
+            <h1 className="text-lg font-semibold text-card-foreground">{t("inv.acceptedTitle")}</h1>
             <p className="mt-2 text-2sm text-muted-foreground">
-              Your account for <span className="font-medium text-foreground">{lookup?.email}</span> is ready. Sign in with SSO using
-              that email, or ask an admin to issue you an API key.
+              {t("inv.acceptedPre")}<span className="font-medium text-foreground">{lookup?.email}</span>{t("inv.acceptedPost")}
             </p>
             <a href="/" className="mt-6 inline-flex rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90">
-              Go to Nexus
+              {t("inv.goNexus")}
             </a>
           </div>
         ) : !lookup || !lookup.valid ? (
           <div>
-            <h1 className="text-lg font-semibold text-card-foreground">Invitation unavailable</h1>
+            <h1 className="text-lg font-semibold text-card-foreground">{t("inv.unavailableTitle")}</h1>
             <p className="mt-2 text-2sm text-muted-foreground">
-              {error || (lookup?.expired ? "This invitation has expired. Ask an admin to send a new one." : "This invitation link is not valid or has already been used.")}
+              {error || (lookup?.expired ? t("inv.expired") : t("inv.invalid"))}
             </p>
           </div>
         ) : (
           <div>
-            <h1 className="text-lg font-semibold text-card-foreground">You&apos;ve been invited</h1>
+            <h1 className="text-lg font-semibold text-card-foreground">{t("inv.invitedTitle")}</h1>
             <p className="mt-2 text-2sm text-muted-foreground">
-              Join Nexus as a <span className="font-medium text-foreground">{ROLE_LABEL[lookup.role] || lookup.role}</span> with{" "}
-              <span className="font-medium text-foreground">{lookup.email}</span>.
+              {t("inv.joinPre")}<span className="font-medium text-foreground">{["admin","member","viewer"].includes(lookup.role) ? t("role." + lookup.role) : lookup.role}</span>{t("inv.joinMid")}<span className="font-medium text-foreground">{lookup.email}</span>{t("inv.joinPost")}
             </p>
             <div className="mt-5">
-              <label className="mb-1 block text-2xs font-medium text-muted-foreground">Your name</label>
-              <input className="form-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ada Lovelace" />
+              <label className="mb-1 block text-2xs font-medium text-muted-foreground">{t("inv.yourName")}</label>
+              <input className="form-input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("inv.namePlaceholder")} />
             </div>
             {error && <p className="mt-3 text-2xs text-destructive">{error}</p>}
             <button
@@ -85,7 +83,7 @@ export default function InviteAcceptPage({ params }: { params: Promise<{ token: 
               disabled={accepting}
               className="mt-6 w-full rounded-lg bg-primary px-4 py-2.5 text-2sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
             >
-              {accepting ? "Accepting…" : "Accept invitation"}
+              {accepting ? t("inv.accepting") : t("inv.accept")}
             </button>
           </div>
         )}

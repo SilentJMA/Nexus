@@ -3,10 +3,12 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createProject, createSource, syncSource } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 
 type Step = "welcome" | "project" | "source" | "sync" | "done";
 
 export default function OnboardingWizard({ onComplete }: { onComplete: () => void }) {
+  const { t } = useI18n();
   const router = useRouter();
   const [step, setStep] = useState<Step>("welcome");
   const [projectName, setProjectName] = useState("");
@@ -27,7 +29,7 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
       setCreatedProjectId(project.id);
       setStep("source");
     } catch (e: any) {
-      setError(e.message || "Failed to create project");
+      setError(e.message || t("projp.err.create"));
     } finally {
       setSaving(false);
     }
@@ -42,7 +44,7 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
       setCreatedSourceId(source.id);
       setStep("sync");
     } catch (e: any) {
-      setError(e.message || "Failed to create source");
+      setError(e.message || t("srcs.err.create"));
     } finally {
       setSaving(false);
     }
@@ -55,7 +57,7 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
       await syncSource(createdSourceId);
       setStep("done");
     } catch (e: any) {
-      setError(e.message || "Sync failed; you can configure and sync later");
+      setError(e.message || t("onb.errSync"));
       setStep("done");
     } finally {
       setSaving(false);
@@ -86,16 +88,14 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 21v-8.25M15.75 21v-8.25M8.25 21v-8.25M3 9l9-6 9 6m-1.5 12V10.332A48.36 48.36 0 0 0 12 9.75c-2.551 0-5.056.2-7.5.582V21" />
               </svg>
             </div>
-            <h2 className="text-lg font-semibold text-card-foreground">Welcome to Nexus</h2>
-            <p className="text-2sm text-muted-foreground">
-              Let&apos;s set up your knowledge base in a few quick steps. You&apos;ll create a project, connect a data source, and run your first sync.
-            </p>
+            <h2 className="text-lg font-semibold text-card-foreground">{t("onb.welcomeTitle")}</h2>
+            <p className="text-2sm text-muted-foreground">{t("onb.welcomeBody")}</p>
             <div className="flex justify-center gap-3 pt-2">
               <button onClick={handleSkip} className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-muted-foreground hover:text-foreground">
-                Skip for now
+                {t("onb.skipNow")}
               </button>
               <button onClick={() => setStep("project")} className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-white hover:bg-primary/90">
-                Get started
+                {t("onb.getStarted")}
               </button>
             </div>
           </div>
@@ -104,28 +104,28 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
         {step === "project" && (
           <div className="space-y-4">
             <div>
-              <h2 className="text-lg font-semibold text-card-foreground">Create your first project</h2>
-              <p className="mt-1 text-2sm text-muted-foreground">Projects group data sources and scope your searches.</p>
+              <h2 className="text-lg font-semibold text-card-foreground">{t("onb.projectTitle")}</h2>
+              <p className="mt-1 text-2sm text-muted-foreground">{t("onb.projectSub")}</p>
             </div>
             <StepIndicator current={1} />
             <div className="space-y-3">
               <div>
-                <label className="mb-1 block text-2sm font-medium text-card-foreground">Project Name</label>
+                <label className="mb-1 block text-2sm font-medium text-card-foreground">{t("onb.projectName")}</label>
                 <input
                   type="text"
                   value={projectName}
                   onChange={(e) => setProjectName(e.target.value)}
-                  placeholder="e.g., Backend API, Mobile App"
+                  placeholder={t("onb.projectNamePlaceholder")}
                   className="form-input w-full"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-2sm font-medium text-card-foreground">Description (optional)</label>
+                <label className="mb-1 block text-2sm font-medium text-card-foreground">{t("onb.descOptional")}</label>
                 <input
                   type="text"
                   value={projectDesc}
                   onChange={(e) => setProjectDesc(e.target.value)}
-                  placeholder="What this project covers"
+                  placeholder={t("onb.descPlaceholder")}
                   className="form-input w-full"
                 />
               </div>
@@ -133,14 +133,14 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
             {error && <p className="text-2sm text-destructive">{error}</p>}
             <div className="flex justify-between pt-2">
               <button onClick={handleSkip} className="text-2sm font-medium text-muted-foreground hover:text-foreground">
-                Skip setup
+                {t("onb.skipSetup")}
               </button>
               <button
                 onClick={handleCreateProject}
                 disabled={!projectName.trim() || saving}
                 className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-white hover:bg-primary/90 disabled:opacity-50"
               >
-                {saving ? "Creating..." : "Next: Connect a source"}
+                {saving ? t("onb.creating") : t("onb.nextSource")}
               </button>
             </div>
           </div>
@@ -149,52 +149,47 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
         {step === "source" && (
           <div className="space-y-4">
             <div>
-              <h2 className="text-lg font-semibold text-card-foreground">Connect a data source</h2>
-              <p className="mt-1 text-2sm text-muted-foreground">Choose what to index first. You can add more later.</p>
+              <h2 className="text-lg font-semibold text-card-foreground">{t("onb.sourceTitle")}</h2>
+              <p className="mt-1 text-2sm text-muted-foreground">{t("onb.sourceSub")}</p>
             </div>
             <StepIndicator current={2} />
             <div className="grid grid-cols-2 gap-3">
-              {(["code", "slack", "wiki", "custom"] as const).map((t) => (
+              {(["code", "slack", "wiki", "custom"] as const).map((st) => (
                 <button
-                  key={t}
-                  onClick={() => setSourceType(t)}
+                  key={st}
+                  onClick={() => setSourceType(st)}
                   className={`rounded-lg border p-3 text-start transition-colors ${
-                    sourceType === t
+                    sourceType === st
                       ? "border-primary bg-primary/5"
                       : "border-border hover:border-primary/50"
                   }`}
                 >
-                  <span className="block text-2sm font-medium text-card-foreground capitalize">{t === "code" ? "GitHub" : t}</span>
-                  <span className="block text-2xs text-muted-foreground">
-                    {t === "code" && "Index code repos"}
-                    {t === "slack" && "Ingest Slack channels"}
-                    {t === "wiki" && "Documentation & wikis"}
-                    {t === "custom" && "URLs or files"}
-                  </span>
+                  <span className="block text-2sm font-medium text-card-foreground">{t("onb.label." + st)}</span>
+                  <span className="block text-2xs text-muted-foreground">{t("onb.type." + st)}</span>
                 </button>
               ))}
             </div>
             <div>
-              <label className="mb-1 block text-2sm font-medium text-card-foreground">Source Name</label>
+              <label className="mb-1 block text-2sm font-medium text-card-foreground">{t("onb.sourceName")}</label>
               <input
                 type="text"
                 value={sourceName}
                 onChange={(e) => setSourceName(e.target.value)}
-                placeholder="e.g., Main Repo, #engineering"
+                placeholder={t("onb.sourceNamePlaceholder")}
                 className="form-input w-full"
               />
             </div>
             {error && <p className="text-2sm text-destructive">{error}</p>}
             <div className="flex justify-between pt-2">
               <button onClick={() => setStep("project")} className="text-2sm font-medium text-muted-foreground hover:text-foreground">
-                Back
+                {t("common.back")}
               </button>
               <button
                 onClick={handleCreateSource}
                 disabled={!sourceName.trim() || saving}
                 className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-white hover:bg-primary/90 disabled:opacity-50"
               >
-                {saving ? "Creating..." : "Next: Run sync"}
+                {saving ? t("onb.creating") : t("onb.nextSync")}
               </button>
             </div>
           </div>
@@ -203,31 +198,29 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
         {step === "sync" && (
           <div className="space-y-4">
             <div>
-              <h2 className="text-lg font-semibold text-card-foreground">Run your first sync</h2>
-              <p className="mt-1 text-2sm text-muted-foreground">
-                Start indexing your data source. You can configure detailed settings from the Sources page later.
-              </p>
+              <h2 className="text-lg font-semibold text-card-foreground">{t("onb.syncTitle")}</h2>
+              <p className="mt-1 text-2sm text-muted-foreground">{t("onb.syncSub")}</p>
             </div>
             <StepIndicator current={3} />
             <div className="rounded-lg border border-border bg-muted/30 p-4">
               <p className="text-2sm text-card-foreground">
-                <span className="font-medium">Source:</span> {sourceName}
+                <span className="font-medium">{t("onb.sourceColon")}</span> {sourceName}
               </p>
               <p className="text-2sm text-muted-foreground">
-                <span className="font-medium">Type:</span> {sourceType === "code" ? "GitHub" : sourceType}
+                <span className="font-medium">{t("onb.typeColon")}</span> {t("onb.label." + sourceType)}
               </p>
             </div>
             {error && <p className="text-2sm text-destructive">{error}</p>}
             <div className="flex justify-between pt-2">
               <button onClick={() => { setStep("done"); handleFinish(); }} className="text-2sm font-medium text-muted-foreground hover:text-foreground">
-                Skip sync
+                {t("onb.skipSync")}
               </button>
               <button
                 onClick={handleSync}
                 disabled={saving}
                 className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-white hover:bg-primary/90 disabled:opacity-50"
               >
-                {saving ? "Starting sync..." : "Start sync"}
+                {saving ? t("onb.startingSync") : t("onb.startSync")}
               </button>
             </div>
           </div>
@@ -240,13 +233,11 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
               </svg>
             </div>
-            <h2 className="text-lg font-semibold text-card-foreground">You&apos;re all set!</h2>
-            <p className="text-2sm text-muted-foreground">
-              Your knowledge base is ready. Head to the dashboard or start asking questions.
-            </p>
+            <h2 className="text-lg font-semibold text-card-foreground">{t("onb.doneTitle")}</h2>
+            <p className="text-2sm text-muted-foreground">{t("onb.doneBody")}</p>
             <div className="flex justify-center gap-3 pt-2">
               <button onClick={handleFinish} className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-white hover:bg-primary/90">
-                Go to Dashboard
+                {t("onb.goDashboard")}
               </button>
             </div>
           </div>

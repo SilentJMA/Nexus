@@ -5,6 +5,7 @@ import { Inter } from "next/font/google";
 import "./globals.css";
 import Sidebar from "@/components/Sidebar";
 import Header from "@/components/Header";
+import { I18nProvider } from "@/lib/i18n";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -55,25 +56,27 @@ export default function RootLayout({
   return (
     <html lang="en" className={inter.variable} suppressHydrationWarning>
       <body className="min-h-screen bg-background font-sans text-foreground antialiased">
-        <Sidebar
-          collapsed={sidebarCollapsed}
-          onToggle={toggleSidebar}
-          mobileOpen={mobileOpen}
-          onMobileClose={() => setMobileOpen(false)}
-          darkMode={darkMode}
-          onToggleDarkMode={toggleDarkMode}
-        />
-        <div
-          className={`wrapper-transition min-h-screen ${
-            sidebarCollapsed ? "lg:ps-[80px]" : "lg:ps-[280px]"
-          }`}
-        >
-          <Header
-            sidebarCollapsed={sidebarCollapsed}
-            onMobileMenuToggle={toggleMobileMenu}
+        <I18nProvider>
+          <Sidebar
+            collapsed={sidebarCollapsed}
+            onToggle={toggleSidebar}
+            mobileOpen={mobileOpen}
+            onMobileClose={() => setMobileOpen(false)}
+            darkMode={darkMode}
+            onToggleDarkMode={toggleDarkMode}
           />
-          <main className="px-4 pt-[86px] pb-8 lg:px-6">{children}</main>
-        </div>
+          <div
+            className={`wrapper-transition min-h-screen ${
+              sidebarCollapsed ? "lg:ps-[80px]" : "lg:ps-[280px]"
+            }`}
+          >
+            <Header
+              sidebarCollapsed={sidebarCollapsed}
+              onMobileMenuToggle={toggleMobileMenu}
+            />
+            <main className="px-4 pt-[86px] pb-8 lg:px-6">{children}</main>
+          </div>
+        </I18nProvider>
       </body>
     </html>
   );

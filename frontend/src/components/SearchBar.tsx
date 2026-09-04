@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback } from "react";
+import { useI18n } from "@/lib/i18n";
 
 interface SearchBarProps {
   onSubmit: (query: string) => void;
@@ -12,9 +13,11 @@ interface SearchBarProps {
 export default function SearchBar({
   onSubmit,
   disabled = false,
-  placeholder = "Ask your knowledge base...",
+  placeholder,
   variant = "default",
 }: SearchBarProps) {
+  const { t } = useI18n();
+  const ph = placeholder ?? t("searchBar.defaultPlaceholder");
   const [query, setQuery] = useState("");
 
   const handleSubmit = useCallback(() => {
@@ -37,7 +40,7 @@ export default function SearchBar({
               handleSubmit();
             }
           }}
-          placeholder={placeholder}
+          placeholder={ph}
           disabled={disabled}
           rows={1}
           className="max-h-32 min-h-[40px] flex-1 resize-none bg-transparent text-sm text-foreground placeholder-muted-foreground focus:outline-none disabled:opacity-50"
@@ -64,7 +67,7 @@ export default function SearchBar({
         onKeyDown={(e) => {
           if (e.key === "Enter") handleSubmit();
         }}
-        placeholder={placeholder}
+        placeholder={ph}
         disabled={disabled}
         className="flex-1 rounded-lg border border-border bg-card px-4 py-3 text-sm text-foreground placeholder-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
       />
@@ -73,7 +76,7 @@ export default function SearchBar({
         disabled={disabled || !query.trim()}
         className="rounded-lg bg-primary px-5 py-3 text-sm font-medium text-primary-foreground hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-primary/50 disabled:opacity-40"
       >
-        Search
+        {t("searchBar.search")}
       </button>
     </div>
   );

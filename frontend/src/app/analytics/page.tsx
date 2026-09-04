@@ -3,8 +3,10 @@
 import { useState, useEffect } from "react";
 import { fetchAnalytics, type AnalyticsData } from "@/lib/api";
 import { sourceTypeMeta } from "@/lib/sourceType";
+import { useI18n } from "@/lib/i18n";
 
 export default function AnalyticsPage() {
+  const { t } = useI18n();
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [days, setDays] = useState(30);
   const [loading, setLoading] = useState(true);
@@ -22,32 +24,32 @@ export default function AnalyticsPage() {
     <div className="mx-auto max-w-7xl space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">Analytics</h1>
-          <p className="mt-1 text-2sm text-muted-foreground">Query patterns and source usage</p>
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">{t("nav.analytics")}</h1>
+          <p className="mt-1 text-2sm text-muted-foreground">{t("an.subtitle")}</p>
         </div>
         <select
           value={days}
           onChange={(e) => setDays(Number(e.target.value))}
           className="form-input w-auto"
         >
-          <option value={7}>Last 7 days</option>
-          <option value={30}>Last 30 days</option>
-          <option value={90}>Last 90 days</option>
+          <option value={7}>{t("an.last7")}</option>
+          <option value={30}>{t("an.last30")}</option>
+          <option value={90}>{t("an.last90")}</option>
         </select>
       </div>
 
       {/* Stats row */}
       <div className="grid gap-4 sm:grid-cols-3">
         <StatBox
-          label="Total Queries"
+          label={t("an.totalQueries")}
           value={loading ? "…" : (data?.total_queries ?? 0).toLocaleString()}
         />
         <StatBox
-          label="Unique Query Patterns"
+          label={t("an.uniquePatterns")}
           value={loading ? "…" : (data?.top_queries?.length ?? 0).toLocaleString()}
         />
         <StatBox
-          label="Data Sources"
+          label={t("an.dataSources")}
           value={loading ? "…" : (data?.source_usage?.length ?? 0).toLocaleString()}
         />
       </div>
@@ -56,13 +58,13 @@ export default function AnalyticsPage() {
         {/* Query volume chart */}
         <div className="rounded-xl border border-border bg-card">
           <div className="border-b border-border px-5 py-4">
-            <h2 className="text-sm font-semibold text-card-foreground">Query Volume</h2>
+            <h2 className="text-sm font-semibold text-card-foreground">{t("an.queryVolume")}</h2>
           </div>
           <div className="p-5">
             {loading ? (
-              <div className="flex h-48 items-center justify-center text-2sm text-muted-foreground">Loading...</div>
+              <div className="flex h-48 items-center justify-center text-2sm text-muted-foreground">{t("common.loading")}</div>
             ) : !data || data.query_volume.length === 0 ? (
-              <div className="flex h-48 items-center justify-center text-2sm text-muted-foreground">No query data yet</div>
+              <div className="flex h-48 items-center justify-center text-2sm text-muted-foreground">{t("an.noQueryData")}</div>
             ) : (
               <div className="flex h-48 items-end gap-1">
                 {data.query_volume.map((d) => (
@@ -90,13 +92,13 @@ export default function AnalyticsPage() {
         {/* Top queries */}
         <div className="rounded-xl border border-border bg-card">
           <div className="border-b border-border px-5 py-4">
-            <h2 className="text-sm font-semibold text-card-foreground">Top Queries</h2>
+            <h2 className="text-sm font-semibold text-card-foreground">{t("an.topQueries")}</h2>
           </div>
           <div className="divide-y divide-border">
             {loading ? (
-              <div className="px-5 py-8 text-center text-2sm text-muted-foreground">Loading...</div>
+              <div className="px-5 py-8 text-center text-2sm text-muted-foreground">{t("common.loading")}</div>
             ) : !data || data.top_queries.length === 0 ? (
-              <div className="px-5 py-8 text-center text-2sm text-muted-foreground">No queries yet</div>
+              <div className="px-5 py-8 text-center text-2sm text-muted-foreground">{t("an.noQueries")}</div>
             ) : (
               data.top_queries.map((q, i) => (
                 <div key={i} className="flex items-center justify-between px-5 py-3">
@@ -114,26 +116,26 @@ export default function AnalyticsPage() {
       {/* Source usage */}
       <div className="rounded-xl border border-border bg-card">
         <div className="border-b border-border px-5 py-4">
-          <h2 className="text-sm font-semibold text-card-foreground">Source Usage</h2>
+          <h2 className="text-sm font-semibold text-card-foreground">{t("an.sourceUsage")}</h2>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-start">
             <thead>
               <tr className="border-b border-border">
-                <th className="px-5 py-3 text-start text-2sm font-semibold text-muted-foreground">Source</th>
-                <th className="px-5 py-3 text-start text-2sm font-semibold text-muted-foreground">Type</th>
-                <th className="px-5 py-3 text-end text-2sm font-semibold text-muted-foreground">Documents</th>
-                <th className="px-5 py-3 text-start text-2sm font-semibold text-muted-foreground">Distribution</th>
+                <th className="px-5 py-3 text-start text-2sm font-semibold text-muted-foreground">{t("an.col.source")}</th>
+                <th className="px-5 py-3 text-start text-2sm font-semibold text-muted-foreground">{t("an.col.type")}</th>
+                <th className="px-5 py-3 text-end text-2sm font-semibold text-muted-foreground">{t("an.col.documents")}</th>
+                <th className="px-5 py-3 text-start text-2sm font-semibold text-muted-foreground">{t("an.col.distribution")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {loading ? (
                 <tr>
-                  <td colSpan={4} className="px-5 py-8 text-center text-2sm text-muted-foreground">Loading...</td>
+                  <td colSpan={4} className="px-5 py-8 text-center text-2sm text-muted-foreground">{t("common.loading")}</td>
                 </tr>
               ) : !data || data.source_usage.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="px-5 py-8 text-center text-2sm text-muted-foreground">No sources indexed yet</td>
+                  <td colSpan={4} className="px-5 py-8 text-center text-2sm text-muted-foreground">{t("an.noSourcesIndexed")}</td>
                 </tr>
               ) : (
                 data.source_usage.map((s, i) => {

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { fetchProjects, type Project } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 
 interface MultiProjectSelectorProps {
   value: string[];
@@ -9,6 +10,7 @@ interface MultiProjectSelectorProps {
 }
 
 export default function MultiProjectSelector({ value, onChange }: MultiProjectSelectorProps) {
+  const { t } = useI18n();
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
@@ -37,10 +39,10 @@ export default function MultiProjectSelector({ value, onChange }: MultiProjectSe
   };
 
   const label = allSelected
-    ? "All projects"
+    ? t("proj.all")
     : value.length === 1
-      ? projects.find((p) => p.id === value[0])?.name ?? "1 project"
-      : `${value.length} projects`;
+      ? projects.find((p) => p.id === value[0])?.name ?? t("proj.oneProject")
+      : t("proj.nProjects", { n: value.length });
 
   if (loading) return <div className="h-9 w-40 animate-pulse rounded-lg bg-secondary" />;
 
@@ -67,7 +69,7 @@ export default function MultiProjectSelector({ value, onChange }: MultiProjectSe
             onClick={() => onChange([])}
             className={`flex w-full items-center justify-between px-3 py-2.5 text-2sm hover:bg-secondary ${allSelected ? "font-semibold text-primary" : "text-foreground"}`}
           >
-            All projects
+            {t("proj.all")}
             {allSelected && <CheckIcon />}
           </button>
           <div className="border-t border-border" />
@@ -87,13 +89,13 @@ export default function MultiProjectSelector({ value, onChange }: MultiProjectSe
                       {checked && <CheckIcon small />}
                     </span>
                     <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                    <span className="text-2xs text-muted-foreground">{p.sourceCount} src</span>
+                    <span className="text-2xs text-muted-foreground">{t("proj.src", { n: p.sourceCount })}</span>
                   </button>
                 </li>
               );
             })}
             {projects.length === 0 && (
-              <li className="px-3 py-2 text-2sm text-muted-foreground">No projects yet</li>
+              <li className="px-3 py-2 text-2sm text-muted-foreground">{t("proj.noProjects")}</li>
             )}
           </ul>
         </div>

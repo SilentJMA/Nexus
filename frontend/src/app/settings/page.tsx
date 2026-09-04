@@ -11,6 +11,7 @@ import {
   type AppSettings,
   type ProviderTestResult,
 } from "@/lib/api";
+import { useI18n, LOCALES } from "@/lib/i18n";
 
 // ---------------------------------------------------------------------------
 // Static metadata
@@ -80,27 +81,27 @@ const PROVIDER_META: Record<
 
 type Capability = "embed" | "distill" | "rerank" | "synthesize";
 
-const CAPABILITIES: { id: Capability; label: string; desc: string; hint: string }[] = [
-  { id: "embed", label: "Embedding", desc: "Turns text into vectors for semantic search.", hint: "Changing the embedding model requires re-syncing sources so stored vectors match." },
-  { id: "distill", label: "Distillation", desc: "Summarises Slack threads and long documents during ingestion.", hint: "A small, fast model is ideal here." },
-  { id: "rerank", label: "Reranking", desc: "Re-scores the top search hits for relevance.", hint: "Only runs when there are 5+ results; keep it fast or disable it in Search." },
-  { id: "synthesize", label: "Synthesis", desc: "Writes the final answer from the evidence.", hint: "This model determines answer quality and latency the most." },
+const CAPABILITIES: { id: Capability; labelKey: string; descKey: string; hintKey: string }[] = [
+  { id: "embed", labelKey: "cap.embed.label", descKey: "cap.embed.desc", hintKey: "cap.embed.hint" },
+  { id: "distill", labelKey: "cap.distill.label", descKey: "cap.distill.desc", hintKey: "cap.distill.hint" },
+  { id: "rerank", labelKey: "cap.rerank.label", descKey: "cap.rerank.desc", hintKey: "cap.rerank.hint" },
+  { id: "synthesize", labelKey: "cap.synthesize.label", descKey: "cap.synthesize.desc", hintKey: "cap.synthesize.hint" },
 ];
 
-const RETRIEVERS: { id: string; label: string; desc: string }[] = [
-  { id: "vector", label: "Vector", desc: "Semantic similarity across all sources" },
-  { id: "fulltext", label: "Full-text", desc: "Keyword match with IDF boosting" },
-  { id: "code", label: "Code", desc: "Semantic search scoped to repositories" },
-  { id: "wiki_vector", label: "Wiki", desc: "Semantic search scoped to wikis/docs" },
-  { id: "slack_fts", label: "Slack messages", desc: "Keyword search over Slack" },
-  { id: "thread_summary", label: "Slack threads", desc: "Distilled thread summaries" },
+const RETRIEVERS: { id: string; labelKey: string; descKey: string }[] = [
+  { id: "vector", labelKey: "ret.vector.label", descKey: "ret.vector.desc" },
+  { id: "fulltext", labelKey: "ret.fulltext.label", descKey: "ret.fulltext.desc" },
+  { id: "code", labelKey: "ret.code.label", descKey: "ret.code.desc" },
+  { id: "wiki_vector", labelKey: "ret.wiki_vector.label", descKey: "ret.wiki_vector.desc" },
+  { id: "slack_fts", labelKey: "ret.slack_fts.label", descKey: "ret.slack_fts.desc" },
+  { id: "thread_summary", labelKey: "ret.thread_summary.label", descKey: "ret.thread_summary.desc" },
 ];
 
-const OIDC_PRESETS: Record<string, { label: string; issuer: string; audienceHint: string }> = {
-  google: { label: "Google", issuer: "https://accounts.google.com", audienceHint: "Your OAuth client ID" },
-  okta: { label: "Okta", issuer: "https://<org>.okta.com/oauth2/default", audienceHint: "api://default" },
-  azure: { label: "Microsoft Entra ID", issuer: "https://login.microsoftonline.com/<tenant>/v2.0", audienceHint: "Application (client) ID" },
-  generic: { label: "Generic OIDC", issuer: "https://issuer.example.com", audienceHint: "Audience / client ID" },
+const OIDC_PRESETS: Record<string, { label: string; issuer: string; audienceHintKey: string }> = {
+  google: { label: "Google", issuer: "https://accounts.google.com", audienceHintKey: "oidc.google.aud" },
+  okta: { label: "Okta", issuer: "https://<org>.okta.com/oauth2/default", audienceHintKey: "oidc.okta.aud" },
+  azure: { label: "Microsoft Entra ID", issuer: "https://login.microsoftonline.com/<tenant>/v2.0", audienceHintKey: "oidc.azure.aud" },
+  generic: { label: "Generic OIDC", issuer: "https://issuer.example.com", audienceHintKey: "oidc.generic.aud" },
 };
 
 // ---------------------------------------------------------------------------
@@ -238,12 +239,13 @@ function sectionPayload(section: Section, f: SettingsForm): Record<string, any> 
   }
 }
 
-const TABS: { id: string; label: string; sections: Section[]; icon: string }[] = [
-  { id: "general", label: "General", sections: ["app", "server"], icon: "M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z" },
-  { id: "providers", label: "LLM Providers", sections: ["providers"], icon: "M8.25 3v1.5M4.5 8.25H3m18 0h-1.5M4.5 12H3m18 0h-1.5m-15 3.75H3m18 0h-1.5M8.25 19.5V21M12 3v1.5m0 15V21m3.75-18v1.5m0 15V21m-9-1.5h10.5a2.25 2.25 0 0 0 2.25-2.25V6.75a2.25 2.25 0 0 0-2.25-2.25H6.75A2.25 2.25 0 0 0 4.5 6.75v10.5a2.25 2.25 0 0 0 2.25 2.25Z" },
-  { id: "search", label: "Search", sections: ["search"], icon: "m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" },
-  { id: "auth", label: "Authentication", sections: ["auth"], icon: "M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" },
-  { id: "notifications", label: "Notifications", sections: ["notifications"], icon: "M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0" },
+const TABS: { id: string; label: string; labelKey: string; sections: Section[]; icon: string }[] = [
+  { id: "general", label: "General", labelKey: "settings.tabs.general", sections: ["app", "server"], icon: "M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z" },
+  { id: "providers", label: "LLM Providers", labelKey: "settings.tabs.providers", sections: ["providers"], icon: "M8.25 3v1.5M4.5 8.25H3m18 0h-1.5M4.5 12H3m18 0h-1.5m-15 3.75H3m18 0h-1.5M8.25 19.5V21M12 3v1.5m0 15V21m3.75-18v1.5m0 15V21m-9-1.5h10.5a2.25 2.25 0 0 0 2.25-2.25V6.75a2.25 2.25 0 0 0-2.25-2.25H6.75A2.25 2.25 0 0 0 4.5 6.75v10.5a2.25 2.25 0 0 0 2.25 2.25Z" },
+  { id: "search", label: "Search", labelKey: "settings.tabs.search", sections: ["search"], icon: "m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" },
+  { id: "auth", label: "Authentication", labelKey: "settings.tabs.auth", sections: ["auth"], icon: "M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" },
+  { id: "notifications", label: "Notifications", labelKey: "settings.tabs.notifications", sections: ["notifications"], icon: "M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0" },
+  { id: "language", label: "Language", labelKey: "settings.tabs.language", sections: [], icon: "m10.5 21 5.25-11.25L21 21m-9-3h7.5M3 5.621a48.474 48.474 0 0 1 6-.371m0 0c1.12 0 2.233.038 3.334.114M9 5.25V3m3.334 2.364C11.176 10.658 7.69 15.08 3 17.502m9.334-12.138c.896.061 1.785.147 2.666.257m-4.589 8.495a18.023 18.023 0 0 1-3.827-5.802" },
 ];
 
 // ---------------------------------------------------------------------------
@@ -251,6 +253,7 @@ const TABS: { id: string; label: string; sections: Section[]; icon: string }[] =
 // ---------------------------------------------------------------------------
 
 export default function SettingsPage() {
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState("general");
   const [baseline, setBaseline] = useState<SettingsForm | null>(null);
   const [form, setForm] = useState<SettingsForm | null>(null);
@@ -269,7 +272,7 @@ export default function SettingsPage() {
     setLoadError(null);
     const data = await fetchSettings();
     if (!data) {
-      setLoadError("Could not load settings from the backend.");
+      setLoadError("st.loadError");
     } else {
       const f = toForm(data);
       setBaseline(f);
@@ -310,14 +313,14 @@ export default function SettingsPage() {
   const validation = useMemo(() => {
     const errors: string[] = [];
     if (!form) return errors;
-    if (form.server.port < 1 || form.server.port > 65535) errors.push("Server port must be between 1 and 65535.");
-    if (form.search.rrf_k < 1) errors.push("RRF K must be at least 1.");
-    if (form.search.rerank_top_n < 1) errors.push("Rerank top N must be at least 1.");
-    if (form.providers.embed.provider === "anthropic") errors.push("Anthropic does not offer embeddings. Pick another provider for Embedding.");
+    if (form.server.port < 1 || form.server.port > 65535) errors.push(t("st.val.port"));
+    if (form.search.rrf_k < 1) errors.push(t("st.val.rrfk"));
+    if (form.search.rerank_top_n < 1) errors.push(t("st.val.rerankTopN"));
+    if (form.providers.embed.provider === "anthropic") errors.push(t("st.val.anthropicEmbed"));
     (Object.keys(form.providers) as Capability[]).forEach((c) => {
-      if (!form.providers[c].model.trim()) errors.push(`${CAPABILITIES.find((x) => x.id === c)?.label} needs a model name.`);
+      if (!form.providers[c].model.trim()) { const cc = CAPABILITIES.find((x) => x.id === c); errors.push(t("st.val.needsModel", { label: cc ? t(cc.labelKey) : c })); }
     });
-    if (form.app.url && !/^https?:\/\//.test(form.app.url)) errors.push("Instance URL must start with http:// or https://.");
+    if (form.app.url && !/^https?:\/\//.test(form.app.url)) errors.push(t("st.val.instanceUrl"));
     return errors;
   }, [form]);
 
@@ -374,22 +377,22 @@ export default function SettingsPage() {
     <div className="mx-auto max-w-6xl">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">Settings</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">{t("settings.title")}</h1>
           <p className="mt-1 text-2sm text-muted-foreground">
-            Instance-wide configuration is written to <code className="rounded bg-secondary px-1 py-0.5 font-mono text-2xs">config.yaml</code> and applied immediately. Notification preferences are per user.
+            {t("st.subtitlePre")}<code className="rounded bg-secondary px-1 py-0.5 font-mono text-2xs">config.yaml</code>{t("st.subtitlePost")}
           </p>
         </div>
         {!isAdmin && (
           <span className="rounded-md bg-warning/10 px-2.5 py-1 text-2xs font-medium text-warning">
-            Read-only: only admins can change instance settings
+            {t("settings.readonly")}
           </span>
         )}
       </div>
 
       {loadError && (
         <div className="mb-6 flex items-center justify-between rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-2sm text-destructive">
-          {loadError}
-          <button onClick={load} className="font-medium underline">Retry</button>
+          {t(loadError)}
+          <button onClick={load} className="font-medium underline">{t("common.retry")}</button>
         </div>
       )}
 
@@ -410,7 +413,7 @@ export default function SettingsPage() {
                 <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
                   <path strokeLinecap="round" strokeLinejoin="round" d={tab.icon} />
                 </svg>
-                <span className="flex-1">{tab.label}</span>
+                <span className="flex-1">{t(tab.labelKey)}</span>
                 {dirty && <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-primary-foreground" : "bg-warning"}`} title="Unsaved changes" />}
               </button>
             );
@@ -419,7 +422,9 @@ export default function SettingsPage() {
 
         {/* Content */}
         <div className="min-w-0 space-y-6 pb-24">
-          {loading || !form ? (
+          {activeTab === "language" ? (
+            <LanguageCard />
+          ) : loading || !form ? (
             <div className="space-y-4">
               {[0, 1].map((i) => (
                 <div key={i} className="h-40 animate-pulse rounded-xl border border-border bg-card" />
@@ -429,49 +434,49 @@ export default function SettingsPage() {
             <fieldset disabled={!isAdmin && activeTab !== "notifications"} className="space-y-6 disabled:opacity-80">
               {activeTab === "general" && (
                 <>
-                  <Card title="Instance" description="How this deployment identifies itself.">
-                    <Field label="Instance name" help="Shown in the header and in notification emails.">
+                  <Card title={t("st.gen.instance")} description={t("st.gen.instanceDesc")}>
+                    <Field label={t("st.gen.instanceName")} help={t("st.gen.instanceNameHelp")}>
                       <input className="form-input" value={form.app.name} onChange={(e) => update("app", { name: e.target.value })} />
                     </Field>
-                    <Field label="Public URL" help="Used to build links in notifications and MCP responses.">
+                    <Field label={t("st.gen.publicUrl")} help={t("st.gen.publicUrlHelp")}>
                       <input className="form-input" type="url" placeholder="https://kb.example.com" value={form.app.url} onChange={(e) => update("app", { url: e.target.value })} />
                     </Field>
-                    <Field label="Default project" help="Pre-selected scope for new users and the MCP server.">
+                    <Field label={t("st.gen.defaultProject")} help={t("st.gen.defaultProjectHelp")}>
                       <select className="form-input" value={form.app.default_project_id} onChange={(e) => update("app", { default_project_id: e.target.value })}>
-                        <option value="">All projects</option>
+                        <option value="">{t("proj.all")}</option>
                         {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                       </select>
                     </Field>
                   </Card>
 
-                  <Card title="Data retention" description="Rows older than these limits are purged hourly by the backend.">
-                    <Field label="Query log" help="Powers the Analytics page.">
+                  <Card title={t("st.gen.retention")} description={t("st.gen.retentionDesc")}>
+                    <Field label={t("st.gen.queryLog")} help={t("st.gen.queryLogHelp")}>
                       <select className="form-input" value={form.app.query_log_retention_days} onChange={(e) => update("app", { query_log_retention_days: Number(e.target.value) })}>
-                        {[30, 60, 90, 180, 365].map((d) => <option key={d} value={d}>{d === 365 ? "1 year" : `${d} days`}</option>)}
+                        {[30, 60, 90, 180, 365].map((d) => <option key={d} value={d}>{d === 365 ? t("st.gen.oneYear") : t("st.gen.days", { d })}</option>)}
                       </select>
                     </Field>
-                    <Field label="Audit log" help="Key creation, source changes, settings updates.">
+                    <Field label={t("st.gen.auditLog")} help={t("st.gen.auditLogHelp")}>
                       <select className="form-input" value={form.app.audit_log_retention_days} onChange={(e) => update("app", { audit_log_retention_days: Number(e.target.value) })}>
-                        {[90, 180, 365, 730].map((d) => <option key={d} value={d}>{d >= 365 ? `${d / 365} year${d > 365 ? "s" : ""}` : `${d} days`}</option>)}
+                        {[90, 180, 365, 730].map((d) => <option key={d} value={d}>{d >= 365 ? (d > 365 ? t("st.gen.years", { y: d / 365 }) : t("st.gen.year", { y: 1 })) : t("st.gen.days", { d })}</option>)}
                       </select>
                     </Field>
                   </Card>
 
-                  <Card title="Server" description="Network settings for the FastAPI backend. Host and port take effect on the next restart.">
+                  <Card title={t("st.gen.server")} description={t("st.gen.serverDesc")}>
                     <div className="grid gap-4 sm:grid-cols-2">
-                      <Field label="Bind host" stacked>
+                      <Field label={t("st.gen.bindHost")} stacked>
                         <input className="form-input font-mono" value={form.server.host} onChange={(e) => update("server", { host: e.target.value })} />
                       </Field>
-                      <Field label="Port" stacked>
+                      <Field label={t("st.gen.port")} stacked>
                         <input className="form-input font-mono" type="number" min={1} max={65535} value={form.server.port} onChange={(e) => update("server", { port: Number(e.target.value) })} />
                       </Field>
                     </div>
-                    <Field label="Log level" stacked>
+                    <Field label={t("st.gen.logLevel")} stacked>
                       <select className="form-input sm:max-w-xs" value={form.server.log_level} onChange={(e) => update("server", { log_level: e.target.value })}>
                         {["debug", "info", "warning", "error"].map((l) => <option key={l} value={l}>{l}</option>)}
                       </select>
                     </Field>
-                    <Field label="Allowed origins (CORS)" help="One origin per line. The web UI origin must be listed." stacked>
+                    <Field label={t("st.gen.cors")} help={t("st.gen.corsHelp")} stacked>
                       <textarea className="form-input min-h-[80px] font-mono text-2sm" value={form.server.cors_origins} onChange={(e) => update("server", { cors_origins: e.target.value })} />
                     </Field>
                   </Card>
@@ -480,7 +485,7 @@ export default function SettingsPage() {
 
               {activeTab === "providers" && (
                 <>
-                  <Card title="Capability routing" description="Each stage of the pipeline can use a different provider and model. Keys are stored in config.yaml and never returned to the browser.">
+                  <Card title={t("st.prov.routing")} description={t("st.prov.routingDesc")}>
                     <div className="space-y-4">
                       {CAPABILITIES.map((cap) => {
                         const pf = form.providers[cap.id];
@@ -492,8 +497,8 @@ export default function SettingsPage() {
                           <div key={cap.id} className="rounded-xl border border-border bg-background/40 p-4">
                             <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
                               <div>
-                                <p className="text-sm font-semibold text-card-foreground">{cap.label}</p>
-                                <p className="text-2xs text-muted-foreground">{cap.desc}</p>
+                                <p className="text-sm font-semibold text-card-foreground">{t(cap.labelKey)}</p>
+                                <p className="text-2xs text-muted-foreground">{t(cap.descKey)}</p>
                               </div>
                               <div className="flex items-center gap-2">
                                 {test?.result && !test.running && (
@@ -507,12 +512,12 @@ export default function SettingsPage() {
                                   disabled={test?.running || !pf.model}
                                   className="rounded-lg border border-border bg-card px-3 py-1.5 text-2xs font-medium text-foreground hover:border-primary/40 disabled:opacity-50"
                                 >
-                                  {test?.running ? "Testing…" : "Test connection"}
+                                  {test?.running ? t("common.saving") : t("st.prov.testConn")}
                                 </button>
                               </div>
                             </div>
                             <div className="grid gap-4 lg:grid-cols-2">
-                              <Labeled label="Provider">
+                              <Labeled label={t("st.prov.provider")}>
                                 <select
                                   className="form-input"
                                   value={pf.provider}
@@ -527,7 +532,7 @@ export default function SettingsPage() {
                                   {FALLBACK_PROVIDERS.map((pv) => <option key={pv} value={pv}>{PROVIDER_META[pv]?.label || pv}</option>)}
                                 </select>
                               </Labeled>
-                              <Labeled label="Model">
+                              <Labeled label={t("st.prov.model")}>
                                 {(() => {
                                   const fetched = models[modelKey(pf)];
                                   const fetchedList = fetched?.list || [];
@@ -540,14 +545,14 @@ export default function SettingsPage() {
                                           value={options.includes(pf.model) ? pf.model : ""}
                                           onChange={(e) => e.target.value && update("providers", { [cap.id]: { ...pf, model: e.target.value } } as Partial<SettingsForm["providers"]>)}
                                         >
-                                          <option value="">{options.length ? "Pick a model…" : "Load models to pick…"}</option>
+                                          <option value="">{options.length ? t("st.prov.pickModel") : t("st.prov.loadToPick")}</option>
                                           {fetchedList.length > 0 && (
-                                            <optgroup label="Available from provider">
+                                            <optgroup label={t("st.prov.availFromProvider")}>
                                               {fetchedList.map((m) => <option key={m} value={m}>{m}</option>)}
                                             </optgroup>
                                           )}
                                           {suggestions.filter((m) => !fetchedList.includes(m)).length > 0 && (
-                                            <optgroup label="Common">
+                                            <optgroup label={t("st.prov.common")}>
                                               {suggestions.filter((m) => !fetchedList.includes(m)).map((m) => <option key={m} value={m}>{m}</option>)}
                                             </optgroup>
                                           )}
@@ -556,47 +561,47 @@ export default function SettingsPage() {
                                           type="button"
                                           onClick={() => loadModels(cap.id)}
                                           disabled={fetched?.loading}
-                                          title="Fetch the live model list from this provider"
+                                          title={t("st.prov.fetchLive")}
                                           className="shrink-0 rounded-lg border border-border bg-card px-2.5 text-2xs font-medium text-foreground hover:border-primary/40 disabled:opacity-50"
                                         >
-                                          {fetched?.loading ? "…" : "Load"}
+                                          {fetched?.loading ? "…" : t("st.prov.load")}
                                         </button>
                                       </div>
                                       <input
                                         className="form-input font-mono"
                                         value={pf.model}
-                                        placeholder={suggestions[0] || "or type a model name"}
+                                        placeholder={suggestions[0] || t("st.prov.orType")}
                                         onChange={(e) => update("providers", { [cap.id]: { ...pf, model: e.target.value } } as Partial<SettingsForm["providers"]>)}
                                       />
                                       {fetched?.error && <p className="text-2xs text-destructive">{fetched.error}</p>}
                                       {fetched && !fetched.error && !fetched.loading && (
-                                        <p className="text-2xs text-muted-foreground">{fetchedList.length} models available</p>
+                                        <p className="text-2xs text-muted-foreground">{t("st.prov.modelsAvailable", { n: fetchedList.length })}</p>
                                       )}
                                     </div>
                                   );
                                 })()}
                               </Labeled>
-                              <Labeled label={meta.needsKey ? "API key" : "API key (optional)"}>
+                              <Labeled label={meta.needsKey ? t("st.prov.apiKey") : t("st.prov.apiKeyOptional")}>
                                 <input
                                   className="form-input font-mono"
                                   type="password"
                                   autoComplete="off"
-                                  placeholder={pf.has_key ? "•••••••• configured (enter to replace)" : meta.keyPlaceholder}
+                                  placeholder={pf.has_key ? t("st.prov.keyConfigured") : meta.keyPlaceholder}
                                   value={pf.api_key}
                                   onChange={(e) => update("providers", { [cap.id]: { ...pf, api_key: e.target.value } } as Partial<SettingsForm["providers"]>)}
                                 />
                               </Labeled>
-                              <Labeled label="Base URL">
+                              <Labeled label={t("st.prov.baseUrl")}>
                                 <input
                                   className="form-input font-mono"
-                                  placeholder={meta.defaultUrl || "provider default"}
+                                  placeholder={meta.defaultUrl || t("st.prov.providerDefault")}
                                   value={pf.base_url}
                                   onChange={(e) => update("providers", { [cap.id]: { ...pf, base_url: e.target.value } } as Partial<SettingsForm["providers"]>)}
                                 />
                               </Labeled>
                             </div>
                             <p className={`mt-2 text-2xs ${embedWarning ? "text-destructive" : "text-muted-foreground"}`}>
-                              {embedWarning ? "Anthropic does not provide embeddings. Choose OpenAI, OpenRouter, Ollama or LM Studio." : cap.hint}
+                              {embedWarning ? t("st.prov.embedWarning") : t(cap.hintKey)}
                             </p>
                           </div>
                         );
@@ -623,7 +628,7 @@ ${CAPABILITIES.map((cap) => {
   const pf = form.providers[cap.id];
   const meta = PROVIDER_META[pf.provider];
   const lines = [
-    `  ${cap.id}:${" ".repeat(Math.max(1, 12 - cap.id.length))}# ${cap.desc}`,
+    `  ${cap.id}:${" ".repeat(Math.max(1, 12 - cap.id.length))}# ${t(cap.descKey)}`,
     `    provider: ${pf.provider}`,
     `    model: ${pf.model || "<model name>"}`,
   ];
@@ -649,32 +654,32 @@ ${Array.from(new Set(CAPABILITIES.map((c) => form.providers[c.id].provider)))
 
               {activeTab === "search" && (
                 <>
-                  <Card title="Fusion & reranking" description="How results from the retrievers are combined and re-scored.">
-                    <NumberField label="RRF K (smoothing)" help="Higher values flatten the rank contribution; 60 is the standard default." value={form.search.rrf_k} min={1} max={200} onChange={(v) => update("search", { rrf_k: v })} />
-                    <NumberField label="Max results per source" help="Caps hits from one source so a single wiki cannot crowd out others." value={form.search.max_results_per_source} min={1} max={20} onChange={(v) => update("search", { max_results_per_source: v })} />
-                    <NumberField label="Context expansion (chunks)" help="Neighbouring chunks pulled in around each hit so answers see full paragraphs." value={form.search.context_expansion_chunks} min={0} max={10} onChange={(v) => update("search", { context_expansion_chunks: v })} />
-                    <Toggle label="LLM reranking" description="Re-score the top hits with the Reranking model. Only runs when 5+ results are found." checked={form.search.rerank_enabled} onChange={(v) => update("search", { rerank_enabled: v })} />
+                  <Card title={t("st.srch.fusion")} description={t("st.srch.fusionDesc")}>
+                    <NumberField label={t("st.srch.rrfk")} help={t("st.srch.rrfkHelp")} value={form.search.rrf_k} min={1} max={200} onChange={(v) => update("search", { rrf_k: v })} />
+                    <NumberField label={t("st.srch.maxPerSource")} help={t("st.srch.maxPerSourceHelp")} value={form.search.max_results_per_source} min={1} max={20} onChange={(v) => update("search", { max_results_per_source: v })} />
+                    <NumberField label={t("st.srch.ctxChunks")} help={t("st.srch.ctxChunksHelp")} value={form.search.context_expansion_chunks} min={0} max={10} onChange={(v) => update("search", { context_expansion_chunks: v })} />
+                    <Toggle label={t("st.srch.llmRerank")} description={t("st.srch.llmRerankDesc")} checked={form.search.rerank_enabled} onChange={(v) => update("search", { rerank_enabled: v })} />
                     {form.search.rerank_enabled && (
                       <div className="grid gap-4 sm:grid-cols-2">
-                        <NumberField label="Rerank top N" stacked value={form.search.rerank_top_n} min={1} max={50} onChange={(v) => update("search", { rerank_top_n: v })} />
-                        <NumberField label="Rerank timeout (s)" stacked help="Falls back to fusion order if the model is slower than this." value={form.search.rerank_timeout_s} min={0.5} max={60} step={0.5} onChange={(v) => update("search", { rerank_timeout_s: v })} />
+                        <NumberField label={t("st.srch.rerankTopN")} stacked value={form.search.rerank_top_n} min={1} max={50} onChange={(v) => update("search", { rerank_top_n: v })} />
+                        <NumberField label={t("st.srch.rerankTimeout")} stacked help={t("st.srch.rerankTimeoutHelp")} value={form.search.rerank_timeout_s} min={0.5} max={60} step={0.5} onChange={(v) => update("search", { rerank_timeout_s: v })} />
                       </div>
                     )}
                   </Card>
 
-                  <Card title="Answer context" description="How much evidence is expanded and how much of it is sent to the synthesis model. Trimming lowers cost and speeds up the first token; the UI always keeps the full source text.">
-                    <NumberField label="Expand top N hits" help="Neighbouring chunks are only merged into this many top hits (one batched query). Lower is faster." value={form.search.context_expansion_top_n} min={0} max={50} onChange={(v) => update("search", { context_expansion_top_n: v })} />
+                  <Card title={t("st.srch.answerCtx")} description={t("st.srch.answerCtxDesc")}>
+                    <NumberField label={t("st.srch.expandTopN")} help={t("st.srch.expandTopNHelp")} value={form.search.context_expansion_top_n} min={0} max={50} onChange={(v) => update("search", { context_expansion_top_n: v })} />
                     <div className="grid gap-4 sm:grid-cols-2">
-                      <NumberField label="Max chars per evidence item" stacked help={`≈ ${Math.round(form.search.synthesis_max_chars_per_item / 4)} tokens each`} value={form.search.synthesis_max_chars_per_item} min={200} max={20000} step={100} onChange={(v) => update("search", { synthesis_max_chars_per_item: v })} />
-                      <NumberField label="Max chars total" stacked help={`≈ ${Math.round(form.search.synthesis_max_total_chars / 4)} tokens of evidence per answer`} value={form.search.synthesis_max_total_chars} min={1000} max={120000} step={500} onChange={(v) => update("search", { synthesis_max_total_chars: v })} />
+                      <NumberField label={t("st.srch.maxCharsItem")} stacked help={t("st.srch.maxCharsItemHelp", { n: Math.round(form.search.synthesis_max_chars_per_item / 4) })} value={form.search.synthesis_max_chars_per_item} min={200} max={20000} step={100} onChange={(v) => update("search", { synthesis_max_chars_per_item: v })} />
+                      <NumberField label={t("st.srch.maxCharsTotal")} stacked help={t("st.srch.maxCharsTotalHelp", { n: Math.round(form.search.synthesis_max_total_chars / 4) })} value={form.search.synthesis_max_total_chars} min={1000} max={120000} step={500} onChange={(v) => update("search", { synthesis_max_total_chars: v })} />
                     </div>
                   </Card>
 
-                  <Card title="Answer cache" description="Return a stored answer for a near-identical question instead of re-running search and synthesis. Opt in per project — cached answers are dropped the moment a project's source finishes a sync, so they never go stale.">
-                    <Toggle label="Enable semantic answer cache" description="Off by default. Only first-turn questions whose every selected project is opted in are eligible." checked={form.search.answer_cache.enabled} onChange={(v) => update("search", { answer_cache: { ...form.search.answer_cache, enabled: v } })} />
+                  <Card title={t("st.srch.answerCache")} description={t("st.srch.answerCacheDesc")}>
+                    <Toggle label={t("st.srch.enableCache")} description={t("st.srch.enableCacheDesc")} checked={form.search.answer_cache.enabled} onChange={(v) => update("search", { answer_cache: { ...form.search.answer_cache, enabled: v } })} />
                     {form.search.answer_cache.enabled && (
                       <>
-                        <Field label="Match threshold" help={`Two questions count as the same above this cosine similarity. ${form.search.answer_cache.similarity_threshold.toFixed(2)} — higher is stricter.`} stacked>
+                        <Field label={t("st.srch.matchThreshold")} help={t("st.srch.matchThresholdHelp", { v: form.search.answer_cache.similarity_threshold.toFixed(2) })} stacked>
                           <input
                             type="range" min={0.9} max={1} step={0.005}
                             value={form.search.answer_cache.similarity_threshold}
@@ -683,16 +688,16 @@ ${Array.from(new Set(CAPABILITIES.map((c) => form.providers[c.id].provider)))
                           />
                         </Field>
                         <div className="grid gap-4 sm:grid-cols-2">
-                          <Field label="Time to live" stacked help="How long a cached answer can live before it expires.">
+                          <Field label={t("st.srch.ttl")} stacked help={t("st.srch.ttlHelp")}>
                             <select className="form-input" value={form.search.answer_cache.ttl_seconds} onChange={(e) => update("search", { answer_cache: { ...form.search.answer_cache, ttl_seconds: Number(e.target.value) } })}>
-                              {[[300, "5 minutes"], [900, "15 minutes"], [1800, "30 minutes"], [3600, "1 hour"], [21600, "6 hours"], [86400, "1 day"]].map(([s, l]) => <option key={s} value={s}>{l}</option>)}
+                              {[[300, "st.srch.ttl.5m"], [900, "st.srch.ttl.15m"], [1800, "st.srch.ttl.30m"], [3600, "st.srch.ttl.1h"], [21600, "st.srch.ttl.6h"], [86400, "st.srch.ttl.1d"]].map(([sv, l]) => <option key={sv} value={sv}>{t(l as string)}</option>)}
                             </select>
                           </Field>
-                          <NumberField label="Max cached answers per scope" stacked help="Oldest answers are evicted beyond this count." value={form.search.answer_cache.max_entries_per_scope} min={1} max={512} onChange={(v) => update("search", { answer_cache: { ...form.search.answer_cache, max_entries_per_scope: v } })} />
+                          <NumberField label={t("st.srch.maxCached")} stacked help={t("st.srch.maxCachedHelp")} value={form.search.answer_cache.max_entries_per_scope} min={1} max={512} onChange={(v) => update("search", { answer_cache: { ...form.search.answer_cache, max_entries_per_scope: v } })} />
                         </div>
-                        <Field label="Opted-in projects" help="Only questions scoped to these projects are cached. Leave empty to keep the cache effectively off." stacked>
+                        <Field label={t("st.srch.optedProjects")} help={t("st.srch.optedProjectsHelp")} stacked>
                           {projects.length === 0 ? (
-                            <p className="text-2xs text-muted-foreground">No projects yet.</p>
+                            <p className="text-2xs text-muted-foreground">{t("proj.noProjects")}</p>
                           ) : (
                             <div className="flex flex-wrap gap-2">
                               {projects.map((p) => {
@@ -718,14 +723,14 @@ ${Array.from(new Set(CAPABILITIES.map((c) => form.providers[c.id].provider)))
                     )}
                   </Card>
 
-                  <Card title="Retriever weights" description="Relative importance of each strategy during fusion. Retrievers are only run when a matching source type exists in scope.">
+                  <Card title={t("st.srch.weights")} description={t("st.srch.weightsDesc")}>
                     <div className="grid gap-4 sm:grid-cols-2">
                       {RETRIEVERS.map((r) => (
                         <div key={r.id} className="rounded-lg border border-border/60 p-3">
                           <div className="mb-2 flex items-center justify-between">
                             <div>
-                              <p className="text-2sm font-medium text-card-foreground">{r.label}</p>
-                              <p className="text-2xs text-muted-foreground">{r.desc}</p>
+                              <p className="text-2sm font-medium text-card-foreground">{t(r.labelKey)}</p>
+                              <p className="text-2xs text-muted-foreground">{t(r.descKey)}</p>
                             </div>
                             <span className="font-mono text-2sm text-foreground">{form.search.retriever_weights[r.id].toFixed(1)}</span>
                           </div>
@@ -740,15 +745,15 @@ ${Array.from(new Set(CAPABILITIES.map((c) => form.providers[c.id].provider)))
                     </div>
                   </Card>
 
-                  <Card title="Freshness (age decay)" description="Half-life in days: a document loses half its score after this many days.">
+                  <Card title={t("st.srch.freshness")} description={t("st.srch.freshnessDesc")}>
                     <div className="grid gap-4 sm:grid-cols-2">
                       {[
-                        ["slack_half_life_days", "Slack"],
-                        ["wiki_half_life_days", "Wiki"],
-                        ["code_half_life_days", "Code"],
-                        ["custom_half_life_days", "Documents / URLs"],
+                        ["slack_half_life_days", t("st.srch.slack")],
+                        ["wiki_half_life_days", t("st.srch.wiki")],
+                        ["code_half_life_days", t("st.srch.code")],
+                        ["custom_half_life_days", t("st.srch.docs")],
                       ].map(([key, label]) => (
-                        <NumberField key={key} label={`${label} (days)`} stacked value={form.search.age_decay[key]} min={7} max={3650} onChange={(v) => update("search", { age_decay: { ...form.search.age_decay, [key]: v } })} />
+                        <NumberField key={key} label={t("st.srch.daysSuffix", { label })} stacked value={form.search.age_decay[key]} min={7} max={3650} onChange={(v) => update("search", { age_decay: { ...form.search.age_decay, [key]: v } })} />
                       ))}
                     </div>
                   </Card>
@@ -757,19 +762,19 @@ ${Array.from(new Set(CAPABILITIES.map((c) => form.providers[c.id].provider)))
 
               {activeTab === "auth" && (
                 <>
-                  <Card title="Status" description="How users currently authenticate.">
+                  <Card title={t("st.auth.status")} description={t("st.auth.statusDesc")}>
                     <div className="flex flex-wrap items-center gap-3">
                       <span className={`rounded-md px-2.5 py-1 text-2xs font-medium ${form.auth.mode === "oidc" ? "bg-success/10 text-success" : "bg-primary/10 text-primary"}`}>
-                        {form.auth.mode === "oidc" ? "Single sign-on (OIDC) + API keys" : "API keys only"}
+                        {form.auth.mode === "oidc" ? t("st.auth.oidcMode") : t("st.auth.keysMode")}
                       </span>
                       <span className="text-2xs text-muted-foreground">
-                        {form.auth.mode === "oidc" ? "Bearer tokens are validated against the issuer below." : "Configure an OIDC issuer to enable SSO for the web UI."}
+                        {form.auth.mode === "oidc" ? t("st.auth.oidcModeHint") : t("st.auth.keysModeHint")}
                       </span>
                     </div>
                   </Card>
 
-                  <Card title="Single sign-on (OIDC)" description="Connect your identity provider. Secrets are write-only.">
-                    <Field label="Provider">
+                  <Card title={t("st.auth.sso")} description={t("st.auth.ssoDesc")}>
+                    <Field label={t("st.prov.provider")}>
                       <select
                         className="form-input"
                         value={form.auth.oidc_provider}
@@ -778,41 +783,41 @@ ${Array.from(new Set(CAPABILITIES.map((c) => form.providers[c.id].provider)))
                           update("auth", { oidc_provider: e.target.value, oidc_issuer: form.auth.oidc_issuer || preset?.issuer || "" });
                         }}
                       >
-                        <option value="">Not configured</option>
+                        <option value="">{t("st.auth.notConfigured")}</option>
                         {Object.entries(OIDC_PRESETS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
                       </select>
                     </Field>
-                    <Field label="Issuer URL" help="Discovery document is read from <issuer>/.well-known/openid-configuration.">
+                    <Field label={t("st.auth.issuer")} help={t("st.auth.issuerHelp")}>
                       <input className="form-input font-mono" placeholder={OIDC_PRESETS[form.auth.oidc_provider]?.issuer || "https://issuer.example.com"} value={form.auth.oidc_issuer} onChange={(e) => update("auth", { oidc_issuer: e.target.value })} />
                     </Field>
-                    <Field label="Audience" help={OIDC_PRESETS[form.auth.oidc_provider]?.audienceHint}>
+                    <Field label={t("st.auth.audience")} help={OIDC_PRESETS[form.auth.oidc_provider] ? t(OIDC_PRESETS[form.auth.oidc_provider].audienceHintKey) : undefined}>
                       <input className="form-input font-mono" value={form.auth.oidc_audience} onChange={(e) => update("auth", { oidc_audience: e.target.value })} />
                     </Field>
-                    <Field label="JWKS URL" help="Leave blank to use the URL from the discovery document.">
+                    <Field label={t("st.auth.jwks")} help={t("st.auth.jwksHelp")}>
                       <input className="form-input font-mono" value={form.auth.oidc_jwks_url} onChange={(e) => update("auth", { oidc_jwks_url: e.target.value })} />
                     </Field>
-                    <Field label="Client ID">
+                    <Field label={t("st.auth.clientId")}>
                       <input className="form-input font-mono" value={form.auth.oidc_client_id} onChange={(e) => update("auth", { oidc_client_id: e.target.value })} />
                     </Field>
-                    <Field label="Client secret">
-                      <input className="form-input font-mono" type="password" autoComplete="off" placeholder={form.auth.has_client_secret ? "•••••••• configured (enter to replace)" : "client secret"} value={form.auth.oidc_client_secret} onChange={(e) => update("auth", { oidc_client_secret: e.target.value })} />
+                    <Field label={t("st.auth.clientSecret")}>
+                      <input className="form-input font-mono" type="password" autoComplete="off" placeholder={form.auth.has_client_secret ? t("st.auth.clientSecretConfigured") : t("st.auth.clientSecretPlaceholder")} value={form.auth.oidc_client_secret} onChange={(e) => update("auth", { oidc_client_secret: e.target.value })} />
                     </Field>
-                    <Field label="Default role" help="Assigned to users on their first SSO login.">
+                    <Field label={t("st.auth.defaultRole")} help={t("st.auth.defaultRoleHelp")}>
                       <select className="form-input" value={form.auth.default_role} onChange={(e) => update("auth", { default_role: e.target.value })}>
-                        <option value="admin">Admin</option>
-                        <option value="member">Member</option>
-                        <option value="viewer">Viewer</option>
+                        <option value="admin">{t("role.admin")}</option>
+                        <option value="member">{t("role.member")}</option>
+                        <option value="viewer">{t("role.viewer")}</option>
                       </select>
                     </Field>
                   </Card>
 
-                  <Card title="API keys" description="Programmatic access for the CLI, MCP server and integrations.">
-                    <Toggle label="Allow API key authentication" description="When off, users can no longer create new keys." checked={form.auth.allow_api_keys} onChange={(v) => update("auth", { allow_api_keys: v })} />
-                    <Toggle label="Require project scope" description="New keys must be bound to a specific project." checked={form.auth.require_project_scope} onChange={(v) => update("auth", { require_project_scope: v })} />
+                  <Card title={t("st.auth.apiKeys")} description={t("st.auth.apiKeysDesc")}>
+                    <Toggle label={t("st.auth.allowKeys")} description={t("st.auth.allowKeysDesc")} checked={form.auth.allow_api_keys} onChange={(v) => update("auth", { allow_api_keys: v })} />
+                    <Toggle label={t("st.auth.requireScope")} description={t("st.auth.requireScopeDesc")} checked={form.auth.require_project_scope} onChange={(v) => update("auth", { require_project_scope: v })} />
                   </Card>
 
-                  <Card title="Invitations" description="Defaults applied when admins invite people from Members & roles.">
-                    <Field label="Invite link expiry (days)" help="How long a new or resent invite link stays valid. 1–365.">
+                  <Card title={t("st.auth.invitations")} description={t("st.auth.invitationsDesc")}>
+                    <Field label={t("st.auth.inviteExpiry")} help={t("st.auth.inviteExpiryHelp")}>
                       <input
                         className="form-input"
                         type="number"
@@ -822,7 +827,7 @@ ${Array.from(new Set(CAPABILITIES.map((c) => form.providers[c.id].provider)))
                         onChange={(e) => update("auth", { invite_expiry_days: Number(e.target.value) })}
                       />
                     </Field>
-                    <Field label="Allowed email domains" help="One per line. Leave blank to allow any domain. Invites to other domains are rejected.">
+                    <Field label={t("st.auth.allowedDomains")} help={t("st.auth.allowedDomainsHelp")}>
                       <textarea
                         className="form-input min-h-[80px] font-mono"
                         placeholder={"example.com\nacme.io"}
@@ -836,14 +841,14 @@ ${Array.from(new Set(CAPABILITIES.map((c) => form.providers[c.id].provider)))
 
               {activeTab === "notifications" && (
                 <>
-                  <Card title="Sync notifications" description="Shown in the bell menu in the header. These preferences are yours only.">
-                    <Toggle label="Sync failure alerts" description="A source's last sync attempt returned an error." checked={form.notifications.sync_failures ?? true} onChange={(v) => update("notifications", { sync_failures: v })} />
-                    <Toggle label="Stale source warnings" description="A scheduled source hasn't synced in over 24 hours." checked={form.notifications.stale_sources ?? true} onChange={(v) => update("notifications", { stale_sources: v })} />
-                    <Toggle label="New source notifications" description="A data source was added to the knowledge base." checked={form.notifications.new_sources ?? false} onChange={(v) => update("notifications", { new_sources: v })} />
+                  <Card title={t("st.notif.sync")} description={t("st.notif.syncDesc")}>
+                    <Toggle label={t("st.notif.syncFail")} description={t("st.notif.syncFailDesc")} checked={form.notifications.sync_failures ?? true} onChange={(v) => update("notifications", { sync_failures: v })} />
+                    <Toggle label={t("st.notif.stale")} description={t("st.notif.staleDesc")} checked={form.notifications.stale_sources ?? true} onChange={(v) => update("notifications", { stale_sources: v })} />
+                    <Toggle label={t("st.notif.new")} description={t("st.notif.newDesc")} checked={form.notifications.new_sources ?? false} onChange={(v) => update("notifications", { new_sources: v })} />
                   </Card>
-                  <Card title="Usage notifications" description="Account-level signals.">
-                    <Toggle label="Rate limit warnings" description="You are approaching your query or token budget." checked={form.notifications.rate_limits ?? true} onChange={(v) => update("notifications", { rate_limits: v })} />
-                    <Toggle label="Weekly usage report" description="A weekly summary of questions asked and sources used." checked={form.notifications.weekly_report ?? true} onChange={(v) => update("notifications", { weekly_report: v })} />
+                  <Card title={t("st.notif.usage")} description={t("st.notif.usageDesc")}>
+                    <Toggle label={t("st.notif.rate")} description={t("st.notif.rateDesc")} checked={form.notifications.rate_limits ?? true} onChange={(v) => update("notifications", { rate_limits: v })} />
+                    <Toggle label={t("st.notif.weekly")} description={t("st.notif.weeklyDesc")} checked={form.notifications.weekly_report ?? true} onChange={(v) => update("notifications", { weekly_report: v })} />
                   </Card>
                 </>
               )}
@@ -860,22 +865,22 @@ ${Array.from(new Set(CAPABILITIES.map((c) => form.providers[c.id].provider)))
               {savedAt && !isDirty ? (
                 <span className="flex items-center gap-1.5 text-success">
                   <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" /></svg>
-                  Settings saved and applied
+                  {t("st.save.applied")}
                 </span>
               ) : saveError || validation[0] ? (
                 <span className="text-destructive">{saveError || validation[0]}</span>
               ) : (
                 <span className="text-muted-foreground">
-                  Unsaved changes in {Array.from(dirtySections).map((s) => TABS.find((t) => t.sections.includes(s))?.label).filter((v, i, a) => a.indexOf(v) === i).join(", ")}
+                  {t("st.save.unsavedIn", { tabs: Array.from(dirtySections).map((sec) => { const tb = TABS.find((tab) => tab.sections.includes(sec)); return tb ? t(tb.labelKey) : ""; }).filter((v, i, a) => v && a.indexOf(v) === i).join(", ") })}
                 </span>
               )}
             </div>
             <div className="flex items-center gap-2">
               <button onClick={handleReset} disabled={!isDirty || saving} className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary disabled:opacity-50">
-                Discard
+                {t("st.save.discard")}
               </button>
               <button onClick={handleSave} disabled={!isDirty || saving || validation.length > 0} className="rounded-lg bg-primary px-5 py-2 text-2sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
-                {saving ? "Saving…" : "Save changes"}
+                {saving ? t("common.saving") : t("common.saveChanges")}
               </button>
             </div>
           </div>
@@ -888,6 +893,50 @@ ${Array.from(new Set(CAPABILITIES.map((c) => form.providers[c.id].provider)))
 // ---------------------------------------------------------------------------
 // Building blocks
 // ---------------------------------------------------------------------------
+
+function LanguageCard() {
+  const { t, locale, setLocale } = useI18n();
+  return (
+    <Card title={t("settings.language.title")} description={t("settings.language.description")}>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {LOCALES.map((l) => {
+          const active = locale === l.code;
+          return (
+            <button
+              key={l.code}
+              type="button"
+              onClick={() => setLocale(l.code)}
+              aria-pressed={active}
+              className={`flex items-center gap-3 rounded-lg border px-4 py-3 text-start transition-colors ${
+                active
+                  ? "border-primary bg-primary/5 ring-1 ring-primary/30"
+                  : "border-border bg-card hover:border-input hover:bg-accent"
+              }`}
+            >
+              <span className="text-2xl leading-none" aria-hidden>{l.flag}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-2sm font-medium text-card-foreground">{l.label}</span>
+                <span className="block truncate text-2xs text-muted-foreground">
+                  {l.english}
+                  {l.dir === "rtl" ? " · RTL" : ""}
+                </span>
+              </span>
+              {active && (
+                <span className="flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary">
+                  <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" />
+                  </svg>
+                  {t("settings.language.active")}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <Callout>{t("settings.language.rtlNote")}</Callout>
+    </Card>
+  );
+}
 
 function Card({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
   return (

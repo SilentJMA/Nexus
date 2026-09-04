@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { fetchProjects, type Project } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 
 interface ProjectSelectorProps {
   value?: string;
@@ -12,6 +13,7 @@ export default function ProjectSelector({
   value,
   onChange,
 }: ProjectSelectorProps) {
+  const { t } = useI18n();
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -52,7 +54,7 @@ export default function ProjectSelector({
         disabled
         className="h-9 rounded-lg border border-border bg-card px-3 text-2sm text-muted-foreground"
       >
-        <option>{error ? "Failed to load" : "No projects"}</option>
+        <option>{error ? t("projsel.failed") : t("projsel.none")}</option>
       </select>
     );
   }

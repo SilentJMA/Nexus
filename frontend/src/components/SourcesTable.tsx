@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect } from "react";
 import type { Source } from "@/lib/api";
 import { sourceTypeMeta } from "@/lib/sourceType";
+import { useI18n } from "@/lib/i18n";
 
 interface SourcesTableProps {
   sources: Source[];
@@ -15,10 +16,10 @@ interface SourcesTableProps {
   onStatusFilterChange?: (value: string) => void;
 }
 
-const STATUS_CONFIG: Record<Source["status"], { label: string; color: string }> = {
-  healthy: { label: "Active", color: "text-emerald-600 bg-emerald-500/10 dark:text-emerald-400" },
-  warning: { label: "Syncing", color: "text-amber-600 bg-amber-500/10 dark:text-amber-400" },
-  error: { label: "Error", color: "text-red-600 bg-red-500/10 dark:text-red-400" },
+const STATUS_CONFIG: Record<Source["status"], { labelKey: string; color: string }> = {
+  healthy: { labelKey: "dash.status.active", color: "text-emerald-600 bg-emerald-500/10 dark:text-emerald-400" },
+  warning: { labelKey: "dash.status.syncing", color: "text-amber-600 bg-amber-500/10 dark:text-amber-400" },
+  error: { labelKey: "dash.status.error", color: "text-red-600 bg-red-500/10 dark:text-red-400" },
 };
 
 const DOT_COLORS: Record<Source["status"], string> = {
@@ -35,6 +36,7 @@ function ActionMenu({ source, onEdit, onDelete, onSync }: {
   onDelete?: (source: Source) => void;
   onSync?: (source: Source) => void;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -68,7 +70,7 @@ function ActionMenu({ source, onEdit, onDelete, onSync }: {
               <svg className="h-4 w-4 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182" />
               </svg>
-              Sync Now
+              {t("srct.syncNow")}
             </button>
           )}
           {onEdit && (
@@ -79,7 +81,7 @@ function ActionMenu({ source, onEdit, onDelete, onSync }: {
               <svg className="h-4 w-4 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125" />
               </svg>
-              Edit
+              {t("common.edit")}
             </button>
           )}
           {onDelete && (
@@ -92,7 +94,7 @@ function ActionMenu({ source, onEdit, onDelete, onSync }: {
                 <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
                 </svg>
-                Delete
+                {t("common.delete")}
               </button>
             </>
           )}
@@ -103,6 +105,7 @@ function ActionMenu({ source, onEdit, onDelete, onSync }: {
 }
 
 export default function SourcesTable({ sources, onEdit, onDelete, onSync, statusFilter: statusFilterProp, onStatusFilterChange }: SourcesTableProps) {
+  const { t } = useI18n();
   const [search, setSearch] = useState("");
   const [statusFilterInternal, setStatusFilterInternal] = useState<string>("");
   const controlled = statusFilterProp !== undefined && onStatusFilterChange !== undefined;
@@ -170,9 +173,9 @@ export default function SourcesTable({ sources, onEdit, onDelete, onSync, status
       {/* Card Header */}
       <div className="flex items-center justify-between border-b border-border px-6 py-4">
         <div>
-          <h2 className="text-sm font-semibold text-card-foreground">All Sources</h2>
+          <h2 className="text-sm font-semibold text-card-foreground">{t("srct.allSources")}</h2>
           <p className="mt-0.5 text-2xs text-muted-foreground">
-            Showing {filtered.length} of {sources.length} source{sources.length !== 1 ? "s" : ""}
+            {t("srct.showing", { shown: filtered.length, total: sources.length })}
           </p>
         </div>
         <div className="flex items-center gap-2.5">
@@ -184,7 +187,7 @@ export default function SourcesTable({ sources, onEdit, onDelete, onSync, status
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search sources"
+              placeholder={t("srct.searchPlaceholder")}
               className="h-9 rounded-md border border-border bg-background ps-9 pe-3 text-2sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             />
           </label>
@@ -193,10 +196,10 @@ export default function SourcesTable({ sources, onEdit, onDelete, onSync, status
             onChange={(e) => setStatusFilter(e.target.value)}
             className="h-9 rounded-md border border-border bg-background px-3 text-2sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
           >
-            <option value="">All statuses</option>
-            <option value="healthy">Active</option>
-            <option value="warning">Syncing</option>
-            <option value="error">Error</option>
+            <option value="">{t("srct.allStatuses")}</option>
+            <option value="healthy">{t("dash.status.active")}</option>
+            <option value="warning">{t("dash.status.syncing")}</option>
+            <option value="error">{t("dash.status.error")}</option>
           </select>
         </div>
       </div>
@@ -214,11 +217,11 @@ export default function SourcesTable({ sources, onEdit, onDelete, onSync, status
                   className="h-4 w-4 rounded border-border text-primary focus:ring-primary"
                 />
               </th>
-              <SortHeader label="Name" sortField="name" />
-              <SortHeader label="Type" sortField="type" />
-              <SortHeader label="Status" sortField="status" />
-              <SortHeader label="Documents" sortField="documentCount" />
-              <SortHeader label="Last Sync" sortField="lastSync" />
+              <SortHeader label={t("common.name")} sortField="name" />
+              <SortHeader label={t("dash.col.type")} sortField="type" />
+              <SortHeader label={t("dash.col.status")} sortField="status" />
+              <SortHeader label={t("dash.col.documents")} sortField="documentCount" />
+              <SortHeader label={t("dash.col.lastSync")} sortField="lastSync" />
               <th className="w-[52px]" />
             </tr>
           </thead>
@@ -258,7 +261,7 @@ export default function SourcesTable({ sources, onEdit, onDelete, onSync, status
                   <td className="px-6 py-3.5">
                     <span className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-2xs font-medium ${statusInfo.color}`}>
                       <span className={`h-1.5 w-1.5 rounded-full ${DOT_COLORS[source.status]}`} />
-                      {statusInfo.label}
+                      {t(statusInfo.labelKey)}
                     </span>
                   </td>
                   <td className="px-6 py-3.5 text-2sm text-card-foreground">
@@ -276,7 +279,7 @@ export default function SourcesTable({ sources, onEdit, onDelete, onSync, status
             {filtered.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-5 py-12 text-center text-2sm text-muted-foreground">
-                  No sources match your filters
+                  {t("srct.noMatch")}
                 </td>
               </tr>
             )}

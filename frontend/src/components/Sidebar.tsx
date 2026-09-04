@@ -1,17 +1,18 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useI18n } from "@/lib/i18n";
 
 interface NavItem {
-  label: string;
+  labelKey: string;
   href: string;
   icon: React.ReactNode;
 }
 
 interface NavSection {
-  title?: string;
+  titleKey?: string;
   items: NavItem[];
 }
 
@@ -19,7 +20,7 @@ const NAV_SECTIONS: NavSection[] = [
   {
     items: [
       {
-        label: "Dashboard",
+        labelKey: "nav.dashboard",
         href: "/",
         icon: (
           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -28,7 +29,7 @@ const NAV_SECTIONS: NavSection[] = [
         ),
       },
       {
-        label: "Knowledge Base",
+        labelKey: "nav.knowledgeBase",
         href: "/query",
         icon: (
           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -39,10 +40,10 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    title: "Content",
+    titleKey: "nav.content",
     items: [
       {
-        label: "Sources",
+        labelKey: "nav.sources",
         href: "/sources",
         icon: (
           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -51,7 +52,7 @@ const NAV_SECTIONS: NavSection[] = [
         ),
       },
       {
-        label: "Projects",
+        labelKey: "nav.projects",
         href: "/projects",
         icon: (
           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -62,10 +63,10 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    title: "Insights",
+    titleKey: "nav.insights",
     items: [
       {
-        label: "Analytics",
+        labelKey: "nav.analytics",
         href: "/analytics",
         icon: (
           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -76,10 +77,10 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    title: "System",
+    titleKey: "nav.system",
     items: [
       {
-        label: "Users",
+        labelKey: "nav.users",
         href: "/admin",
         icon: (
           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -88,7 +89,7 @@ const NAV_SECTIONS: NavSection[] = [
         ),
       },
       {
-        label: "Settings",
+        labelKey: "nav.settings",
         href: "/settings",
         icon: (
           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -119,6 +120,7 @@ export default function Sidebar({
   onToggleDarkMode,
 }: SidebarProps) {
   const pathname = usePathname();
+  const { t } = useI18n();
   const [hovered, setHovered] = useState(false);
 
   // The sidebar expands on hover when collapsed (Metronic pattern)
@@ -158,12 +160,12 @@ export default function Sidebar({
           <div className="flex flex-col gap-5">
             {NAV_SECTIONS.map((section, si) => (
               <div key={si}>
-                {section.title && isExpanded && (
+                {section.titleKey && isExpanded && (
                   <p className="mb-2 px-3 text-2xs font-semibold uppercase tracking-wider text-sidebar-foreground/50">
-                    {section.title}
+                    {t(section.titleKey)}
                   </p>
                 )}
-                {section.title && !isExpanded && (
+                {section.titleKey && !isExpanded && (
                   <div className="mx-auto mb-2 h-px w-8 bg-sidebar-border" />
                 )}
                 <ul className="flex flex-col gap-1">
@@ -191,7 +193,7 @@ export default function Sidebar({
                           >
                             {item.icon}
                           </span>
-                          {isExpanded && <span className="truncate">{item.label}</span>}
+                          {isExpanded && <span className="truncate">{t(item.labelKey)}</span>}
                         </Link>
                       </li>
                     );
@@ -218,7 +220,7 @@ export default function Sidebar({
                 <path strokeLinecap="round" strokeLinejoin="round" d="M21.752 15.002A9.72 9.72 0 0 1 18 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 0 0 3 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 0 0 9.002-5.998Z" />
               </svg>
             )}
-            {isExpanded && <span className="truncate">{darkMode ? "Light Mode" : "Dark Mode"}</span>}
+            {isExpanded && <span className="truncate">{darkMode ? t("nav.lightMode") : t("nav.darkMode")}</span>}
           </button>
 
           {/* Collapse toggle (desktop only) */}
@@ -235,7 +237,7 @@ export default function Sidebar({
             >
               <path strokeLinecap="round" strokeLinejoin="round" d="M18.75 19.5l-7.5-7.5 7.5-7.5m-6 15L5.25 12l7.5-7.5" />
             </svg>
-            {isExpanded && <span className="truncate">Collapse</span>}
+            {isExpanded && <span className="truncate">{t("nav.collapse")}</span>}
           </button>
         </div>
       </aside>
