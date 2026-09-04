@@ -7,6 +7,7 @@ import CitationPanel from "@/components/CitationPanel";
 import MultiProjectSelector from "@/components/MultiProjectSelector";
 import ConversationList from "@/components/ConversationList";
 import MarkdownMessage from "@/components/MarkdownMessage";
+import { useI18n } from "@/lib/i18n";
 import {
   queryKnowledgeBase,
   fetchConversations,
@@ -92,13 +93,14 @@ function parseSSE(
   })();
 }
 
-const STATUS_LABELS: Record<string, string> = {
-  planning: "Planning search strategy…",
-  searching: "Searching your knowledge base…",
-  synthesizing: "Writing the answer…",
+const STATUS_KEYS: Record<string, string> = {
+  planning: "query.status.planning",
+  searching: "query.status.searching",
+  synthesizing: "query.status.synthesizing",
 };
 
 function StatusIndicator({ stage }: { stage: string }) {
+  const { t } = useI18n();
   return (
     <div className="flex items-center gap-2 text-xs text-muted-foreground">
       <span className="flex gap-0.5">
@@ -106,12 +108,13 @@ function StatusIndicator({ stage }: { stage: string }) {
         <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary [animation-delay:-0.15s]" />
         <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary" />
       </span>
-      {STATUS_LABELS[stage] || stage}
+      {STATUS_KEYS[stage] ? t(STATUS_KEYS[stage]) : stage}
     </div>
   );
 }
 
 function CopyButton({ text }: { text: string }) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   return (
     <button
@@ -126,7 +129,7 @@ function CopyButton({ text }: { text: string }) {
       }}
       className="rounded-md px-2 py-1 text-2xs text-muted-foreground hover:bg-secondary hover:text-foreground"
     >
-      {copied ? "Copied" : "Copy"}
+      {copied ? t("common.copied") : t("common.copy")}
     </button>
   );
 }
@@ -140,6 +143,7 @@ function MessageBubble({
   isStreaming: boolean;
   onFollowUp: (q: string) => void;
 }) {
+  const { t } = useI18n();
   if (message.role === "user") {
     return (
       <div className="flex justify-end">
@@ -161,13 +165,13 @@ function MessageBubble({
         <div className="min-w-0 flex-1 space-y-2">
           {message.error ? (
             <div className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-              <p className="font-medium">Something went wrong</p>
+              <p className="font-medium">{t("query.somethingWrong")}</p>
               <p className="mt-1 text-2sm opacity-90">{message.error}</p>
               <button
                 onClick={() => onFollowUp("__retry__")}
                 className="mt-2 text-2sm font-medium underline"
               >
-                Try again
+                {t("query.tryAgain")}
               </button>
             </div>
           ) : message.content ? (
@@ -200,6 +204,7 @@ function MessageBubble({
 const STORAGE_PROJECTS = "nexus-query-projects";
 
 function QueryContent() {
+  const { t } = useI18n();
   const searchParams = useSearchParams();
   const initialQuery = searchParams.get("q") || "";
 
@@ -316,13 +321,13 @@ function QueryContent() {
           onError: (message) => patch((m) => ({ ...m, error: message })),
         });
       } catch (err) {
-        patch((m) => ({ ...m, error: err instanceof Error ? err.message : "Failed to get answer" }));
+        patch((m) => ({ ...m, error: err instanceof Error ? err.message : t("query.failedAnswer") }));
       } finally {
         setIsLoading(false);
         refreshConversations();
       }
     },
-    [projectIds, conversationId, refreshConversations],
+    [projectIds, conversationId, refreshConversations, t],
   );
 
   useEffect(() => {
@@ -355,17 +360,17 @@ function QueryContent() {
           <div className="flex items-center gap-2">
             <button
               onClick={() => setHistoryOpen((o) => !o)}
-              title={historyOpen ? "Hide history" : "Show history"}
+              title={historyOpen ? t("query.hideHistory") : t("query.showHistory")}
               className="hidden rounded-lg p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground md:block"
             >
               <svg className="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
               </svg>
             </button>
-            <h1 className="text-sm font-semibold text-foreground">Knowledge Base</h1>
+            <h1 className="text-sm font-semibold text-foreground">{t("nav.knowledgeBase")}</h1>
             {questionCount > 0 && (
               <span className="rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary">
-                {questionCount} {questionCount === 1 ? "question" : "questions"}
+                {t("dash.questions", { n: questionCount })}
               </span>
             )}
           </div>
@@ -398,11 +403,11 @@ function QueryContent() {
                 <SearchBar
                   onSubmit={executeQuery}
                   disabled={isLoading}
-                  placeholder={messages.length ? "Ask a follow-up question…" : "Ask anything about your knowledge base…"}
+                  placeholder={messages.length ? t("query.followupPlaceholder") : t("dash.askPlaceholder")}
                   variant="chat"
                 />
                 <p className="mt-2 text-center text-2xs text-muted-foreground">
-                  Answers are generated from your indexed sources. Press Enter to send, Shift+Enter for a new line.
+                  {t("query.inputHint")}
                 </p>
               </div>
             </div>
@@ -420,11 +425,12 @@ function QueryContent() {
 }
 
 function EmptyState({ onAsk }: { onAsk: (q: string) => void }) {
+  const { t } = useI18n();
   const suggestions = [
-    "Summarize what this knowledge base covers",
-    "What are the Zalando channel signs and IDs?",
-    "How does authentication work?",
-    "What APIs are available?",
+    t("query.empty.s1"),
+    t("query.empty.s2"),
+    t("query.empty.s3"),
+    t("query.empty.s4"),
   ];
   return (
     <div className="flex h-full flex-col items-center justify-center gap-5 px-4">
@@ -434,9 +440,9 @@ function EmptyState({ onAsk }: { onAsk: (q: string) => void }) {
         </svg>
       </div>
       <div className="text-center">
-        <p className="text-base font-semibold text-foreground">What would you like to know?</p>
+        <p className="text-base font-semibold text-foreground">{t("query.empty.title")}</p>
         <p className="mt-1 text-2sm text-muted-foreground">
-          Search across your documents, wikis, code and conversations. Pick one or more projects above to narrow the scope.
+          {t("query.empty.subtitle")}
         </p>
       </div>
       <div className="grid w-full max-w-xl gap-2 sm:grid-cols-2">

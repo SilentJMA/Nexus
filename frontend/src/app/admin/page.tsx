@@ -15,11 +15,12 @@ import {
   type Invitation,
   type InviteInput,
 } from "@/lib/api";
+import { useI18n, type TFunc } from "@/lib/i18n";
 
-const ROLES: { id: string; label: string; desc: string }[] = [
-  { id: "admin", label: "Admin", desc: "Full access: settings, users, all sources" },
-  { id: "member", label: "Member", desc: "Query, create sources and projects" },
-  { id: "viewer", label: "Viewer", desc: "Read-only: query the knowledge base" },
+const ROLES: { id: string; labelKey: string; descKey: string }[] = [
+  { id: "admin", labelKey: "role.admin", descKey: "adm.role.adminDesc" },
+  { id: "member", labelKey: "role.member", descKey: "adm.role.memberDesc" },
+  { id: "viewer", labelKey: "role.viewer", descKey: "adm.role.viewerDesc" },
 ];
 
 const ROLE_BADGE: Record<string, string> = {
@@ -28,16 +29,16 @@ const ROLE_BADGE: Record<string, string> = {
   viewer: "bg-secondary text-muted-foreground border-border",
 };
 
-function timeAgo(iso: string | null): string {
-  if (!iso) return "Never";
+function timeAgo(iso: string | null, t: TFunc): string {
+  if (!iso) return t("adm.never");
   const diff = Date.now() - new Date(iso).getTime();
   const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "Just now";
-  if (mins < 60) return `${mins} min ago`;
+  if (mins < 1) return t("adm.justNow");
+  if (mins < 60) return t("time.minutesAgo", { n: mins });
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} hr ago`;
+  if (hours < 24) return t("time.hoursAgo", { n: hours });
   const days = Math.floor(hours / 24);
-  return `${days} day${days > 1 ? "s" : ""} ago`;
+  return t("time.daysAgo", { n: days });
 }
 
 function inviteUrl(token: string): string {
@@ -46,6 +47,7 @@ function inviteUrl(token: string): string {
 }
 
 export default function AdminUsersPage() {
+  const { t } = useI18n();
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [invites, setInvites] = useState<Invitation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -104,7 +106,7 @@ export default function AdminUsersPage() {
   };
 
   const removeUser = async (u: ManagedUser) => {
-    if (!confirm(`Delete ${u.name} (${u.email})? This also revokes their API keys. This cannot be undone.`)) return;
+    if (!confirm(t("adm.confirmDelete", { name: u.name, email: u.email }))) return;
     setBusyId(u.id);
     setRowError(null);
     try {
@@ -132,7 +134,7 @@ export default function AdminUsersPage() {
   };
 
   const doRevoke = async (inv: Invitation) => {
-    if (!confirm(`Revoke the invitation for ${inv.email}?`)) return;
+    if (!confirm(t("adm.confirmRevoke", { email: inv.email }))) return;
     setBusyId(inv.id);
     setRowError(null);
     try {
@@ -160,9 +162,9 @@ export default function AdminUsersPage() {
     return (
       <div className="mx-auto max-w-6xl">
         <div className="rounded-xl border border-border bg-card p-8 text-center">
-          <h1 className="text-lg font-semibold text-card-foreground">Users</h1>
+          <h1 className="text-lg font-semibold text-card-foreground">{t("nav.users")}</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Only administrators can manage users. Ask an admin if you need access.
+            {t("adm.accessBody")}
           </p>
         </div>
       </div>
@@ -173,8 +175,8 @@ export default function AdminUsersPage() {
     <div className="mx-auto max-w-6xl">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">Members &amp; roles</h1>
-          <p className="text-2sm text-muted-foreground">Manage who can access this Nexus instance and what they can do.</p>
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">{t("adm.title")}</h1>
+          <p className="text-2sm text-muted-foreground">{t("adm.subtitle")}</p>
         </div>
         <div className="flex items-center gap-2.5">
           <button
@@ -182,14 +184,14 @@ export default function AdminUsersPage() {
             onClick={() => setShowInvite(true)}
             className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary"
           >
-            Invite people
+            {t("adm.invitePeople")}
           </button>
           <button
             type="button"
             onClick={() => setShowCreate(true)}
             className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90"
           >
-            + Add user
+            {t("adm.addUser")}
           </button>
         </div>
       </div>
@@ -197,11 +199,11 @@ export default function AdminUsersPage() {
       <div className="mb-4 flex items-center gap-3">
         <input
           className="form-input max-w-xs"
-          placeholder="Search by name or email…"
+          placeholder={t("adm.searchPlaceholder")}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        {!loading && <span className="text-2xs text-muted-foreground">{filtered.length} of {users.length} users</span>}
+        {!loading && <span className="text-2xs text-muted-foreground">{t("adm.userCount", { shown: filtered.length, total: users.length })}</span>}
       </div>
 
       {rowError && <div className="mb-4 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2 text-2sm text-destructive">{rowError}</div>}
@@ -212,11 +214,11 @@ export default function AdminUsersPage() {
           <table className="w-full min-w-[720px] text-left text-2sm">
             <thead>
               <tr className="border-b border-border text-2xs uppercase tracking-wide text-muted-foreground">
-                <th className="px-4 py-3 font-medium">Member</th>
-                <th className="px-4 py-3 font-medium">Role</th>
-                <th className="px-4 py-3 font-medium">API keys</th>
-                <th className="px-4 py-3 font-medium">Recent activity</th>
-                <th className="px-4 py-3 font-medium text-right">Actions</th>
+                <th className="px-4 py-3 font-medium">{t("adm.col.member")}</th>
+                <th className="px-4 py-3 font-medium">{t("common.role")}</th>
+                <th className="px-4 py-3 font-medium">{t("adm.col.apiKeys")}</th>
+                <th className="px-4 py-3 font-medium">{t("adm.col.recentActivity")}</th>
+                <th className="px-4 py-3 font-medium text-right">{t("common.actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -227,7 +229,7 @@ export default function AdminUsersPage() {
                   </tr>
                 ))
               ) : filtered.length === 0 ? (
-                <tr><td colSpan={5} className="px-4 py-10 text-center text-muted-foreground">No users found.</td></tr>
+                <tr><td colSpan={5} className="px-4 py-10 text-center text-muted-foreground">{t("adm.noUsers")}</td></tr>
               ) : (
                 filtered.map((u) => {
                   const isSelf = u.id === meId;
@@ -240,7 +242,7 @@ export default function AdminUsersPage() {
                             {u.name.slice(0, 2)}
                           </div>
                           <div className="min-w-0">
-                            <p className="truncate font-medium text-card-foreground">{u.name}{isSelf && <span className="ml-1.5 text-2xs font-normal text-muted-foreground">(you)</span>}</p>
+                            <p className="truncate font-medium text-card-foreground">{u.name}{isSelf && <span className="ml-1.5 text-2xs font-normal text-muted-foreground">{t("adm.you")}</span>}</p>
                             <p className="truncate text-2xs text-muted-foreground">{u.email}</p>
                           </div>
                         </div>
@@ -250,14 +252,14 @@ export default function AdminUsersPage() {
                           className={`rounded-md border px-2 py-1 text-2xs font-medium ${ROLE_BADGE[u.role] || ROLE_BADGE.viewer} disabled:opacity-60`}
                           value={u.role}
                           disabled={busyId === u.id || isLastAdmin}
-                          title={isLastAdmin ? "The last admin's role can't be changed" : undefined}
+                          title={isLastAdmin ? t("adm.lastAdminRole") : undefined}
                           onChange={(e) => changeRole(u, e.target.value)}
                         >
-                          {ROLES.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+                          {ROLES.map((r) => <option key={r.id} value={r.id}>{t(r.labelKey)}</option>)}
                         </select>
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">{u.api_key_count}</td>
-                      <td className="px-4 py-3 text-muted-foreground">{timeAgo(u.last_active_at)}</td>
+                      <td className="px-4 py-3 text-muted-foreground">{timeAgo(u.last_active_at, t)}</td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
@@ -266,16 +268,16 @@ export default function AdminUsersPage() {
                             disabled={busyId === u.id}
                             className="rounded-md border border-border px-2.5 py-1 text-2xs font-medium text-foreground hover:bg-secondary disabled:opacity-40"
                           >
-                            Edit
+                            {t("common.edit")}
                           </button>
                           <button
                             type="button"
                             onClick={() => removeUser(u)}
                             disabled={busyId === u.id || isSelf || isLastAdmin}
-                            title={isSelf ? "You can't delete your own account" : isLastAdmin ? "Can't delete the last admin" : "Delete user"}
+                            title={isSelf ? t("adm.cantDeleteSelf") : isLastAdmin ? t("adm.cantDeleteLastAdmin") : t("adm.deleteUser")}
                             className="rounded-md border border-border px-2.5 py-1 text-2xs font-medium text-destructive hover:border-destructive/40 hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-40"
                           >
-                            Delete
+                            {t("common.delete")}
                           </button>
                         </div>
                       </td>
@@ -292,7 +294,7 @@ export default function AdminUsersPage() {
       {!loading && invites.length > 0 && (
         <div className="mt-8">
           <div className="mb-3 flex items-center gap-2">
-            <h2 className="text-base font-semibold text-foreground">Pending invitations</h2>
+            <h2 className="text-base font-semibold text-foreground">{t("adm.pendingTitle")}</h2>
             <span className="rounded-full bg-secondary px-2 py-0.5 text-2xs font-medium text-muted-foreground">{invites.length}</span>
           </div>
           <div className="overflow-hidden rounded-xl border border-border bg-card">
@@ -300,10 +302,10 @@ export default function AdminUsersPage() {
               <table className="w-full min-w-[720px] text-left text-2sm">
                 <thead>
                   <tr className="border-b border-border text-2xs uppercase tracking-wide text-muted-foreground">
-                    <th className="px-4 py-3 font-medium">Invitee</th>
+                    <th className="px-4 py-3 font-medium">{t("adm.col.invitee")}</th>
                     <th className="px-4 py-3 font-medium">Role</th>
-                    <th className="px-4 py-3 font-medium">Invited by</th>
-                    <th className="px-4 py-3 font-medium">Expires</th>
+                    <th className="px-4 py-3 font-medium">{t("adm.col.invitedBy")}</th>
+                    <th className="px-4 py-3 font-medium">{t("adm.col.expires")}</th>
                     <th className="px-4 py-3 font-medium text-right">Actions</th>
                   </tr>
                 </thead>
@@ -316,11 +318,11 @@ export default function AdminUsersPage() {
                       </td>
                       <td className="px-4 py-3">
                         <span className={`rounded-md border px-2 py-1 text-2xs font-medium ${ROLE_BADGE[inv.role] || ROLE_BADGE.viewer}`}>
-                          {ROLES.find((r) => r.id === inv.role)?.label || inv.role}
+                          {ROLES.find((r) => r.id === inv.role) ? t(ROLES.find((r) => r.id === inv.role)!.labelKey) : inv.role}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-muted-foreground">{inv.invited_by_name || "None"}</td>
-                      <td className="px-4 py-3 text-muted-foreground">{inv.expires_at ? new Date(inv.expires_at).toLocaleDateString() : "No expiry"}</td>
+                      <td className="px-4 py-3 text-muted-foreground">{inv.invited_by_name || t("adm.none")}</td>
+                      <td className="px-4 py-3 text-muted-foreground">{inv.expires_at ? new Date(inv.expires_at).toLocaleDateString() : t("adm.noExpiry")}</td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
@@ -328,7 +330,7 @@ export default function AdminUsersPage() {
                             onClick={() => copyLink(inv.token)}
                             className="rounded-md border border-border px-2.5 py-1 text-2xs font-medium text-foreground hover:bg-secondary"
                           >
-                            {copiedId === inv.token ? "Copied!" : "Copy link"}
+                            {copiedId === inv.token ? t("adm.copiedBang") : t("common.copyLink")}
                           </button>
                           <button
                             type="button"
@@ -336,7 +338,7 @@ export default function AdminUsersPage() {
                             disabled={busyId === inv.id}
                             className="rounded-md border border-border px-2.5 py-1 text-2xs font-medium text-foreground hover:bg-secondary disabled:opacity-40"
                           >
-                            Resend
+                            {t("adm.resend")}
                           </button>
                           <button
                             type="button"
@@ -344,7 +346,7 @@ export default function AdminUsersPage() {
                             disabled={busyId === inv.id}
                             className="rounded-md border border-border px-2.5 py-1 text-2xs font-medium text-destructive hover:border-destructive/40 hover:bg-destructive/10 disabled:opacity-40"
                           >
-                            Revoke
+                            {t("adm.revoke")}
                           </button>
                         </div>
                       </td>
@@ -404,6 +406,7 @@ function Modal({ title, subtitle, onClose, children }: { title: string; subtitle
 }
 
 function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreated: (u: ManagedUser) => void }) {
+  const { t } = useI18n();
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [role, setRole] = useState("member");
@@ -412,7 +415,7 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
 
   const submit = async () => {
     if (!email.trim() || !name.trim()) {
-      setErr("Name and email are required.");
+      setErr(t("adm.nameEmailRequired"));
       return;
     }
     setSaving(true);
@@ -426,28 +429,28 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
   };
 
   return (
-    <Modal title="Add user" subtitle="Creates the user record. They sign in via SSO with this email, or you can issue them an API key afterwards." onClose={onClose}>
+    <Modal title={t("adm.createTitle")} subtitle={t("adm.createSub")} onClose={onClose}>
       <div className="mt-4 space-y-3">
         <div>
-          <label className="mb-1 block text-2xs font-medium text-muted-foreground">Full name</label>
-          <input className="form-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ada Lovelace" autoFocus />
+          <label className="mb-1 block text-2xs font-medium text-muted-foreground">{t("adm.fullName")}</label>
+          <input className="form-input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("adm.createNamePlaceholder")} autoFocus />
         </div>
         <div>
-          <label className="mb-1 block text-2xs font-medium text-muted-foreground">Email</label>
-          <input className="form-input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="ada@example.com" />
+          <label className="mb-1 block text-2xs font-medium text-muted-foreground">{t("common.email")}</label>
+          <input className="form-input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t("adm.emailPlaceholder")} />
         </div>
         <div>
-          <label className="mb-1 block text-2xs font-medium text-muted-foreground">Role</label>
+          <label className="mb-1 block text-2xs font-medium text-muted-foreground">{t("common.role")}</label>
           <select className="form-input" value={role} onChange={(e) => setRole(e.target.value)}>
-            {ROLES.map((r) => <option key={r.id} value={r.id}>{r.label}: {r.desc}</option>)}
+            {ROLES.map((r) => <option key={r.id} value={r.id}>{t(r.labelKey)}: {t(r.descKey)}</option>)}
           </select>
         </div>
       </div>
       {err && <p className="mt-3 text-2xs text-destructive">{err}</p>}
       <div className="mt-5 flex justify-end gap-2">
-        <button type="button" onClick={onClose} className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary">Cancel</button>
+        <button type="button" onClick={onClose} className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary">{t("common.cancel")}</button>
         <button type="button" onClick={submit} disabled={saving} className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
-          {saving ? "Creating…" : "Create user"}
+          {saving ? t("adm.creating") : t("adm.createUser")}
         </button>
       </div>
     </Modal>
@@ -455,6 +458,7 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
 }
 
 function EditUserModal({ user, isLastAdmin, onClose, onSaved }: { user: ManagedUser; isLastAdmin: boolean; onClose: () => void; onSaved: (u: ManagedUser) => void }) {
+  const { t } = useI18n();
   const [name, setName] = useState(user.name);
   const [role, setRole] = useState(user.role);
   const [saving, setSaving] = useState(false);
@@ -462,7 +466,7 @@ function EditUserModal({ user, isLastAdmin, onClose, onSaved }: { user: ManagedU
 
   const submit = async () => {
     if (!name.trim()) {
-      setErr("Name is required.");
+      setErr(t("adm.nameRequired"));
       return;
     }
     setSaving(true);
@@ -483,25 +487,25 @@ function EditUserModal({ user, isLastAdmin, onClose, onSaved }: { user: ManagedU
   };
 
   return (
-    <Modal title="Edit user" subtitle={user.email} onClose={onClose}>
+    <Modal title={t("adm.editTitle")} subtitle={user.email} onClose={onClose}>
       <div className="mt-4 space-y-3">
         <div>
-          <label className="mb-1 block text-2xs font-medium text-muted-foreground">Full name</label>
+          <label className="mb-1 block text-2xs font-medium text-muted-foreground">{t("adm.fullName")}</label>
           <input className="form-input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
         </div>
         <div>
-          <label className="mb-1 block text-2xs font-medium text-muted-foreground">Role</label>
+          <label className="mb-1 block text-2xs font-medium text-muted-foreground">{t("common.role")}</label>
           <select className="form-input" value={role} onChange={(e) => setRole(e.target.value as ManagedUser["role"])} disabled={isLastAdmin}>
-            {ROLES.map((r) => <option key={r.id} value={r.id}>{r.label}: {r.desc}</option>)}
+            {ROLES.map((r) => <option key={r.id} value={r.id}>{t(r.labelKey)}: {t(r.descKey)}</option>)}
           </select>
-          {isLastAdmin && <p className="mt-1 text-2xs text-muted-foreground">This is the last admin; their role can&apos;t be changed.</p>}
+          {isLastAdmin && <p className="mt-1 text-2xs text-muted-foreground">{t("adm.lastAdminNote")}</p>}
         </div>
       </div>
       {err && <p className="mt-3 text-2xs text-destructive">{err}</p>}
       <div className="mt-5 flex justify-end gap-2">
-        <button type="button" onClick={onClose} className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary">Cancel</button>
+        <button type="button" onClick={onClose} className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary">{t("common.cancel")}</button>
         <button type="button" onClick={submit} disabled={saving} className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
-          {saving ? "Saving…" : "Save changes"}
+          {saving ? t("common.saving") : t("common.saveChanges")}
         </button>
       </div>
     </Modal>
@@ -511,6 +515,7 @@ function EditUserModal({ user, isLastAdmin, onClose, onSaved }: { user: ManagedU
 type InviteRow = { email: string; role: string };
 
 function InviteModal({ onClose, onInvited }: { onClose: () => void; onInvited: (created: Invitation[]) => void }) {
+  const { t } = useI18n();
   const [rows, setRows] = useState<InviteRow[]>([{ email: "", role: "member" }]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -528,7 +533,7 @@ function InviteModal({ onClose, onInvited }: { onClose: () => void; onInvited: (
       .map((r) => ({ email: r.email.trim(), role: r.role }))
       .filter((r) => r.email.length > 0);
     if (invites.length === 0) {
-      setErr("Add at least one email address.");
+      setErr(t("adm.addAtLeastOne"));
       return;
     }
     setSaving(true);
@@ -559,17 +564,17 @@ function InviteModal({ onClose, onInvited }: { onClose: () => void; onInvited: (
 
   if (done) {
     return (
-      <Modal title="Invitations sent" subtitle="Share each link with the person you invited; it provisions their account when they open it." onClose={onClose}>
+      <Modal title={t("adm.invitedTitle")} subtitle={t("adm.invitedSub")} onClose={onClose}>
         <div className="mt-4 space-y-2">
           {done.map((inv) => (
             <div key={inv.id} className="rounded-lg border border-border p-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="truncate text-2sm font-medium text-card-foreground">{inv.email}</p>
-                  <p className="text-2xs text-muted-foreground">{ROLES.find((r) => r.id === inv.role)?.label || inv.role}</p>
+                  <p className="text-2xs text-muted-foreground">{ROLES.find((r) => r.id === inv.role) ? t(ROLES.find((r) => r.id === inv.role)!.labelKey) : inv.role}</p>
                 </div>
                 <button type="button" onClick={() => copyLink(inv.token)} className="shrink-0 rounded-md border border-border px-2.5 py-1 text-2xs font-medium text-foreground hover:bg-secondary">
-                  {copied === inv.token ? "Copied!" : "Copy link"}
+                  {copied === inv.token ? t("adm.copiedBang") : t("common.copyLink")}
                 </button>
               </div>
             </div>
@@ -581,34 +586,34 @@ function InviteModal({ onClose, onInvited }: { onClose: () => void; onInvited: (
           )}
         </div>
         <div className="mt-5 flex justify-end">
-          <button type="button" onClick={onClose} className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90">Done</button>
+          <button type="button" onClick={onClose} className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90">{t("common.done")}</button>
         </div>
       </Modal>
     );
   }
 
   return (
-    <Modal title="Invite people" subtitle="Invite teammates by email. Each gets a link that provisions their account with the role you pick." onClose={onClose}>
+    <Modal title={t("adm.inviteTitle")} subtitle={t("adm.inviteSub")} onClose={onClose}>
       <div className="mt-4 space-y-2.5">
         {rows.map((r, i) => (
           <div key={i} className="flex items-center gap-2">
             <input
               className="form-input flex-1"
               type="email"
-              placeholder="name@example.com"
+              placeholder={t("adm.invitePlaceholder")}
               value={r.email}
               onChange={(e) => setRow(i, { email: e.target.value })}
               autoFocus={i === 0}
             />
             <select className="form-input w-28" value={r.role} onChange={(e) => setRow(i, { role: e.target.value })}>
-              {ROLES.map((role) => <option key={role.id} value={role.id}>{role.label}</option>)}
+              {ROLES.map((role) => <option key={role.id} value={role.id}>{t(role.labelKey)}</option>)}
             </select>
             <button
               type="button"
               onClick={() => removeRow(i)}
               disabled={rows.length === 1}
               className="rounded-md border border-border px-2 py-2 text-2xs text-muted-foreground hover:bg-secondary disabled:opacity-30"
-              title="Remove"
+              title={t("adm.remove")}
             >
               ✕
             </button>
@@ -616,7 +621,7 @@ function InviteModal({ onClose, onInvited }: { onClose: () => void; onInvited: (
         ))}
       </div>
       <button type="button" onClick={addRow} disabled={rows.length >= 25} className="mt-3 text-2xs font-medium text-primary hover:underline disabled:opacity-40">
-        + Add more
+        {t("adm.addMore")}
       </button>
       {errors.length > 0 && (
         <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-2xs text-amber-700 dark:text-amber-400">
@@ -625,9 +630,9 @@ function InviteModal({ onClose, onInvited }: { onClose: () => void; onInvited: (
       )}
       {err && <p className="mt-3 text-2xs text-destructive">{err}</p>}
       <div className="mt-5 flex justify-end gap-2">
-        <button type="button" onClick={onClose} className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary">Cancel</button>
+        <button type="button" onClick={onClose} className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary">{t("common.cancel")}</button>
         <button type="button" onClick={submit} disabled={saving} className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
-          {saving ? "Sending…" : "Send invitations"}
+          {saving ? t("adm.sending") : t("adm.sendInvites")}
         </button>
       </div>
     </Modal>

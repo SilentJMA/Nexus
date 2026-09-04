@@ -14,6 +14,7 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across six parallel r
 - **Caching & Cost Control** — A shared Redis + in-process cache layer for the paid query path: query embeddings and LLM rerank scores are cached across requests, the synthesis prompt is structured as a cacheable prefix for provider prompt caching (Anthropic `cache_control`, OpenAI/OpenRouter automatic), and an opt-in per-project semantic answer cache returns a stored answer for near-identical questions. Per-query token usage and cache hit-rates are logged and exposed on `/api/analytics`
 - **Self-service Settings** — Every config section (instance, providers, search, auth, server) editable in the UI and hot-reloaded, with live provider connection tests and an equivalent-YAML preview. The Search tab tunes the full pipeline including context shaping and the opt-in answer cache (threshold, TTL, per-project opt-in)
 - **Operations Built In** — Derived notifications (sync failures, stale sources) with per-user preferences, analytics from the query log, retention purge, and a watchdog that resets syncs stuck in `running`
+- **Multilingual UI (i18n)** — The entire web interface ships in **English, French, Spanish, German, and Arabic**, chosen per user in Settings → Language (or the header switcher) and persisted in the browser. Arabic switches the whole app to right-to-left. A lightweight client-side dictionary with English fallback means untranslated strings degrade gracefully rather than break
 - **Three Interfaces** — Web UI, CLI, and MCP server for integration with Claude Code, Cursor, or any MCP-compatible client
 - **Project Scoping** — Organize sources into projects with role-based access (admin/member/viewer) and per-project API keys
 - **User & Invitation Management** — Admin **Members & roles** page with full user CRUD (last-admin protection) plus an email invitation flow — multi-recipient invites with per-role assignment, copy/resend/revoke on pending invites, a configurable link-expiry window and email-domain allow-list, and a public accept page (`/invite/<token>`) that provisions the account
@@ -35,7 +36,7 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across six parallel r
 
 | Layer | Stack |
 |-------|-------|
-| Frontend | Next.js 15, Tailwind CSS v4, Inter font, TypeScript |
+| Frontend | Next.js 15, Tailwind CSS v4, Inter font, TypeScript, i18n (5 languages incl. RTL Arabic) |
 | Backend | Python 3.12, FastAPI, SQLAlchemy 2.0 (async), Alembic |
 | Database | PostgreSQL 17 + pgvector (HNSW indexes) |
 | Cache | Redis 7 — rate limiting + query-path cache (embeddings, rerank scores, semantic answers), with a bounded in-process fallback |
@@ -214,6 +215,17 @@ curl -N -X POST http://localhost:8000/api/query \
   -d '{"query": "What is the zalando.de channel id?", "project_ids": [], "conversation_id": null}'
 ```
 
+## Internationalization (i18n)
+
+The web UI is fully localized into five languages — **English (`en`), French (`fr`), Spanish (`es`), German (`de`), and Arabic (`ar`)** — with no build step or server round-trip: language is a per-browser preference resolved entirely on the client.
+
+- **Where to set it** — Settings → **Language** (a card of language tiles, available to every user regardless of role), or the quick switcher in the header user menu. The choice is saved to `localStorage` under `nexus-locale`.
+- **Right-to-left** — selecting Arabic sets `dir="rtl"` on `<html>`; because the UI is built with CSS logical properties (`ps-`/`pe-`/`start-`/`end-`), the entire layout — sidebar, menus, tables, forms — mirrors automatically.
+- **How it works** — a small React context (`src/lib/i18n.tsx`) exposes `t(key, vars?)` and the active `locale`/`dir`. Dictionaries live one-file-per-locale under `src/lib/locales/`, each ~615 keys. `t()` resolves against the active locale, then falls back to English, then to the key itself, so a missing translation renders in English instead of breaking. Interpolation uses `{name}` placeholders; the active locale is mirrored onto `<html lang>`/`<html dir>`.
+- **Coverage** — every page (Dashboard, Knowledge Base, Sources, Projects, Analytics, Admin, Profile, Settings, Invite, onboarding) and shared component is translated, including dynamic strings such as relative timestamps, status labels, validation messages, and toasts. Two developer-only reference blocks in Settings → LLM Providers (the OpenAI-compatible callout and the generated `config.yaml` preview) are intentionally left in English.
+
+**Adding a language:** add a `<code>.ts` file under `src/lib/locales/` exporting the same keys, then register it in the `LOCALES` array and `DICTS` map in `src/lib/i18n.tsx` (with its endonym, English name, `dir`, and flag).
+
 ## Sync, Notifications & Retention
 
 - **Scheduler** — sources with a schedule are polled every 60 s; `POST /api/sources/{id}/sync` runs one immediately.
@@ -292,7 +304,7 @@ Key tables: `users` (with JSONB `preferences`), `projects`, `project_members`, `
 │   ├── src/
 │   │   ├── app/            # Next.js pages (dashboard, sources, projects, query, profile, settings, admin)
 │   │   ├── components/     # Sidebar, Header, StatsCard, SourcesTable, SearchBar
-│   │   └── lib/            # API client + types
+│   │   └── lib/            # API client + types, i18n context (i18n.tsx) + locale dictionaries (locales/)
 │   └── Dockerfile
 ├── docker/
 │   └── postgres/init.sql   # pgvector + pg_trgm extensions

@@ -2,6 +2,7 @@
 
 Generated: 2026-09-01 09:52:43
 Manually updated: 2026-09-04 — query-path caching layer (`app/cache.py`, `synthesis_prompt.py`), context shaping, opt-in answer cache, provider token accounting, the redesigned Profile page, and the reworked Settings page (context-shaping + answer-cache controls, editable via `/api/settings`).
+Manually updated: 2026-09-04 — full UI internationalization (`src/lib/i18n.tsx` + `src/lib/locales/{en,fr,es,de,ar}.ts`): English, French, Spanish, German, Arabic; per-browser locale (`nexus-locale`), RTL for Arabic, language selector in Settings → Language and the header menu. See the Internationalization section in `08_frontend.md`.
 Repository: DieKG
 Commit: `c3d2cb0b4e388dc6c77952fac856a2dcc83ae083`
 

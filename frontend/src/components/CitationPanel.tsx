@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { Citation } from "@/lib/api";
 import { sourceTypeMeta } from "@/lib/sourceType";
+import { useI18n } from "@/lib/i18n";
 
 interface CitationPanelProps {
   citations: Citation[];
@@ -13,6 +14,7 @@ export default function CitationPanel({
   citations,
   collapsible = false,
 }: CitationPanelProps) {
+  const { t } = useI18n();
   const [collapsed, setCollapsed] = useState(false);
 
   if (citations.length === 0) {
@@ -23,7 +25,7 @@ export default function CitationPanel({
     <div className="rounded-xl border border-border bg-card">
       <div className="flex items-center justify-between border-b border-border px-4 py-3">
         <h3 className="text-sm font-semibold text-card-foreground">
-          Sources ({citations.length})
+          {t("cite.sources", { n: citations.length })}
         </h3>
         {collapsible && (
           <button

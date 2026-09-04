@@ -18,8 +18,10 @@ import {
   type SourceConfig,
   type TestConnectionResult,
 } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 
 export default function SourcesPage() {
+  const { t } = useI18n();
   const [sources, setSources] = useState<Source[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -60,9 +62,9 @@ export default function SourcesPage() {
       }
       setSources((prev) => [...prev, newSource]);
       setShowAddModal(false);
-      showToast(`Source "${name}" created successfully`, "success");
+      showToast(t("srcs.toast.created", { name }), "success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create source");
+      setError(err instanceof Error ? err.message : t("srcs.err.create"));
     }
   };
 
@@ -81,14 +83,14 @@ export default function SourcesPage() {
       updated.projectIds = projectId ? [projectId] : [];
       setSources((prev) => prev.map((s) => (s.id === editTarget.id ? updated : s)));
       setEditTarget(null);
-      showToast(`Source "${name}" updated`, "success");
+      showToast(t("srcs.toast.updated", { name }), "success");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update source");
+      setError(err instanceof Error ? err.message : t("srcs.err.update"));
     }
   };
 
   const handleSync = async (source: Source) => {
-    showToast(`Starting sync for "${source.name}"...`, "info");
+    showToast(t("srcs.toast.syncStart", { name: source.name }), "info");
     try {
       await syncSource(source.id);
       setSources((prev) =>
@@ -97,7 +99,7 @@ export default function SourcesPage() {
       setTimeout(loadSources, 5000);
       setTimeout(loadSources, 15000);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Sync failed", "error");
+      showToast(err instanceof Error ? err.message : t("srcs.toast.syncFailed"), "error");
     }
   };
 
@@ -107,10 +109,10 @@ export default function SourcesPage() {
     try {
       await deleteSource(deleteTarget.id);
       setSources((prev) => prev.filter((s) => s.id !== deleteTarget.id));
-      showToast(`Source "${deleteTarget.name}" deleted`, "success");
+      showToast(t("srcs.toast.deleted", { name: deleteTarget.name }), "success");
       setDeleteTarget(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete source");
+      setError(err instanceof Error ? err.message : t("srcs.err.delete"));
     }
   };
 
@@ -123,8 +125,8 @@ export default function SourcesPage() {
       {/* Header */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">Data sources</h1>
-          <p className="text-2sm text-muted-foreground">Connect and manage the integrations that feed your knowledge base.</p>
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">{t("dash.panel.dataSources")}</h1>
+          <p className="text-2sm text-muted-foreground">{t("srcs.subtitle")}</p>
         </div>
         <div className="flex items-center gap-2.5">
           <button
@@ -136,7 +138,7 @@ export default function SourcesPage() {
             <svg className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182" />
             </svg>
-            Refresh
+            {t("srcs.refresh")}
           </button>
           <button
             type="button"
@@ -146,7 +148,7 @@ export default function SourcesPage() {
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
             </svg>
-            Add source
+            {t("dash.addSource")}
           </button>
         </div>
       </div>
@@ -154,7 +156,7 @@ export default function SourcesPage() {
       {/* Stat strip — click a tile to filter the table by status */}
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <StatTile
-          label="Total"
+          label={t("srcs.tile.total")}
           value={sources.length}
           active={statusFilter === ""}
           dot="bg-primary"
@@ -162,7 +164,7 @@ export default function SourcesPage() {
           loading={loading}
         />
         <StatTile
-          label="Active"
+          label={t("dash.status.active")}
           value={activeCount}
           active={statusFilter === "healthy"}
           dot="bg-emerald-500"
@@ -170,7 +172,7 @@ export default function SourcesPage() {
           loading={loading}
         />
         <StatTile
-          label="Syncing"
+          label={t("dash.status.syncing")}
           value={syncingCount}
           active={statusFilter === "warning"}
           dot="bg-amber-500"
@@ -178,7 +180,7 @@ export default function SourcesPage() {
           loading={loading}
         />
         <StatTile
-          label="Error"
+          label={t("dash.status.error")}
           value={errorCount}
           active={statusFilter === "error"}
           dot="bg-red-500"
@@ -210,8 +212,8 @@ export default function SourcesPage() {
           <svg className="mx-auto h-14 w-14 text-muted-foreground/20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
           </svg>
-          <p className="mt-4 text-sm font-semibold text-foreground">No data sources yet</p>
-          <p className="mt-1.5 text-2sm text-muted-foreground">Connect a GitHub repo, Slack workspace, or add custom documents to get started.</p>
+          <p className="mt-4 text-sm font-semibold text-foreground">{t("srcs.emptyTitle")}</p>
+          <p className="mt-1.5 text-2sm text-muted-foreground">{t("srcs.emptySubtitle")}</p>
           <button
             onClick={() => setShowAddModal(true)}
             className="mt-5 inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-2sm font-medium text-primary-foreground hover:bg-primary/90"
@@ -219,7 +221,7 @@ export default function SourcesPage() {
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
             </svg>
-            Add your first source
+            {t("srcs.addFirst")}
           </button>
         </div>
       ) : (
@@ -279,13 +281,13 @@ export default function SourcesPage() {
       {deleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
           <div className="mx-4 w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-xl">
-            <h2 className="text-lg font-semibold text-card-foreground">Delete Source</h2>
+            <h2 className="text-lg font-semibold text-card-foreground">{t("srcs.deleteHeading")}</h2>
             <p className="mt-2 text-2sm text-muted-foreground">
-              Are you sure you want to delete <strong>{deleteTarget.name}</strong>? This will remove all associated data and cannot be undone.
+              {t("srcs.deleteConfirmPre")}<strong>{deleteTarget.name}</strong>{t("srcs.deleteConfirmPost")}
             </p>
             {deleteTarget.documentCount > 0 && (
               <p className="mt-2 text-2sm text-destructive">
-                This source has {deleteTarget.documentCount} indexed documents that will be lost.
+                {t("srcs.deleteDocsWarn", { n: deleteTarget.documentCount })}
               </p>
             )}
             <div className="mt-6 flex justify-end gap-3">
@@ -293,13 +295,13 @@ export default function SourcesPage() {
                 onClick={() => setDeleteTarget(null)}
                 className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary"
               >
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 onClick={handleDelete}
                 className="rounded-lg bg-destructive px-4 py-2 text-2sm font-medium text-destructive-foreground hover:opacity-90"
               >
-                Delete
+                {t("common.delete")}
               </button>
             </div>
           </div>
@@ -324,6 +326,7 @@ function SourceModal({
   onClose: () => void;
   onSubmit: (name: string, type: string, schedule: string, config: SourceConfig, projectId?: string) => void;
 }) {
+  const { t } = useI18n();
   const [name, setName] = useState(source?.name || "");
   const [type, setType] = useState<Source["type"]>(source?.type || "code");
   const [schedule, setSchedule] = useState(source?.schedule || "Every 1 hour");
@@ -387,7 +390,7 @@ function SourceModal({
       const result = await testConnection(type, config);
       setTestResult(result);
     } catch {
-      setTestResult({ ok: false, error: "Failed to reach the server" });
+      setTestResult({ ok: false, error: t("srcs.test.unreachable") });
     }
     setTesting(false);
   };
@@ -437,12 +440,12 @@ function SourceModal({
         {/* Header */}
         <div className="border-b border-border px-6 py-4">
           <h2 className="text-lg font-semibold text-card-foreground">
-            {mode === "add" ? "Add Data Source" : "Edit Source"}
+            {mode === "add" ? t("srcs.modal.addTitle") : t("srcs.modal.editTitle")}
           </h2>
           <p className="mt-0.5 text-2xs text-muted-foreground">
             {mode === "add"
-              ? "Connect a new data source to your knowledge base"
-              : "Update source configuration and sync settings"}
+              ? t("srcs.modal.addSub")
+              : t("srcs.modal.editSub")}
           </p>
         </div>
 
@@ -450,12 +453,12 @@ function SourceModal({
         <div className="max-h-[60vh] space-y-5 overflow-y-auto px-6 py-5">
           {/* Name */}
           <div>
-            <label className="mb-1.5 block text-2sm font-medium text-card-foreground">Source Name</label>
+            <label className="mb-1.5 block text-2sm font-medium text-card-foreground">{t("srcs.modal.nameLabel")}</label>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., My Project Docs"
+              placeholder={t("srcs.modal.namePlaceholder")}
               className="form-input"
               autoFocus
             />
@@ -465,33 +468,33 @@ function SourceModal({
           {projects.length > 0 && (
             <div>
               <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
-                Assign to Project
-                <span className="ml-1 text-2xs text-muted-foreground">(optional)</span>
+                {t("srcs.modal.assignProject")}
+                <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.modal.optional")}</span>
               </label>
               <select
                 value={selectedProjectId}
                 onChange={(e) => setSelectedProjectId(e.target.value)}
                 className="form-input"
               >
-                <option value="">No project</option>
+                <option value="">{t("srcs.modal.noProject")}</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>{p.name}</option>
                 ))}
               </select>
               <p className="mt-1 text-2xs text-muted-foreground">
-                Link this source to a project so its documents appear in project queries
+                {t("srcs.modal.assignHint")}
               </p>
             </div>
           )}
 
           {/* Type */}
           <div>
-            <label className="mb-1.5 block text-2sm font-medium text-card-foreground">Source Type</label>
+            <label className="mb-1.5 block text-2sm font-medium text-card-foreground">{t("srcs.modal.typeLabel")}</label>
             {mode === "edit" ? (
               <div className="flex items-center gap-2 rounded-lg border border-border bg-secondary/50 px-3 py-2.5">
                 {type === "code" ? <GitHubIcon /> : <CustomIcon />}
                 <span className="text-2sm text-foreground">
-                  {type === "code" ? "GitHub Repository" : type === "slack" ? "Slack" : type === "wiki" ? "Wiki" : "Custom (URLs / Files)"}
+                  {type === "code" ? t("srcs.type.github") : type === "slack" ? t("srcs.type.slack") : type === "wiki" ? t("srcs.type.wiki") : t("srcs.type.customFull")}
                 </span>
               </div>
             ) : (
@@ -500,29 +503,29 @@ function SourceModal({
                   selected={type === "code"}
                   onClick={() => setType("code")}
                   icon={<GitHubIcon />}
-                  title="GitHub Repository"
-                  desc="Index code from a GitHub repo"
+                  title={t("srcs.type.github")}
+                  desc={t("srcs.type.githubDesc")}
                 />
                 <TypeCard
                   selected={type === "slack"}
                   onClick={() => setType("slack")}
                   icon={<SlackIcon />}
-                  title="Slack"
-                  desc="Ingest messages from Slack channels"
+                  title={t("srcs.type.slack")}
+                  desc={t("srcs.type.slackDesc")}
                 />
                 <TypeCard
                   selected={type === "custom"}
                   onClick={() => setType("custom")}
                   icon={<CustomIcon />}
-                  title="Custom"
-                  desc="URLs and file uploads"
+                  title={t("srcs.type.custom")}
+                  desc={t("srcs.type.customDesc")}
                 />
                 <TypeCard
                   selected={type === "wiki"}
                   onClick={() => setType("wiki")}
                   icon={<WikiIcon />}
-                  title="Wiki"
-                  desc="Documentation and wiki sources"
+                  title={t("srcs.type.wiki")}
+                  desc={t("srcs.type.wikiDesc")}
                 />
               </div>
             )}
@@ -531,31 +534,31 @@ function SourceModal({
           {/* Config section based on type */}
           <div className="rounded-lg border border-border bg-secondary/30 p-4 space-y-4">
             <p className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
-              {type === "code" ? "GitHub Configuration" : type === "slack" ? "Slack Configuration" : type === "wiki" ? "Wiki Configuration" : "Content Sources"}
+              {type === "code" ? t("srcs.cfg.github") : type === "slack" ? t("srcs.cfg.slack") : type === "wiki" ? t("srcs.cfg.wiki") : t("srcs.cfg.content")}
             </p>
 
             {type === "code" && (
               <>
                 <div>
                   <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
-                    Repository
+                    {t("srcs.gh.repo")}
                     <span className="ml-1 text-destructive">*</span>
                   </label>
                   <input
                     type="text"
                     value={ghRepo}
                     onChange={(e) => setGhRepo(e.target.value)}
-                    placeholder="owner/repo  (e.g., facebook/react)"
+                    placeholder={t("srcs.gh.repoPlaceholder")}
                     className="form-input"
                   />
                   <p className="mt-1 text-2xs text-muted-foreground">
-                    Separate multiple repos with commas
+                    {t("srcs.gh.repoHint")}
                   </p>
                 </div>
                 <div>
                   <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
-                    Personal Access Token
-                    <span className="ml-1 text-2xs text-muted-foreground">(optional, for private repos)</span>
+                    {t("srcs.gh.token")}
+                    <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.gh.tokenOptional")}</span>
                   </label>
                   <input
                     type="password"
@@ -572,7 +575,7 @@ function SourceModal({
               <>
                 <div>
                   <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
-                    Token Type
+                    {t("srcs.sl.tokenType")}
                   </label>
                   <div className="mt-1 flex gap-2">
                     <button
@@ -584,7 +587,7 @@ function SourceModal({
                           : "border-border bg-muted/30 text-muted-foreground hover:bg-muted/50"
                       }`}
                     >
-                      Bot Token
+                      {t("srcs.sl.botToken")}
                       <span className="ml-1 text-2xs opacity-60">xoxb-</span>
                     </button>
                     <button
@@ -596,19 +599,19 @@ function SourceModal({
                           : "border-border bg-muted/30 text-muted-foreground hover:bg-muted/50"
                       }`}
                     >
-                      User Token
+                      {t("srcs.sl.userToken")}
                       <span className="ml-1 text-2xs opacity-60">xoxp-</span>
                     </button>
                   </div>
                   <p className="mt-1 text-2xs text-muted-foreground">
                     {slackTokenType === "bot"
-                      ? "Bot tokens require the bot to be invited to each channel"
-                      : "User tokens access channels the installing user is a member of"}
+                      ? t("srcs.sl.botHint")
+                      : t("srcs.sl.userHint")}
                   </p>
                 </div>
                 <div>
                   <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
-                    {slackTokenType === "bot" ? "Bot User OAuth Token" : "User OAuth Token"}
+                    {slackTokenType === "bot" ? t("srcs.sl.botOauth") : t("srcs.sl.userOauth")}
                     <span className="ml-1 text-destructive">*</span>
                   </label>
                   <input
@@ -621,8 +624,8 @@ function SourceModal({
                 </div>
                 <div>
                   <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
-                    Channel IDs
-                    <span className="ml-1 text-2xs text-muted-foreground">(comma-separated)</span>
+                    {t("srcs.sl.channels")}
+                    <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.sl.commaSep")}</span>
                   </label>
                   <input
                     type="text"
@@ -632,7 +635,7 @@ function SourceModal({
                     className="form-input"
                   />
                   <p className="mt-1 text-2xs text-muted-foreground">
-                    Find channel IDs in Slack channel details
+                    {t("srcs.sl.channelHint")}
                   </p>
                 </div>
               </>
@@ -641,8 +644,8 @@ function SourceModal({
             {type === "wiki" && (
               <div>
                 <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
-                  Wiki URLs
-                  <span className="ml-1 text-2xs text-muted-foreground">(one per line)</span>
+                  {t("srcs.wiki.urls")}
+                  <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.onePerLine")}</span>
                 </label>
                 <textarea
                   value={wikiUrls}
@@ -658,8 +661,8 @@ function SourceModal({
               <>
                 <div>
                   <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
-                    URLs
-                    <span className="ml-1 text-2xs text-muted-foreground">(one per line)</span>
+                    {t("srcs.custom.urls")}
+                    <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.onePerLine")}</span>
                   </label>
                   <textarea
                     value={customUrls}
@@ -671,8 +674,8 @@ function SourceModal({
                 </div>
                 <div>
                   <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
-                    Upload Files
-                    <span className="ml-1 text-2xs text-muted-foreground">(drag & drop or click to browse)</span>
+                    {t("srcs.custom.upload")}
+                    <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.custom.uploadHint")}</span>
                   </label>
                   <div
                     className={`relative flex flex-col items-center justify-center rounded-lg border-2 border-dashed px-4 py-6 transition-colors ${
@@ -696,7 +699,7 @@ function SourceModal({
                           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                         </svg>
-                        Uploading...
+                        {t("srcs.custom.uploading")}
                       </div>
                     ) : (
                       <>
@@ -704,10 +707,10 @@ function SourceModal({
                           <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" />
                         </svg>
                         <p className="text-2sm text-muted-foreground">
-                          Drop files here or <span className="font-medium text-primary">browse</span>
+                          {t("srcs.custom.dropPre")}<span className="font-medium text-primary">{t("srcs.custom.browse")}</span>
                         </p>
                         <p className="mt-1 text-2xs text-muted-foreground/60">
-                          Supports .md, .txt, .pdf, .csv, .json, .html, and code files
+                          {t("srcs.custom.supports")}
                         </p>
                       </>
                     )}
@@ -732,7 +735,7 @@ function SourceModal({
                   )}
                 </div>
                 {!customUrls.trim() && uploadedFiles.length === 0 && (
-                  <p className="text-2xs text-amber-600 dark:text-amber-400">Provide at least one URL or upload a file.</p>
+                  <p className="text-2xs text-amber-600 dark:text-amber-400">{t("srcs.custom.provideOne")}</p>
                 )}
               </>
             )}
@@ -755,16 +758,16 @@ function SourceModal({
                     <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
                   </svg>
                 )}
-                {testResult.ok ? "Connection successful" : "Connection failed"}
+                {testResult.ok ? t("srcs.test.ok") : t("srcs.test.fail")}
               </div>
               {testResult.error && <p className="mt-1 text-2xs">{testResult.error}</p>}
-              {testResult.team && <p className="mt-1 text-2xs">Workspace: {testResult.team} (bot: {testResult.bot_user})</p>}
+              {testResult.team && <p className="mt-1 text-2xs">{t("srcs.test.workspace", { team: testResult.team, bot: testResult.bot_user ?? "" })}</p>}
               {testResult.channels && testResult.channels.length > 0 && (
                 <ul className="mt-1 space-y-0.5 text-2xs">
                   {testResult.channels.map((ch) => (
                     <li key={ch.channel} className="flex items-center gap-1.5">
                       <span className={`inline-block h-1.5 w-1.5 rounded-full ${ch.ok ? "bg-emerald-500" : "bg-red-500"}`} />
-                      {ch.channel}: {ch.ok ? "accessible" : ch.error}
+                      {ch.channel}: {ch.ok ? t("srcs.test.accessible") : ch.error}
                     </li>
                   ))}
                 </ul>
@@ -774,7 +777,7 @@ function SourceModal({
                   {testResult.repos.map((r) => (
                     <li key={r.repo} className="flex items-center gap-1.5">
                       <span className={`inline-block h-1.5 w-1.5 rounded-full ${r.ok ? "bg-emerald-500" : "bg-red-500"}`} />
-                      {r.repo}: {r.ok ? "accessible" : r.error}
+                      {r.repo}: {r.ok ? t("srcs.test.accessible") : r.error}
                     </li>
                   ))}
                 </ul>
@@ -784,17 +787,17 @@ function SourceModal({
 
           {/* Sync Schedule */}
           <div>
-            <label className="mb-1.5 block text-2sm font-medium text-card-foreground">Sync Schedule</label>
+            <label className="mb-1.5 block text-2sm font-medium text-card-foreground">{t("srcs.sched.label")}</label>
             <select value={schedule} onChange={(e) => setSchedule(e.target.value)} className="form-input">
-              <option value="Every 15 min">Every 15 minutes</option>
-              <option value="Every 30 min">Every 30 minutes</option>
-              <option value="Every 1 hour">Every hour</option>
-              <option value="Every 6 hours">Every 6 hours</option>
-              <option value="Every 24 hours">Daily</option>
-              <option value="Manual">Manual only</option>
+              <option value="Every 15 min">{t("srcs.sched.m15")}</option>
+              <option value="Every 30 min">{t("srcs.sched.m30")}</option>
+              <option value="Every 1 hour">{t("srcs.sched.h1")}</option>
+              <option value="Every 6 hours">{t("srcs.sched.h6")}</option>
+              <option value="Every 24 hours">{t("srcs.sched.daily")}</option>
+              <option value="Manual">{t("srcs.sched.manual")}</option>
             </select>
             <p className="mt-1 text-2xs text-muted-foreground">
-              How often to automatically re-sync this source. You can always sync manually.
+              {t("srcs.sched.hint")}
             </p>
           </div>
         </div>
@@ -816,21 +819,21 @@ function SourceModal({
                 <path strokeLinecap="round" strokeLinejoin="round" d="M9.348 14.652a3.75 3.75 0 0 1 0-5.304m5.304 0a3.75 3.75 0 0 1 0 5.304m-7.425 2.121a6.75 6.75 0 0 1 0-9.546m9.546 0a6.75 6.75 0 0 1 0 9.546M5.106 18.894c-3.808-3.807-3.808-9.98 0-13.788m13.788 0c3.808 3.808 3.808 9.981 0 13.788M12 12h.008v.008H12V12Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
               </svg>
             )}
-            {testing ? "Testing..." : "Test Connection"}
+            {testing ? t("srcs.testing") : t("srcs.testConnection")}
           </button>
           <div className="flex gap-3">
             <button
               onClick={onClose}
               className="rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary"
             >
-              Cancel
+              {t("common.cancel")}
             </button>
             <button
               onClick={() => isValid() && onSubmit(name.trim(), type, schedule, buildConfig(), selectedProjectId || undefined)}
               disabled={!isValid()}
               className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
             >
-              {mode === "add" ? "Create Source" : "Save Changes"}
+              {mode === "add" ? t("srcs.createSource") : t("common.saveChanges")}
             </button>
           </div>
         </div>
