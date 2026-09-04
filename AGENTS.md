@@ -33,6 +33,8 @@ docs/research → Architecture decision records
 
 6. **Metronic Design System** — Frontend uses CSS custom properties mapped to Tailwind tokens via `@theme inline`. Dark mode via `.dark` class on `<html>`. Sidebar collapses from 280px → 80px with hover-expand.
 
+7. **Client-side i18n** — The entire UI is localized into 5 languages (English, French, Spanish, German, Arabic) via a lightweight React context (`frontend/src/lib/i18n.tsx`), not `next-intl` routing. `useI18n()` gives `t(key, vars?)` + `locale`/`dir`; dictionaries live one-file-per-locale under `frontend/src/lib/locales/`. Locale persists to `localStorage` (`nexus-locale`) and is mirrored onto `<html lang>`/`<html dir>`; Arabic drives full RTL through CSS logical properties.
+
 ## Commands
 
 ```bash
@@ -79,7 +81,7 @@ curl -fsS http://localhost:8000/health    # -> {"status":"ok"}
 | `/query` | `query/page.tsx` | Knowledge Base — search bar, SSE streaming answers, citations |
 | `/sources` | `sources/page.tsx` | Data sources table with type badges, status, sync schedules |
 | `/projects` | `projects/page.tsx` | Project card grid with member/source counts |
-| `/settings` | `settings/page.tsx` | 5-tab settings (General, LLM Providers, Search, Auth, Notifications) |
+| `/settings` | `settings/page.tsx` | 6-tab settings (General, LLM Providers, Search, Auth, Notifications, Language) |
 | `/profile` | `profile/page.tsx` | 3-tab profile (Info, API Keys, Activity). Supports `?tab=api-keys` deep link |
 | `/admin` | `admin/page.tsx` | Members & roles — user CRUD + email invitations (invite/resend/revoke, pending panel) |
 | `/invite/[token]` | `invite/[token]/page.tsx` | PUBLIC accept page — redeems an invite token and provisions the account |
@@ -104,6 +106,12 @@ curl -fsS http://localhost:8000/health    # -> {"status":"ok"}
 - Mock data: `MOCK_SOURCES`, `MOCK_PROJECTS`, `MOCK_RECENT_QUERIES`, `MOCK_STATS`
 - API functions: `fetchProjects()`, `queryKnowledgeBase()` (SSE stream)
 
+### Internationalization (`frontend/src/lib/i18n.tsx` + `frontend/src/lib/locales/`)
+
+- `useI18n()` → `{ t, locale, setLocale, dir }`. `t(key, vars?)` resolves active-locale → English → key (English fallback), with `{name}` interpolation.
+- Dictionaries: `locales/{en,fr,es,de,ar}.ts`, ~615 keys each; `en.ts` is the source of truth. Every user-facing string in every page/component goes through `t()`.
+- Set language in Settings → Language (available to all users, outside the admin-gated fieldset) or the header user menu; saved to `localStorage` (`nexus-locale`).
+
 ### Styling Conventions
 
 - CSS variables defined in `globals.css` (`:root` for light, `.dark` for dark)
@@ -111,7 +119,8 @@ curl -fsS http://localhost:8000/health    # -> {"status":"ok"}
 - Custom font sizes: `text-2sm` (0.8125rem), `text-2xs` (0.6875rem)
 - Form inputs use `.form-input` class (defined in `globals.css`)
 - Sidebar variables: `--sidebar-bg`, `--sidebar-foreground`, `--sidebar-active`, `--sidebar-hover-bg`, `--sidebar-border`
-- localStorage keys prefixed with `nexus-` (e.g., `nexus-sidebar-collapsed`, `nexus-dark-mode`)
+- localStorage keys prefixed with `nexus-` (e.g., `nexus-sidebar-collapsed`, `nexus-dark-mode`, `nexus-locale`)
+- Use CSS **logical properties** (`ps-`/`pe-`, `ms-`/`me-`, `start-`/`end-`, `border-s`/`border-e`), never physical `left`/`right` — this is what makes Arabic RTL work without per-component code
 
 ## Backend Structure
 
@@ -204,6 +213,7 @@ All use `httpx.AsyncClient` with streaming. Reranking is stubbed across all prov
 - **Async everywhere** — All backend database queries and HTTP calls use `async/await`
 - **SQLAlchemy 2.0 style** — Use `select()` queries, not legacy `session.query()`
 - **Suspense boundaries** — Wrap `useSearchParams()` usage in `<Suspense>` for Next.js
+- **i18n** — Route every user-facing string through `t()` and add the key to all five `locales/*.ts` files (`en.ts` is source of truth). Don't call `t()` inside a `useCallback([])` and stash the result in state — it captures a stale-locale `t`; translate at render time or add `t` to deps
 
 ### Connectors (`backend/app/connectors/`)
 
