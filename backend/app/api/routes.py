@@ -16,7 +16,6 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, text, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
-import yaml
 from pathlib import Path
 
 from app import cache as answer_cache
@@ -36,6 +35,7 @@ from app.repositories.conversations import ConversationsRepository
 from app.repositories.projects import ProjectsRepository, ProjectWithCounts
 from app.repositories.sources import SourcesRepository, SourceWithDetails
 from app.repositories.users import UsersRepository
+from app.settings_store import SettingsResponse, SettingsStore, SettingsUpdateRequest
 from app.api.ratelimit import check_rate_limit, check_token_budget, track_token_usage, get_usage_stats
 from app.models.schema import (
     ApiKey,
@@ -1226,110 +1226,12 @@ async def revoke_api_key(
 # Settings
 # ---------------------------------------------------------------------------
 
-class SettingsResponse(BaseModel):
-    general: dict[str, Any]
-    llm_providers: dict[str, Any]
-    search: dict[str, Any]
-    auth: dict[str, Any]
-    notifications: dict[str, Any]
-
-
-ALL_RETRIEVERS = ["vector", "fulltext", "code", "thread_summary", "slack_fts", "wiki_vector"]
-
-
-def _redact(value: str) -> str:
-    """Redact a sensitive value."""
-    if not value:
-        return ""
-    return value[:4] + "****" if len(value) > 4 else "****"
-
-
 @router.get("/settings")
 async def get_settings(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> SettingsResponse:
-    settings = request.app.state.settings
-
-    def _cap(pmc) -> dict[str, Any]:
-        return {
-            "provider": pmc.provider,
-            "model": pmc.model,
-            "api_key": _redact(pmc.api_key),
-            "has_key": bool(pmc.api_key),
-            "base_url": pmc.base_url or "",
-        }
-
-    from app.providers.registry import AVAILABLE_PROVIDERS
-
-    auth = settings.auth
-    weights = {name: float(settings.search.retriever_weights.get(name, 1.0)) for name in ALL_RETRIEVERS}
-
-    return SettingsResponse(
-        general={
-            "instance_name": settings.app.name,
-            "instance_url": settings.app.url,
-            "default_project_id": settings.app.default_project_id,
-            "query_log_retention_days": settings.app.query_log_retention_days,
-            "audit_log_retention_days": settings.app.audit_log_retention_days,
-            "host": settings.server.host,
-            "port": settings.server.port,
-            "log_level": settings.server.log_level,
-            "cors_origins": settings.server.cors_origins,
-        },
-        llm_providers={
-            "available_providers": AVAILABLE_PROVIDERS,
-            "embed": _cap(settings.providers.embed),
-            "distill": _cap(settings.providers.distill),
-            "rerank": _cap(settings.providers.rerank),
-            "synthesize": _cap(settings.providers.synthesize),
-        },
-        search={
-            "rrf_k": settings.search.rrf_k,
-            "rerank_top_n": settings.search.rerank_top_n,
-            "rerank_enabled": settings.search.rerank_enabled,
-            "rerank_timeout_s": settings.search.rerank_timeout_s,
-            "max_results_per_source": settings.search.max_results_per_source,
-            "context_expansion_chunks": settings.search.context_expansion_chunks,
-            "context_expansion_top_n": settings.search.context_expansion_top_n,
-            "synthesis_max_chars_per_item": settings.search.synthesis_max_chars_per_item,
-            "synthesis_max_total_chars": settings.search.synthesis_max_total_chars,
-            "retriever_weights": weights,
-            "age_decay": settings.search.age_decay.model_dump(),
-            "answer_cache": settings.search.answer_cache.model_dump(),
-        },
-        auth={
-            "mode": "oidc" if auth.oidc_issuer else "api_key",
-            "oidc_provider": auth.oidc_provider,
-            "oidc_issuer": auth.oidc_issuer,
-            "oidc_audience": auth.oidc_audience,
-            "oidc_jwks_url": auth.oidc_jwks_url,
-            "oidc_client_id": auth.oidc_client_id,
-            "has_client_secret": bool(auth.oidc_client_secret),
-            "default_role": auth.default_role,
-            "allow_api_keys": auth.allow_api_keys,
-            "require_project_scope": auth.require_project_scope,
-            "invite_expiry_days": auth.invite_expiry_days,
-            "invite_allowed_domains": auth.invite_allowed_domains,
-        },
-        notifications={
-            "prefs": _notification_prefs(user),
-            "note": "Notification preferences are saved per user.",
-        },
-    )
-
-
-class SettingsUpdateRequest(BaseModel):
-    app: dict[str, Any] | None = None
-    providers: dict[str, Any] | None = None
-    search: dict[str, Any] | None = None
-    server: dict[str, Any] | None = None
-    auth: dict[str, Any] | None = None
-    notifications: dict[str, bool] | None = None
-
-
-def _is_secret_placeholder(val: Any) -> bool:
-    return not isinstance(val, str) or val == "" or "****" in val
+    return SettingsStore.view(request.app.state.settings, _notification_prefs(user))
 
 
 @router.put("/settings")
@@ -1359,120 +1261,10 @@ async def update_settings(
         return await get_settings(request, user)
 
     config_path = Path(os.environ.get("DK_CONFIG_PATH", "../config.yaml")).resolve()
-    if not config_path.exists():
+    try:
+        SettingsStore(config_path).apply(body)
+    except FileNotFoundError:
         raise HTTPException(status_code=500, detail="Config file not found")
-
-    with open(config_path) as f:
-        raw = yaml.safe_load(f) or {}
-
-    if body.app:
-        existing_app = raw.get("app", {}) or {}
-        for key in ("name", "url", "default_project_id"):
-            if key in body.app:
-                existing_app[key] = str(body.app[key] or "")
-        for key in ("query_log_retention_days", "audit_log_retention_days"):
-            if key in body.app:
-                existing_app[key] = max(1, int(body.app[key]))
-        raw["app"] = existing_app
-
-    if body.providers:
-        existing = raw.get("providers", {}) or {}
-        for cap in ("embed", "distill", "rerank", "synthesize"):
-            if cap in body.providers:
-                cap_update = body.providers[cap] or {}
-                existing.setdefault(cap, {})
-                for field in ("provider", "model", "api_key", "base_url"):
-                    if field in cap_update:
-                        val = cap_update[field]
-                        if field == "api_key" and _is_secret_placeholder(val):
-                            continue
-                        existing[cap][field] = val
-        raw["providers"] = existing
-
-    if body.search:
-        existing_search = raw.get("search", {}) or {}
-        for key in (
-            "rrf_k", "rerank_top_n", "max_results_per_source", "context_expansion_chunks",
-            "context_expansion_top_n", "synthesis_max_chars_per_item", "synthesis_max_total_chars",
-        ):
-            if key in body.search:
-                existing_search[key] = int(body.search[key])
-        if "rerank_enabled" in body.search:
-            existing_search["rerank_enabled"] = bool(body.search["rerank_enabled"])
-        if "rerank_timeout_s" in body.search:
-            existing_search["rerank_timeout_s"] = max(0.5, float(body.search["rerank_timeout_s"]))
-        if "retriever_weights" in body.search:
-            existing_search["retriever_weights"] = {
-                k: float(v) for k, v in (body.search["retriever_weights"] or {}).items() if k in ALL_RETRIEVERS
-            }
-        if "age_decay" in body.search:
-            existing_decay = existing_search.get("age_decay", {}) or {}
-            existing_decay.update({k: int(v) for k, v in (body.search["age_decay"] or {}).items()})
-            existing_search["age_decay"] = existing_decay
-        if "answer_cache" in body.search:
-            ac_in = body.search["answer_cache"] or {}
-            ac = existing_search.get("answer_cache", {}) or {}
-            if "enabled" in ac_in:
-                ac["enabled"] = bool(ac_in["enabled"])
-            if "project_ids" in ac_in:
-                ac["project_ids"] = [str(p) for p in (ac_in["project_ids"] or [])]
-            if "similarity_threshold" in ac_in:
-                ac["similarity_threshold"] = min(1.0, max(0.5, float(ac_in["similarity_threshold"])))
-            if "ttl_seconds" in ac_in:
-                ac["ttl_seconds"] = max(60, int(ac_in["ttl_seconds"]))
-            if "max_entries_per_scope" in ac_in:
-                ac["max_entries_per_scope"] = max(1, int(ac_in["max_entries_per_scope"]))
-            existing_search["answer_cache"] = ac
-        raw["search"] = existing_search
-
-    if body.server:
-        existing_server = raw.get("server", {}) or {}
-        for key in ("host", "log_level"):
-            if key in body.server and body.server[key]:
-                existing_server[key] = str(body.server[key])
-        if "port" in body.server:
-            existing_server["port"] = int(body.server["port"])
-        if "cors_origins" in body.server:
-            origins = body.server["cors_origins"]
-            if isinstance(origins, str):
-                origins = [o.strip() for o in origins.replace("\n", ",").split(",") if o.strip()]
-            existing_server["cors_origins"] = list(origins)
-        raw["server"] = existing_server
-
-    if body.auth:
-        existing_auth = raw.get("auth", {}) or {}
-        oidc = existing_auth.get("oidc", {}) or {}
-        if "oidc_provider" in body.auth:
-            oidc["provider"] = str(body.auth["oidc_provider"] or "")
-        if "oidc_client_id" in body.auth:
-            oidc["client_id"] = str(body.auth["oidc_client_id"] or "")
-        if "oidc_client_secret" in body.auth and not _is_secret_placeholder(body.auth["oidc_client_secret"]):
-            oidc["client_secret"] = str(body.auth["oidc_client_secret"])
-        existing_auth["oidc"] = oidc
-        for key in ("oidc_issuer", "oidc_audience", "oidc_jwks_url", "default_role"):
-            if key in body.auth:
-                existing_auth[key] = str(body.auth[key] or "")
-        for key in ("allow_api_keys", "require_project_scope"):
-            if key in body.auth:
-                existing_auth[key] = bool(body.auth[key])
-        if "invite_expiry_days" in body.auth:
-            try:
-                existing_auth["invite_expiry_days"] = max(1, min(365, int(body.auth["invite_expiry_days"])))
-            except (TypeError, ValueError):
-                pass
-        if "invite_allowed_domains" in body.auth:
-            domains_raw = body.auth["invite_allowed_domains"]
-            if isinstance(domains_raw, str):
-                domains_raw = [domains_raw]
-            existing_auth["invite_allowed_domains"] = [
-                d.strip().lower().lstrip("@")
-                for d in (domains_raw or [])
-                if isinstance(d, str) and d.strip()
-            ]
-        raw["auth"] = existing_auth
-
-    with open(config_path, "w") as f:
-        yaml.dump(raw, f, default_flow_style=False, sort_keys=False)
 
     new_settings = load_settings()
     request.app.state.settings = new_settings
@@ -1522,7 +1314,7 @@ async def test_provider(
 
     settings = request.app.state.settings
     api_key = body.api_key
-    if _is_secret_placeholder(api_key):
+    if SettingsStore.is_secret_placeholder(api_key):
         configured = getattr(settings.providers, body.capability)
         api_key = configured.api_key if configured.provider == body.provider else ""
         if not api_key:
@@ -1602,7 +1394,7 @@ async def list_provider_models(
 
     settings = request.app.state.settings
     api_key = body.api_key
-    if _is_secret_placeholder(api_key):
+    if SettingsStore.is_secret_placeholder(api_key):
         api_key = ""
         for cap in ("embed", "distill", "rerank", "synthesize"):
             pmc = getattr(settings.providers, cap)
