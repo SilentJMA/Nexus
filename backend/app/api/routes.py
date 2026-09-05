@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select, text, union_all, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from pathlib import Path
 
@@ -31,6 +31,7 @@ from app.repositories.invitations import (
     NewInvite,
     invitation_is_valid,
 )
+from app.repositories.analytics import AnalyticsRepository
 from app.repositories.conversations import ConversationsRepository
 from app.repositories.projects import ProjectsRepository, ProjectWithCounts
 from app.repositories.sources import SourcesRepository, SourceWithDetails
@@ -40,27 +41,21 @@ from app.api.ratelimit import check_rate_limit, check_token_budget, track_token_
 from app.models.schema import (
     ApiKey,
     AuditLog,
-    CodeEmbedding,
     Conversation,
     ConversationMessage,
-    CustomEmbedding,
     DataSource,
     Invitation,
     InviteStatus,
     Project,
     ProjectMember,
     ProjectSource,
-    SlackEmbedding,
     SourceType,
     SyncStatus,
     UserRole,
     User,
-    WikiEmbedding,
 )
 
 router = APIRouter(prefix="/api")
-
-_EMBEDDING_TABLES = [SlackEmbedding, CodeEmbedding, WikiEmbedding, CustomEmbedding]
 
 
 def _source_response(details: SourceWithDetails) -> SourceResponse:
@@ -1685,76 +1680,13 @@ async def get_analytics(
     days: int = 30,
 ) -> dict[str, Any]:
     """Return aggregated analytics for the dashboard."""
-    db: AsyncSession = request.state.db
-
-    query_volume = await db.execute(
-        text("""
-            SELECT DATE(created_at) AS day, COUNT(*) AS count
-            FROM audit_log
-            WHERE action = 'query'
-              AND created_at >= NOW() - make_interval(days => :days_int)
-            GROUP BY DATE(created_at)
-            ORDER BY day
-        """),
-        {"days_int": days},
-    )
-    volume_data = [
-        {"date": row.day.isoformat(), "count": row.count}
-        for row in query_volume.fetchall()
-    ]
-
-    top_queries_result = await db.execute(
-        text("""
-            SELECT details->>'query' AS query_text, COUNT(*) AS count
-            FROM audit_log
-            WHERE action = 'query'
-              AND created_at >= NOW() - make_interval(days => :days_int)
-              AND details->>'query' IS NOT NULL
-            GROUP BY details->>'query'
-            ORDER BY count DESC
-            LIMIT 10
-        """),
-        {"days_int": days},
-    )
-    top_queries = [
-        {"query": row.query_text, "count": row.count}
-        for row in top_queries_result.fetchall()
-    ]
-
-    source_usage = []
-    for tbl in _EMBEDDING_TABLES:
-        result = await db.execute(
-            select(
-                DataSource.name,
-                DataSource.type,
-                func.count(tbl.id).label("doc_count"),
-            )
-            .join(DataSource, DataSource.id == tbl.source_id)
-            .group_by(DataSource.name, DataSource.type)
-        )
-        for row in result.fetchall():
-            source_usage.append({
-                "source_name": row.name,
-                "source_type": row.type.value if hasattr(row.type, "value") else str(row.type),
-                "document_count": row.doc_count,
-            })
-
-    total_queries_result = await db.execute(
-        text("""
-            SELECT COUNT(*) FROM audit_log
-            WHERE action = 'query'
-              AND created_at >= NOW() - make_interval(days => :days_int)
-        """),
-        {"days_int": days},
-    )
-    total_queries = total_queries_result.scalar() or 0
-
+    analytics = AnalyticsRepository(request.state.db)
     return {
         "period_days": days,
-        "total_queries": total_queries,
-        "query_volume": volume_data,
-        "top_queries": top_queries,
-        "source_usage": source_usage,
+        "total_queries": await analytics.total_queries(days),
+        "query_volume": await analytics.query_volume(days),
+        "top_queries": await analytics.top_queries(days),
+        "source_usage": await analytics.source_usage(),
         # Process-wide counters since this worker started: cache hit/miss per layer
         # (embedding, rerank, answer) and LLM token usage incl. provider-cached reads.
         "cache": answer_cache.stats(),
