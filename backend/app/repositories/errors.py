@@ -62,6 +62,14 @@ class SyncInProgressError(ConflictError):
         super().__init__(detail)
 
 
+# --- Project invariants ----------------------------------------------------
+
+
+class ProjectNotFoundError(NotFoundError):
+    def __init__(self, detail: str = "Project not found") -> None:
+        super().__init__(detail)
+
+
 # --- Invitation invariants -------------------------------------------------
 
 

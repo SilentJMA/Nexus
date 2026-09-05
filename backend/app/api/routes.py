@@ -32,6 +32,7 @@ from app.repositories.invitations import (
     NewInvite,
     invitation_is_valid,
 )
+from app.repositories.projects import ProjectsRepository, ProjectWithCounts
 from app.repositories.sources import SourcesRepository, SourceWithDetails
 from app.repositories.users import UsersRepository
 from app.api.ratelimit import check_rate_limit, check_token_budget, track_token_usage, get_usage_stats
@@ -945,32 +946,25 @@ async def delete_source(
 # Projects
 # ---------------------------------------------------------------------------
 
+def _project_response(pwc: ProjectWithCounts) -> ProjectResponse:
+    p = pwc.project
+    return ProjectResponse(
+        id=str(p.id),
+        name=p.name,
+        description=p.description,
+        created_at=p.created_at.isoformat() if p.created_at else "",
+        member_count=pwc.member_count,
+        source_count=pwc.source_count,
+    )
+
+
 @router.get("/projects")
 async def list_projects(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> list[ProjectResponse]:
-    db: AsyncSession = request.state.db
-    result = await db.execute(select(Project))
-    projects = result.scalars().all()
-
-    responses = []
-    for p in projects:
-        member_count = await db.execute(
-            select(func.count(ProjectMember.user_id)).where(ProjectMember.project_id == p.id)
-        )
-        source_count = await db.execute(
-            select(func.count(ProjectSource.source_id)).where(ProjectSource.project_id == p.id)
-        )
-        responses.append(ProjectResponse(
-            id=str(p.id),
-            name=p.name,
-            description=p.description,
-            created_at=p.created_at.isoformat(),
-            member_count=member_count.scalar() or 0,
-            source_count=source_count.scalar() or 0,
-        ))
-    return responses
+    projects = await ProjectsRepository(request.state.db).list_with_counts()
+    return [_project_response(p) for p in projects]
 
 
 @router.post("/projects", status_code=status.HTTP_201_CREATED)
@@ -980,27 +974,12 @@ async def create_project(
     user: User = Depends(get_current_user),
 ) -> ProjectResponse:
     db: AsyncSession = request.state.db
-    project = Project(
-        name=body.name,
-        description=body.description,
-        created_by=user.id,
+    project = await ProjectsRepository(db).create(
+        name=body.name, description=body.description, created_by=user.id
     )
-    db.add(project)
     await db.commit()
     await db.refresh(project)
-
-    member = ProjectMember(user_id=user.id, project_id=project.id)
-    db.add(member)
-    await db.commit()
-
-    return ProjectResponse(
-        id=str(project.id),
-        name=project.name,
-        description=project.description,
-        created_at=project.created_at.isoformat(),
-        member_count=1,
-        source_count=0,
-    )
+    return _project_response(ProjectWithCounts(project=project, member_count=1, source_count=0))
 
 
 @router.put("/projects/{project_id}")
@@ -1011,34 +990,10 @@ async def update_project(
     user: User = Depends(get_current_user),
 ) -> ProjectResponse:
     db: AsyncSession = request.state.db
-    result = await db.execute(select(Project).where(Project.id == project_id))
-    project = result.scalar_one_or_none()
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    if body.name is not None:
-        project.name = body.name
-    if body.description is not None:
-        project.description = body.description
-
+    repo = ProjectsRepository(db)
+    await repo.update(project_id, name=body.name, description=body.description)
     await db.commit()
-    await db.refresh(project)
-
-    member_count = await db.execute(
-        select(func.count(ProjectMember.user_id)).where(ProjectMember.project_id == project.id)
-    )
-    source_count = await db.execute(
-        select(func.count(ProjectSource.source_id)).where(ProjectSource.project_id == project.id)
-    )
-
-    return ProjectResponse(
-        id=str(project.id),
-        name=project.name,
-        description=project.description,
-        created_at=project.created_at.isoformat(),
-        member_count=member_count.scalar() or 0,
-        source_count=source_count.scalar() or 0,
-    )
+    return _project_response(await repo.get_with_counts(project_id))
 
 
 class ProjectSourceRequest(BaseModel):
@@ -1063,20 +1018,10 @@ async def set_project_sources(
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     db: AsyncSession = request.state.db
-    project = await db.get(Project, project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    await db.execute(
-        delete(ProjectSource).where(ProjectSource.project_id == project_id)
-    )
-
-    for sid in body.source_ids:
-        db.add(ProjectSource(project_id=project_id, source_id=UUID(sid)))
-
+    count = await ProjectsRepository(db).set_sources(project_id, body.source_ids)
     await db.commit()
     await answer_cache.bump_project_generation([str(project_id)])
-    return {"status": "ok", "source_count": len(body.source_ids)}
+    return {"status": "ok", "source_count": count}
 
 
 @router.post("/projects/{project_id}/sources/{source_id}")
@@ -1087,16 +1032,9 @@ async def add_source_to_project(
     user: User = Depends(get_current_user),
 ) -> dict[str, str]:
     db: AsyncSession = request.state.db
-    existing = await db.execute(
-        select(ProjectSource).where(
-            ProjectSource.project_id == project_id,
-            ProjectSource.source_id == source_id,
-        )
-    )
-    if existing.scalar_one_or_none():
+    linked = await ProjectsRepository(db).add_source(project_id, source_id)
+    if not linked:
         return {"status": "already_linked"}
-
-    db.add(ProjectSource(project_id=project_id, source_id=source_id))
     await db.commit()
     await answer_cache.bump_project_generation([str(project_id)])
     return {"status": "linked"}
@@ -1110,12 +1048,7 @@ async def remove_source_from_project(
     user: User = Depends(get_current_user),
 ) -> None:
     db: AsyncSession = request.state.db
-    await db.execute(
-        delete(ProjectSource).where(
-            ProjectSource.project_id == project_id,
-            ProjectSource.source_id == source_id,
-        )
-    )
+    await ProjectsRepository(db).remove_source(project_id, source_id)
     await db.commit()
     await answer_cache.bump_project_generation([str(project_id)])
 
@@ -1127,14 +1060,7 @@ async def delete_project(
     user: User = Depends(get_current_user),
 ) -> None:
     db: AsyncSession = request.state.db
-    result = await db.execute(select(Project).where(Project.id == project_id))
-    project = result.scalar_one_or_none()
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    await db.execute(delete(ProjectMember).where(ProjectMember.project_id == project_id))
-    await db.execute(delete(ProjectSource).where(ProjectSource.project_id == project_id))
-    await db.delete(project)
+    await ProjectsRepository(db).delete(project_id)
     await db.commit()
 
 
