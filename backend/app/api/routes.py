@@ -32,6 +32,7 @@ from app.repositories.invitations import (
     NewInvite,
     invitation_is_valid,
 )
+from app.repositories.conversations import ConversationsRepository
 from app.repositories.projects import ProjectsRepository, ProjectWithCounts
 from app.repositories.sources import SourcesRepository, SourceWithDetails
 from app.repositories.users import UsersRepository
@@ -495,19 +496,8 @@ async def list_conversations(
     user: User = Depends(get_current_user),
     limit: int = 50,
 ) -> list[ConversationSummary]:
-    db: AsyncSession = request.state.db
-    count_sub = (
-        select(func.count(ConversationMessage.id))
-        .where(ConversationMessage.conversation_id == Conversation.id)
-        .scalar_subquery()
-    )
-    result = await db.execute(
-        select(Conversation, count_sub)
-        .where(Conversation.user_id == user.id)
-        .order_by(Conversation.updated_at.desc())
-        .limit(min(limit, 200))
-    )
-    return [_conversation_summary(c, n or 0) for c, n in result.all()]
+    rows = await ConversationsRepository(request.state.db).list_for_user(user.id, limit=limit)
+    return [_conversation_summary(r.conversation, r.message_count) for r in rows]
 
 
 @router.get("/conversations/{conversation_id}")
@@ -516,20 +506,8 @@ async def get_conversation(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> ConversationDetail:
-    db: AsyncSession = request.state.db
-    result = await db.execute(
-        select(Conversation).where(Conversation.id == conversation_id, Conversation.user_id == user.id)
-    )
-    conv = result.scalar_one_or_none()
-    if conv is None:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-
-    msgs_result = await db.execute(
-        select(ConversationMessage)
-        .where(ConversationMessage.conversation_id == conv.id)
-        .order_by(ConversationMessage.created_at)
-    )
-    msgs = msgs_result.scalars().all()
+    detail = await ConversationsRepository(request.state.db).get_with_messages(conversation_id, user.id)
+    conv, msgs = detail.conversation, detail.messages
     summary = _conversation_summary(conv, len(msgs))
     return ConversationDetail(
         **summary.model_dump(),
@@ -558,18 +536,11 @@ async def rename_conversation(
     user: User = Depends(get_current_user),
 ) -> ConversationSummary:
     db: AsyncSession = request.state.db
-    result = await db.execute(
-        select(Conversation).where(Conversation.id == conversation_id, Conversation.user_id == user.id)
-    )
-    conv = result.scalar_one_or_none()
-    if conv is None:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    conv.title = body.title.strip()
+    repo = ConversationsRepository(db)
+    conv = await repo.rename(conversation_id, user.id, title=body.title)
     await db.commit()
-    count = await db.scalar(
-        select(func.count(ConversationMessage.id)).where(ConversationMessage.conversation_id == conv.id)
-    )
-    return _conversation_summary(conv, count or 0)
+    count = await repo.message_count(conv.id)
+    return _conversation_summary(conv, count)
 
 
 # ---------------------------------------------------------------------------
@@ -745,14 +716,7 @@ async def delete_conversation(
     user: User = Depends(get_current_user),
 ) -> None:
     db: AsyncSession = request.state.db
-    result = await db.execute(
-        select(Conversation).where(Conversation.id == conversation_id, Conversation.user_id == user.id)
-    )
-    conv = result.scalar_one_or_none()
-    if conv is None:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    await db.execute(delete(ConversationMessage).where(ConversationMessage.conversation_id == conv.id))
-    await db.delete(conv)
+    await ConversationsRepository(db).delete(conversation_id, user.id)
     await db.commit()
 
 

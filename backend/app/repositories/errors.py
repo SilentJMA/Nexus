@@ -70,6 +70,14 @@ class ProjectNotFoundError(NotFoundError):
         super().__init__(detail)
 
 
+# --- Conversation invariants -----------------------------------------------
+
+
+class ConversationNotFoundError(NotFoundError):
+    def __init__(self, detail: str = "Conversation not found") -> None:
+        super().__init__(detail)
+
+
 # --- Invitation invariants -------------------------------------------------
 
 
