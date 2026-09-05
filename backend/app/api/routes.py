@@ -21,7 +21,17 @@ from pathlib import Path
 
 from app import cache as answer_cache
 from app.api.auth import get_current_user, require_role, _hash_key
-from app.repositories.errors import SourceNotFoundError, SyncInProgressError
+from app.repositories.errors import (
+    InvalidInvitationError,
+    SourceNotFoundError,
+    SyncInProgressError,
+)
+from app.repositories.invitations import (
+    InvitationsRepository,
+    InvitePolicy,
+    NewInvite,
+    invitation_is_valid,
+)
 from app.repositories.sources import SourcesRepository, SourceWithDetails
 from app.repositories.users import UsersRepository
 from app.api.ratelimit import check_rate_limit, check_token_budget, track_token_usage, get_usage_stats
@@ -1879,6 +1889,18 @@ def _invite_to_response(inv: Invitation, invited_by_name: str) -> InviteResponse
     )
 
 
+def _invite_policy(request: Request) -> InvitePolicy:
+    """Build the invite policy from instance auth config."""
+    auth_cfg = request.app.state.settings.auth
+    ttl_days = getattr(auth_cfg, "invite_expiry_days", _INVITE_TTL_DAYS) or _INVITE_TTL_DAYS
+    allowed = frozenset(
+        d.strip().lower().lstrip("@")
+        for d in getattr(auth_cfg, "invite_allowed_domains", []) or []
+        if d.strip()
+    )
+    return InvitePolicy(ttl_days=ttl_days, allowed_domains=allowed)
+
+
 @router.get("/invitations")
 async def list_invitations(
     request: Request,
@@ -1886,16 +1908,9 @@ async def list_invitations(
     status_filter: str | None = None,
 ) -> list[InviteResponse]:
     """List invitations, most recent first. Pass status_filter=pending to narrow."""
-    db: AsyncSession = request.state.db
-    stmt = (
-        select(Invitation, User.name)
-        .outerjoin(User, User.id == Invitation.invited_by)
-        .order_by(Invitation.created_at.desc())
-    )
-    if status_filter in {s.value for s in InviteStatus}:
-        stmt = stmt.where(Invitation.status == InviteStatus(status_filter))
-    result = await db.execute(stmt)
-    return [_invite_to_response(inv, by_name or "") for (inv, by_name) in result.all()]
+    filt = InviteStatus(status_filter) if status_filter in {s.value for s in InviteStatus} else None
+    rows = await InvitationsRepository(request.state.db).list_with_inviter(filt)
+    return [_invite_to_response(inv, by_name or "") for (inv, by_name) in rows]
 
 
 @router.post("/invitations", status_code=status.HTTP_201_CREATED)
@@ -1905,75 +1920,20 @@ async def create_invitations(
     admin: User = Depends(require_role("admin")),
 ) -> dict[str, Any]:
     """Create one or more invitations. Skips existing users and refreshes duplicate pending invites."""
-    import secrets
-    from datetime import datetime, timedelta, timezone
-
     db: AsyncSession = request.state.db
-    auth_cfg = request.app.state.settings.auth
-    ttl_days = getattr(auth_cfg, "invite_expiry_days", _INVITE_TTL_DAYS) or _INVITE_TTL_DAYS
-    allowed_domains = {
-        d.strip().lower().lstrip("@")
-        for d in getattr(auth_cfg, "invite_allowed_domains", []) or []
-        if d.strip()
-    }
-    now = datetime.now(timezone.utc)
-    expires = now + timedelta(days=ttl_days)
-    created: list[InviteResponse] = []
-    errors: list[dict[str, str]] = []
-    seen: set[str] = set()
-
-    for item in body.invites:
-        email = item.email.strip().lower()
-        if not email or "@" not in email:
-            errors.append({"email": item.email, "detail": "Invalid email address"})
-            continue
-        if allowed_domains and email.rsplit("@", 1)[-1] not in allowed_domains:
-            errors.append({"email": email, "detail": "Email domain is not on the allowed list"})
-            continue
-        if email in seen:
-            continue
-        seen.add(email)
-
-        existing_user = await db.execute(select(User.id).where(func.lower(User.email) == email))
-        if existing_user.scalar_one_or_none() is not None:
-            errors.append({"email": email, "detail": "Already a member"})
-            continue
-
-        token = secrets.token_urlsafe(32)
-        # Refresh an outstanding pending invite for the same email instead of duplicating.
-        dup = await db.execute(
-            select(Invitation).where(
-                func.lower(Invitation.email) == email, Invitation.status == InviteStatus.pending
-            )
-        )
-        inv = dup.scalar_one_or_none()
-        if inv is not None:
-            inv.name = item.name.strip() or inv.name
-            inv.role = UserRole(item.role)
-            inv.token = token
-            inv.invited_by = admin.id
-            inv.expires_at = expires
-        else:
-            inv = Invitation(
-                email=email,
-                name=item.name.strip(),
-                role=UserRole(item.role),
-                token=token,
-                status=InviteStatus.pending,
-                invited_by=admin.id,
-                expires_at=expires,
-            )
-            db.add(inv)
-        await db.flush()
-        created.append(_invite_to_response(inv, admin.name))
-
+    created, errors = await InvitationsRepository(db).create_many(
+        [NewInvite(email=i.email, name=i.name, role=i.role) for i in body.invites],
+        policy=_invite_policy(request),
+        invited_by=admin.id,
+    )
     if created:
         await _record_audit(
             db, admin.id, "create_invitations", "invitations",
-            {"emails": [c.email for c in created]},
+            {"emails": [inv.email for inv in created]},
         )
     await db.commit()
-    return {"created": [c.model_dump() for c in created], "errors": errors}
+    responses = [_invite_to_response(inv, admin.name) for inv in created]
+    return {"created": [r.model_dump() for r in responses], "errors": errors}
 
 
 @router.post("/invitations/{invite_id}/resend")
@@ -1983,21 +1943,10 @@ async def resend_invitation(
     admin: User = Depends(require_role("admin")),
 ) -> InviteResponse:
     """Regenerate the token and extend the expiry of a pending invitation."""
-    import secrets
-    from datetime import datetime, timedelta, timezone
-
     db: AsyncSession = request.state.db
-    result = await db.execute(select(Invitation).where(Invitation.id == invite_id))
-    inv = result.scalar_one_or_none()
-    if inv is None:
-        raise HTTPException(status_code=404, detail="Invitation not found")
-    if inv.status == InviteStatus.accepted:
-        raise HTTPException(status_code=400, detail="That invitation was already accepted")
-    ttl_days = getattr(request.app.state.settings.auth, "invite_expiry_days", _INVITE_TTL_DAYS) or _INVITE_TTL_DAYS
-    inv.token = secrets.token_urlsafe(32)
-    inv.status = InviteStatus.pending
-    inv.expires_at = datetime.now(timezone.utc) + timedelta(days=ttl_days)
-    inv.invited_by = admin.id
+    inv = await InvitationsRepository(db).resend(
+        invite_id, policy=_invite_policy(request), invited_by=admin.id
+    )
     await _record_audit(db, admin.id, "resend_invitation", f"invitations/{invite_id}", {"email": inv.email})
     await db.commit()
     await db.refresh(inv)
@@ -2012,11 +1961,7 @@ async def revoke_invitation(
 ) -> None:
     """Revoke a pending invitation (kept for the audit trail)."""
     db: AsyncSession = request.state.db
-    result = await db.execute(select(Invitation).where(Invitation.id == invite_id))
-    inv = result.scalar_one_or_none()
-    if inv is None:
-        raise HTTPException(status_code=404, detail="Invitation not found")
-    inv.status = InviteStatus.revoked
+    inv = await InvitationsRepository(db).revoke(invite_id)
     await _record_audit(db, admin.id, "revoke_invitation", f"invitations/{invite_id}", {"email": inv.email})
     await db.commit()
 
@@ -2024,16 +1969,10 @@ async def revoke_invitation(
 @router.get("/invitations/lookup/{token}")
 async def lookup_invitation(token: str, request: Request) -> dict[str, Any]:
     """Public: resolve an invite token so the accept page can show who's invited and to what."""
-    from datetime import datetime, timezone
-
-    db: AsyncSession = request.state.db
-    result = await db.execute(select(Invitation).where(Invitation.token == token))
-    inv = result.scalar_one_or_none()
+    inv = await InvitationsRepository(request.state.db).get_by_token(token)
     if inv is None:
-        raise HTTPException(status_code=404, detail="This invitation link is not valid")
-    valid = inv.status == InviteStatus.pending and (
-        inv.expires_at is None or inv.expires_at > datetime.now(timezone.utc)
-    )
+        raise InvalidInvitationError()
+    valid = invitation_is_valid(inv)
     return {
         "email": inv.email,
         "name": inv.name or "",
@@ -2047,34 +1986,8 @@ async def lookup_invitation(token: str, request: Request) -> dict[str, Any]:
 @router.post("/invitations/accept")
 async def accept_invitation(body: InviteAcceptRequest, request: Request) -> dict[str, Any]:
     """Public: accept an invite, provisioning the user record it was issued for."""
-    from datetime import datetime, timezone
-
     db: AsyncSession = request.state.db
-    result = await db.execute(select(Invitation).where(Invitation.token == body.token))
-    inv = result.scalar_one_or_none()
-    if inv is None:
-        raise HTTPException(status_code=404, detail="This invitation link is not valid")
-    now = datetime.now(timezone.utc)
-    if inv.status != InviteStatus.pending:
-        raise HTTPException(status_code=400, detail="This invitation is no longer active")
-    if inv.expires_at is not None and inv.expires_at <= now:
-        inv.status = InviteStatus.expired
-        await db.commit()
-        raise HTTPException(status_code=400, detail="This invitation has expired")
-
-    existing = await db.execute(select(User).where(func.lower(User.email) == inv.email))
-    user = existing.scalar_one_or_none()
-    if user is None:
-        user = User(
-            email=inv.email,
-            name=(body.name.strip() or inv.name or inv.email.split("@")[0]),
-            role=inv.role,
-        )
-        db.add(user)
-        await db.flush()
-    inv.status = InviteStatus.accepted
-    inv.accepted_at = now
-    inv.accepted_user_id = user.id
+    inv, user = await InvitationsRepository(db).accept(body.token, name=body.name)
     await db.commit()
     return {"ok": True, "email": inv.email, "name": user.name, "role": user.role.value}
 
