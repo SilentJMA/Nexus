@@ -21,6 +21,7 @@ from pathlib import Path
 
 from app import cache as answer_cache
 from app.api.auth import get_current_user, require_role, _hash_key
+from app.repositories.users import UsersRepository
 from app.api.ratelimit import check_rate_limit, check_token_budget, track_token_usage, get_usage_stats
 from app.models.schema import (
     ApiKey,
@@ -1860,9 +1861,16 @@ class UserUpdateRequest(BaseModel):
     role: str | None = Field(default=None, pattern="^(admin|member|viewer)$")
 
 
-async def _count_admins(db: AsyncSession) -> int:
-    result = await db.execute(select(func.count()).select_from(User).where(User.role == UserRole.admin))
-    return int(result.scalar_one())
+def _user_response(user: User, api_key_count: int, last_active_at: Any) -> UserResponse:
+    return UserResponse(
+        id=str(user.id),
+        email=user.email,
+        name=user.name,
+        role=user.role.value if hasattr(user.role, "value") else str(user.role),
+        created_at=user.created_at.isoformat() if user.created_at else "",
+        api_key_count=api_key_count,
+        last_active_at=last_active_at.isoformat() if last_active_at else None,
+    )
 
 
 @router.get("/users")
@@ -1870,28 +1878,8 @@ async def list_users(
     request: Request,
     admin: User = Depends(require_role("admin")),
 ) -> list[UserResponse]:
-    db: AsyncSession = request.state.db
-    key_count = func.count(ApiKey.id)
-    last_used = func.max(ApiKey.last_used_at)
-    result = await db.execute(
-        select(User, key_count, last_used)
-        .outerjoin(ApiKey, ApiKey.user_id == User.id)
-        .group_by(User.id)
-        .order_by(User.created_at.asc())
-    )
-    rows = result.all()
-    return [
-        UserResponse(
-            id=str(u.id),
-            email=u.email,
-            name=u.name,
-            role=u.role.value if hasattr(u.role, "value") else str(u.role),
-            created_at=u.created_at.isoformat() if u.created_at else "",
-            api_key_count=int(cnt or 0),
-            last_active_at=last.isoformat() if last else None,
-        )
-        for (u, cnt, last) in rows
-    ]
+    users = await UsersRepository(request.state.db).list_with_stats()
+    return [_user_response(r.user, r.api_key_count, r.last_active_at) for r in users]
 
 
 @router.post("/users", status_code=status.HTTP_201_CREATED)
@@ -1901,25 +1889,11 @@ async def create_user(
     admin: User = Depends(require_role("admin")),
 ) -> UserResponse:
     db: AsyncSession = request.state.db
-    email = body.email.strip().lower()
-    existing = await db.execute(select(User).where(func.lower(User.email) == email))
-    if existing.scalar_one_or_none() is not None:
-        raise HTTPException(status_code=409, detail="A user with that email already exists")
-
-    new_user = User(email=email, name=body.name.strip(), role=UserRole(body.role))
-    db.add(new_user)
-    await _record_audit(db, admin.id, "create_user", f"users/{new_user.id}", {"email": email, "role": body.role})
+    user = await UsersRepository(db).create(email=body.email, name=body.name, role=body.role)
+    await _record_audit(db, admin.id, "create_user", f"users/{user.id}", {"email": user.email, "role": body.role})
     await db.commit()
-    await db.refresh(new_user)
-    return UserResponse(
-        id=str(new_user.id),
-        email=new_user.email,
-        name=new_user.name,
-        role=new_user.role.value,
-        created_at=new_user.created_at.isoformat() if new_user.created_at else "",
-        api_key_count=0,
-        last_active_at=None,
-    )
+    await db.refresh(user)
+    return _user_response(user, api_key_count=0, last_active_at=None)
 
 
 @router.patch("/users/{user_id}")
@@ -1930,38 +1904,16 @@ async def update_user(
     admin: User = Depends(require_role("admin")),
 ) -> UserResponse:
     db: AsyncSession = request.state.db
-    result = await db.execute(select(User).where(User.id == user_id))
-    target = result.scalar_one_or_none()
-    if target is None:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    # Guard: don't let the last admin demote themselves out of the admin role.
-    if body.role is not None and target.role == UserRole.admin and body.role != "admin":
-        if await _count_admins(db) <= 1:
-            raise HTTPException(status_code=400, detail="Cannot remove the last remaining admin")
-
-    values: dict[str, Any] = {}
-    if body.name is not None:
-        values["name"] = body.name.strip()
-    if body.role is not None:
-        values["role"] = UserRole(body.role)
-    if values:
-        await db.execute(update(User).where(User.id == user_id).values(**values))
-        await _record_audit(db, admin.id, "update_user", f"users/{user_id}", {k: str(v) for k, v in values.items()})
-        await db.commit()
-        await db.refresh(target)
-
-    cnt_res = await db.execute(select(func.count(ApiKey.id), func.max(ApiKey.last_used_at)).where(ApiKey.user_id == user_id))
-    cnt, last = cnt_res.one()
-    return UserResponse(
-        id=str(target.id),
-        email=target.email,
-        name=target.name,
-        role=target.role.value if hasattr(target.role, "value") else str(target.role),
-        created_at=target.created_at.isoformat() if target.created_at else "",
-        api_key_count=int(cnt or 0),
-        last_active_at=last.isoformat() if last else None,
+    repo = UsersRepository(db)
+    target = await repo.update(user_id, name=body.name, role=body.role)
+    await _record_audit(
+        db, admin.id, "update_user", f"users/{user_id}",
+        {k: v for k, v in (("name", body.name), ("role", body.role)) if v is not None},
     )
+    await db.commit()
+    await db.refresh(target)
+    api_key_count, last_active_at = await repo.stats_for(user_id)
+    return _user_response(target, api_key_count, last_active_at)
 
 
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
@@ -1971,25 +1923,8 @@ async def delete_user(
     admin: User = Depends(require_role("admin")),
 ) -> None:
     db: AsyncSession = request.state.db
-    if user_id == admin.id:
-        raise HTTPException(status_code=400, detail="You cannot delete your own account")
-
-    result = await db.execute(select(User).where(User.id == user_id))
-    target = result.scalar_one_or_none()
-    if target is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    if target.role == UserRole.admin and await _count_admins(db) <= 1:
-        raise HTTPException(status_code=400, detail="Cannot delete the last remaining admin")
-
-    await db.execute(delete(ApiKey).where(ApiKey.user_id == user_id))
-    await db.execute(delete(ProjectMember).where(ProjectMember.user_id == user_id))
-    # Clear invitation references so the FKs (invited_by / accepted_user_id) don't block deletion.
-    await db.execute(delete(Invitation).where(Invitation.invited_by == user_id))
-    await db.execute(
-        update(Invitation).where(Invitation.accepted_user_id == user_id).values(accepted_user_id=None)
-    )
+    target = await UsersRepository(db).delete(user_id, acting_user_id=admin.id)
     await _record_audit(db, admin.id, "delete_user", f"users/{user_id}", {"email": target.email})
-    await db.execute(delete(User).where(User.id == user_id))
     await db.commit()
 
 

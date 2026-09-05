@@ -110,3 +110,21 @@ async def client(setup_test_data) -> AsyncIterator[AsyncClient]:
 @pytest.fixture(scope="session")
 def auth_headers(setup_test_data):
     return {"DK-API-Key": setup_test_data["api_key"]}
+
+
+@pytest_asyncio.fixture
+async def db(engine) -> AsyncIterator["AsyncSession"]:
+    """A function-scoped session for repository unit tests.
+
+    Repositories flush but never commit, so rolling back on teardown discards
+    everything the test wrote -- each test gets a clean slate with no HTTP or
+    ASGI in the loop.
+    """
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with session_factory() as session:
+        try:
+            yield session
+        finally:
+            await session.rollback()
