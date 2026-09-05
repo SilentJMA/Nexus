@@ -9,6 +9,7 @@ from typing import AsyncIterator
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.routes import router
@@ -139,6 +140,13 @@ def create_app() -> FastAPI:
             request.app.state.search_pipeline = request.app.state.search_pipeline_factory(session)
             response = await call_next(request)
         return response
+
+    from app.repositories.errors import DomainError
+
+    @app.exception_handler(DomainError)
+    async def _domain_error_handler(_: Request, exc: DomainError) -> JSONResponse:
+        """Map any repository invariant violation to its HTTP status once."""
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
     app.include_router(router)
     app.include_router(uploads_router)
