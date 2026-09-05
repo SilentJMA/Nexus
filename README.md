@@ -293,6 +293,7 @@ Key tables: `users` (with JSONB `preferences`), `projects`, `project_members`, `
 │   │   ├── api/            # FastAPI routes + auth middleware
 │   │   ├── connectors/     # Source connectors + web ingestion pipeline
 │   │   ├── models/         # SQLAlchemy models (users, projects, sources, embeddings)
+│   │   ├── repositories/   # Per-aggregate data access + domain invariants (thin handlers)
 │   │   ├── providers/      # LLM provider abstraction (Anthropic, OpenAI, Ollama)
 │   │   ├── search/         # Hybrid search pipeline (RRF fusion, reranking)
 │   │   ├── cache.py        # Query-path cache: embeddings, rerank scores, answer cache

@@ -124,6 +124,25 @@ curl -fsS http://localhost:8000/health    # -> {"status":"ok"}
 
 ## Backend Structure
 
+### Repository Layer (`backend/app/repositories/`)
+
+Data access lives in **repository modules**, one per aggregate — a deep module
+hiding the SQL and the domain invariants behind a small interface. Handlers are
+thin adapters (parse → one repository call → shape response), which makes the
+invariants unit-testable without HTTP (`backend/tests/test_*_repository.py`).
+
+- `UsersRepository` (`users.py`) — last-admin protection, self-delete guard, unique email, API-key stats.
+- `SourcesRepository` (`sources.py`) — document-count fan-out across the 4 embedding tables, project associations, delete cascade.
+- `ProjectsRepository` (`projects.py`) — member/source counts, creator-becomes-member, delete cascade, source links.
+- `InvitationsRepository` (`invitations.py`) — invite lifecycle (TTL + domain allow-list + dedupe + refresh, resend, revoke, accept); takes an `InvitePolicy`; `invitation_is_valid()` is the shared validity rule.
+- `ConversationsRepository` (`conversations.py`) — user-scoped ownership (a conversation owned by someone else reads as absent), message counts, delete cascade.
+
+**Rules when adding/using them:**
+- Methods **`flush` but never `commit`** — the handler owns the transaction and commits once after the call(s).
+- Raise a **`DomainError`** subclass from `repositories/errors.py` for invariant violations; a single `@app.exception_handler(DomainError)` in `main.py` maps it to HTTP. Never raise `HTTPException` inside a repository.
+- Return ORM objects / small dataclasses; map to Pydantic response models in the API layer.
+- Keep `_record_audit(...)` and cache bumps in the handler, not the repository.
+
 ### API Routes (`backend/app/api/routes.py`)
 
 | Endpoint | Method | Auth | Description |
@@ -207,6 +226,7 @@ All use `httpx.AsyncClient` with streaming. Reranking is stubbed across all prov
 - **Never use `status: "ok"` for sources** — the type is `"healthy" | "warning" | "error"`
 - **Never use `embeddings` field** — it's `documentCount`
 - **Config file is `config.yaml`**, not `.env` for provider settings
+- **Data access goes through a repository** (`backend/app/repositories/`), not raw SQL in the handler; repositories **flush, never commit** (the handler commits once); invariant violations raise a **`DomainError`**, never `HTTPException` inside a repository
 - **All embedding tables have identical schemas** — use the factory function pattern
 - **Frontend mock data lives in `@/lib/api`** — don't duplicate it in page files
 - **Provider model files are named differently**: `openai_provider.py` (not `openai.py`, avoids stdlib conflict)
