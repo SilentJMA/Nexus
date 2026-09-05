@@ -71,18 +71,87 @@ export interface RecentQuery {
 }
 
 // ---------------------------------------------------------------------------
+// Transport
+// ---------------------------------------------------------------------------
+
+/** An HTTP error from the API, carrying the server's `detail` and status. */
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+interface RequestOptions<T> {
+  method?: string;
+  /** JSON request body; when present, sets Content-Type and is serialized. */
+  body?: unknown;
+  /** Send the DK-API-Key header (default true). Off for public endpoints. */
+  auth?: boolean;
+  /** When provided, ANY error (network or non-2xx) resolves to this instead of throwing. */
+  fallback?: T;
+  /** Error message used when the server response carries no `detail`. */
+  errorMessage?: string;
+}
+
+function buildHeaders(auth: boolean, json: boolean): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (json) headers["Content-Type"] = "application/json";
+  if (auth) {
+    try {
+      const key = localStorage.getItem("nexus-api-key");
+      if (key) headers["DK-API-Key"] = key;
+    } catch {
+      // localStorage unavailable
+    }
+  }
+  return headers;
+}
+
+/**
+ * The single HTTP seam for the API. Owns header construction, error shaping
+ * (prefers the server's `detail`), 204/empty handling, and the demo-friendly
+ * "fall back to a default when the backend is unavailable" policy -- so every
+ * endpoint function below is a one-liner and the policy lives in exactly one
+ * place. Reads pass a `fallback`; mutations omit it and throw `ApiError`.
+ */
+async function request<T>(path: string, opts: RequestOptions<T> = {}): Promise<T> {
+  const hasFallback = "fallback" in opts;
+  try {
+    const res = await fetch(`${API_BASE}${path}`, {
+      method: opts.method ?? "GET",
+      headers: buildHeaders(opts.auth !== false, opts.body !== undefined),
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+    if (!res.ok) {
+      let detail = opts.errorMessage ?? `Request failed (${res.status})`;
+      try {
+        const parsed = await res.json();
+        if (parsed?.detail) detail = parsed.detail;
+      } catch {
+        // non-JSON error body — keep the default message
+      }
+      throw new ApiError(detail, res.status);
+    }
+    if (res.status === 204) return undefined as T;
+    const text = await res.text();
+    return (text ? JSON.parse(text) : undefined) as T;
+  } catch (err) {
+    if (hasFallback) return opts.fallback as T;
+    if (err instanceof ApiError) throw err;
+    throw new ApiError(err instanceof Error ? err.message : "Network error", 0);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
+/** Headers for the few callers that build their own fetch (uploads, SSE, provider probes). */
 function apiHeaders(): HeadersInit {
-  const headers: HeadersInit = { "Content-Type": "application/json" };
-  try {
-    const key = localStorage.getItem("nexus-api-key");
-    if (key) headers["DK-API-Key"] = key;
-  } catch {
-    // localStorage unavailable
-  }
-  return headers;
+  return buildHeaders(true, true);
 }
 
 function mapSyncStatus(syncStatus: string): Source["status"] {
@@ -103,24 +172,46 @@ function formatTimeAgo(isoDate: string | null): string {
   return `${days} day${days > 1 ? "s" : ""} ago`;
 }
 
+function mapSource(s: any): Source {
+  return {
+    id: s.id,
+    name: s.name,
+    type: s.type,
+    status: mapSyncStatus(s.sync_status),
+    lastSync: formatTimeAgo(s.last_sync_at),
+    schedule: s.sync_schedule || "Manual",
+    documentCount: s.document_count || 0,
+    config: s.config || {},
+    lastError: s.last_error || null,
+    projectIds: s.project_ids || [],
+  };
+}
+
+function mapProject(p: any): Project {
+  return {
+    id: p.id,
+    name: p.name,
+    description: p.description,
+    memberCount: p.member_count || 0,
+    sourceCount: p.source_count || 0,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Dashboard
 // ---------------------------------------------------------------------------
 
 export async function fetchDashboardStats(): Promise<DashboardStats> {
-  try {
-    const res = await fetch(`${API_BASE}/api/stats`, { headers: apiHeaders() });
-    if (!res.ok) throw new Error(`${res.status}`);
-    const data = await res.json();
-    return {
-      totalSources: data.total_sources,
-      totalDocuments: data.total_documents,
-      totalProjects: data.total_projects,
-      sourceHealth: data.source_health,
-    };
-  } catch {
+  const data = await request<any>("/api/stats", { fallback: null });
+  if (!data) {
     return { totalSources: 0, totalDocuments: 0, totalProjects: 0, sourceHealth: [] };
   }
+  return {
+    totalSources: data.total_sources,
+    totalDocuments: data.total_documents,
+    totalProjects: data.total_projects,
+    sourceHealth: data.source_health,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -128,91 +219,26 @@ export async function fetchDashboardStats(): Promise<DashboardStats> {
 // ---------------------------------------------------------------------------
 
 export async function fetchSources(): Promise<Source[]> {
-  try {
-    const res = await fetch(`${API_BASE}/api/sources`, { headers: apiHeaders() });
-    if (!res.ok) throw new Error(`${res.status}`);
-    const data = await res.json();
-    return data.map((s: any) => ({
-      id: s.id,
-      name: s.name,
-      type: s.type,
-      status: mapSyncStatus(s.sync_status),
-      lastSync: formatTimeAgo(s.last_sync_at),
-      schedule: s.sync_schedule || "Manual",
-      documentCount: s.document_count || 0,
-      config: s.config || {},
-      lastError: s.last_error || null,
-      projectIds: s.project_ids || [],
-    }));
-  } catch {
-    return [];
-  }
+  const data = await request<any[]>("/api/sources", { fallback: [] });
+  return data.map(mapSource);
 }
 
 export async function createSource(body: { name: string; type: string; sync_schedule?: string; config?: Record<string, any> }): Promise<Source> {
-  const res = await fetch(`${API_BASE}/api/sources`, {
-    method: "POST",
-    headers: apiHeaders(),
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Failed to create source" }));
-    throw new Error(err.detail || "Failed to create source");
-  }
-  const s = await res.json();
-  return {
-    id: s.id,
-    name: s.name,
-    type: s.type,
-    status: mapSyncStatus(s.sync_status),
-    lastSync: formatTimeAgo(s.last_sync_at),
-    schedule: s.sync_schedule || "Manual",
-    documentCount: s.document_count || 0,
-    config: s.config || {},
-    lastError: s.last_error || null,
-    projectIds: s.project_ids || [],
-  };
+  const s = await request<any>("/api/sources", { method: "POST", body, errorMessage: "Failed to create source" });
+  return mapSource(s);
 }
 
 export async function updateSource(id: string, body: { name?: string; sync_schedule?: string; config?: SourceConfig }): Promise<Source> {
-  const res = await fetch(`${API_BASE}/api/sources/${id}`, {
-    method: "PUT",
-    headers: apiHeaders(),
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error("Failed to update source");
-  const s = await res.json();
-  return {
-    id: s.id,
-    name: s.name,
-    type: s.type,
-    status: mapSyncStatus(s.sync_status),
-    lastSync: formatTimeAgo(s.last_sync_at),
-    schedule: s.sync_schedule || "Manual",
-    documentCount: s.document_count || 0,
-    config: s.config || {},
-    lastError: s.last_error || null,
-    projectIds: s.project_ids || [],
-  };
+  const s = await request<any>(`/api/sources/${id}`, { method: "PUT", body, errorMessage: "Failed to update source" });
+  return mapSource(s);
 }
 
 export async function syncSource(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/sources/${id}/sync`, {
-    method: "POST",
-    headers: apiHeaders(),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Failed to start sync" }));
-    throw new Error(err.detail || "Failed to start sync");
-  }
+  await request<void>(`/api/sources/${id}/sync`, { method: "POST", errorMessage: "Failed to start sync" });
 }
 
 export async function deleteSource(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/sources/${id}`, {
-    method: "DELETE",
-    headers: apiHeaders(),
-  });
-  if (!res.ok) throw new Error("Failed to delete source");
+  await request<void>(`/api/sources/${id}`, { method: "DELETE", errorMessage: "Failed to delete source" });
 }
 
 export interface TestConnectionResult {
@@ -227,13 +253,11 @@ export interface TestConnectionResult {
 }
 
 export async function testConnection(type: string, config: Record<string, any>): Promise<TestConnectionResult> {
-  const res = await fetch(`${API_BASE}/api/sources/test-connection`, {
+  return request<TestConnectionResult>("/api/sources/test-connection", {
     method: "POST",
-    headers: apiHeaders(),
-    body: JSON.stringify({ type, config }),
+    body: { type, config },
+    errorMessage: "Failed to test connection",
   });
-  if (!res.ok) throw new Error("Failed to test connection");
-  return res.json();
 }
 
 // ---------------------------------------------------------------------------
@@ -241,103 +265,35 @@ export async function testConnection(type: string, config: Record<string, any>):
 // ---------------------------------------------------------------------------
 
 export async function fetchProjects(): Promise<Project[]> {
-  try {
-    const res = await fetch(`${API_BASE}/api/projects`, { headers: apiHeaders() });
-    if (!res.ok) throw new Error(`${res.status}`);
-    const data = await res.json();
-    return data.map((p: any) => ({
-      id: p.id,
-      name: p.name,
-      description: p.description,
-      memberCount: p.member_count || 0,
-      sourceCount: p.source_count || 0,
-    }));
-  } catch {
-    return [];
-  }
+  const data = await request<any[]>("/api/projects", { fallback: [] });
+  return data.map(mapProject);
 }
 
 export async function createProject(body: { name: string; description: string }): Promise<Project> {
-  const res = await fetch(`${API_BASE}/api/projects`, {
-    method: "POST",
-    headers: apiHeaders(),
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Failed to create project" }));
-    throw new Error(err.detail || "Failed to create project");
-  }
-  const p = await res.json();
-  return {
-    id: p.id,
-    name: p.name,
-    description: p.description,
-    memberCount: p.member_count || 0,
-    sourceCount: p.source_count || 0,
-  };
+  const p = await request<any>("/api/projects", { method: "POST", body, errorMessage: "Failed to create project" });
+  return mapProject(p);
 }
 
 export async function updateProject(id: string, body: { name?: string; description?: string }): Promise<Project> {
-  const res = await fetch(`${API_BASE}/api/projects/${id}`, {
-    method: "PUT",
-    headers: apiHeaders(),
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error("Failed to update project");
-  const p = await res.json();
-  return {
-    id: p.id,
-    name: p.name,
-    description: p.description,
-    memberCount: p.member_count || 0,
-    sourceCount: p.source_count || 0,
-  };
+  const p = await request<any>(`/api/projects/${id}`, { method: "PUT", body, errorMessage: "Failed to update project" });
+  return mapProject(p);
 }
 
 export async function fetchProjectSources(projectId: string): Promise<Source[]> {
-  try {
-    const res = await fetch(`${API_BASE}/api/projects/${projectId}/sources`, { headers: apiHeaders() });
-    if (!res.ok) throw new Error(`${res.status}`);
-    const data = await res.json();
-    return data.map((s: any) => ({
-      id: s.id,
-      name: s.name,
-      type: s.type,
-      status: mapSyncStatus(s.sync_status),
-      lastSync: formatTimeAgo(s.last_sync_at),
-      schedule: s.sync_schedule || "Manual",
-      documentCount: s.document_count || 0,
-      config: s.config || {},
-      lastError: s.last_error || null,
-      projectIds: s.project_ids || [],
-    }));
-  } catch {
-    return [];
-  }
+  const data = await request<any[]>(`/api/projects/${projectId}/sources`, { fallback: [] });
+  return data.map(mapSource);
 }
 
 export async function addSourceToProject(projectId: string, sourceId: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/projects/${projectId}/sources/${sourceId}`, {
-    method: "POST",
-    headers: apiHeaders(),
-  });
-  if (!res.ok) throw new Error("Failed to link source");
+  await request<void>(`/api/projects/${projectId}/sources/${sourceId}`, { method: "POST", errorMessage: "Failed to link source" });
 }
 
 export async function removeSourceFromProject(projectId: string, sourceId: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/projects/${projectId}/sources/${sourceId}`, {
-    method: "DELETE",
-    headers: apiHeaders(),
-  });
-  if (!res.ok) throw new Error("Failed to unlink source");
+  await request<void>(`/api/projects/${projectId}/sources/${sourceId}`, { method: "DELETE", errorMessage: "Failed to unlink source" });
 }
 
 export async function deleteProject(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/projects/${id}`, {
-    method: "DELETE",
-    headers: apiHeaders(),
-  });
-  if (!res.ok) throw new Error("Failed to delete project");
+  await request<void>(`/api/projects/${id}`, { method: "DELETE", errorMessage: "Failed to delete project" });
 }
 
 // ---------------------------------------------------------------------------
@@ -345,19 +301,13 @@ export async function deleteProject(id: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 export async function fetchRecentQueries(): Promise<RecentQuery[]> {
-  try {
-    const res = await fetch(`${API_BASE}/api/queries/recent`, { headers: apiHeaders() });
-    if (!res.ok) throw new Error(`${res.status}`);
-    const data = await res.json();
-    return data.map((r: any) => ({
-      id: r.id,
-      query: r.details?.query || r.resource || "",
-      timestamp: formatTimeAgo(r.created_at),
-      projectName: r.details?.project_name || "",
-    }));
-  } catch {
-    return [];
-  }
+  const data = await request<any[]>("/api/queries/recent", { fallback: [] });
+  return data.map((r: any) => ({
+    id: r.id,
+    query: r.details?.query || r.resource || "",
+    timestamp: formatTimeAgo(r.created_at),
+    projectName: r.details?.project_name || "",
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -373,13 +323,7 @@ export interface AuditLogEntry {
 }
 
 export async function fetchAuditLog(limit = 50, offset = 0): Promise<AuditLogEntry[]> {
-  try {
-    const res = await fetch(`${API_BASE}/api/audit-log?limit=${limit}&offset=${offset}`, { headers: apiHeaders() });
-    if (!res.ok) throw new Error(`${res.status}`);
-    return await res.json();
-  } catch {
-    return [];
-  }
+  return request<AuditLogEntry[]>(`/api/audit-log?limit=${limit}&offset=${offset}`, { fallback: [] });
 }
 
 // ---------------------------------------------------------------------------
@@ -403,31 +347,15 @@ export interface ApiKeyCreateResult {
 }
 
 export async function fetchApiKeys(): Promise<ApiKeyInfo[]> {
-  try {
-    const res = await fetch(`${API_BASE}/api/keys`, { headers: apiHeaders() });
-    if (!res.ok) throw new Error(`${res.status}`);
-    return await res.json();
-  } catch {
-    return [];
-  }
+  return request<ApiKeyInfo[]>("/api/keys", { fallback: [] });
 }
 
 export async function createApiKey(name: string): Promise<ApiKeyCreateResult> {
-  const res = await fetch(`${API_BASE}/api/keys`, {
-    method: "POST",
-    headers: apiHeaders(),
-    body: JSON.stringify({ name }),
-  });
-  if (!res.ok) throw new Error("Failed to create API key");
-  return await res.json();
+  return request<ApiKeyCreateResult>("/api/keys", { method: "POST", body: { name }, errorMessage: "Failed to create API key" });
 }
 
 export async function revokeApiKey(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/keys/${id}`, {
-    method: "DELETE",
-    headers: apiHeaders(),
-  });
-  if (!res.ok) throw new Error("Failed to revoke API key");
+  await request<void>(`/api/keys/${id}`, { method: "DELETE", errorMessage: "Failed to revoke API key" });
 }
 
 // ---------------------------------------------------------------------------
@@ -443,13 +371,7 @@ export interface AppSettings {
 }
 
 export async function fetchSettings(): Promise<AppSettings | null> {
-  try {
-    const res = await fetch(`${API_BASE}/api/settings`, { headers: apiHeaders() });
-    if (!res.ok) throw new Error(`${res.status}`);
-    return await res.json();
-  } catch {
-    return null;
-  }
+  return request<AppSettings | null>("/api/settings", { fallback: null });
 }
 
 // ---------------------------------------------------------------------------
@@ -469,16 +391,12 @@ export interface UploadedFile {
 }
 
 export async function fetchUploads(): Promise<UploadedFile[]> {
-  try {
-    const res = await fetch(`${API_BASE}/api/uploads`, { headers: apiHeaders() });
-    if (!res.ok) throw new Error(`${res.status}`);
-    return await res.json();
-  } catch {
-    return [];
-  }
+  return request<UploadedFile[]>("/api/uploads", { fallback: [] });
 }
 
 export async function uploadFile(file: File, tags: string[] = []): Promise<UploadedFile> {
+  // Multipart upload: builds its own request so the browser sets the
+  // multipart boundary (request() is JSON-only).
   const formData = new FormData();
   formData.append("file", file);
   if (tags.length > 0) formData.append("tags", tags.join(","));
@@ -502,11 +420,7 @@ export async function uploadFile(file: File, tags: string[] = []): Promise<Uploa
 }
 
 export async function deleteUpload(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/uploads/${id}`, {
-    method: "DELETE",
-    headers: apiHeaders(),
-  });
-  if (!res.ok) throw new Error("Failed to delete upload");
+  await request<void>(`/api/uploads/${id}`, { method: "DELETE", errorMessage: "Failed to delete upload" });
 }
 
 // ---------------------------------------------------------------------------
@@ -527,6 +441,7 @@ export async function testProvider(body: {
   api_key?: string;
   base_url?: string;
 }): Promise<ProviderTestResult> {
+  // Result contract: never throws; failures come back as { ok: false, error }.
   try {
     const res = await fetch(`${API_BASE}/api/settings/test-provider`, {
       method: "POST",
@@ -551,16 +466,7 @@ export async function updateSettings(body: {
   auth?: Record<string, any>;
   notifications?: Record<string, boolean>;
 }): Promise<AppSettings> {
-  const res = await fetch(`${API_BASE}/api/settings`, {
-    method: "PUT",
-    headers: apiHeaders(),
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Failed to save settings" }));
-    throw new Error(err.detail || "Failed to save settings");
-  }
-  return await res.json();
+  return request<AppSettings>("/api/settings", { method: "PUT", body, errorMessage: "Failed to save settings" });
 }
 
 export interface ProviderModelsResult {
@@ -574,6 +480,7 @@ export async function fetchProviderModels(body: {
   api_key?: string;
   base_url?: string;
 }): Promise<ProviderModelsResult> {
+  // Result contract: never throws; failures come back as { ok: false, models: [], error }.
   try {
     const res = await fetch(`${API_BASE}/api/settings/provider-models`, {
       method: "POST",
@@ -605,49 +512,19 @@ export interface ManagedUser {
 }
 
 export async function fetchUsers(): Promise<ManagedUser[]> {
-  const res = await fetch(`${API_BASE}/api/users`, { headers: apiHeaders() });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
-    throw new Error(err.detail || `HTTP ${res.status}`);
-  }
-  return await res.json();
+  return request<ManagedUser[]>("/api/users");
 }
 
 export async function createUser(body: { email: string; name: string; role: string }): Promise<ManagedUser> {
-  const res = await fetch(`${API_BASE}/api/users`, {
-    method: "POST",
-    headers: apiHeaders(),
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Failed to create user" }));
-    throw new Error(err.detail || "Failed to create user");
-  }
-  return await res.json();
+  return request<ManagedUser>("/api/users", { method: "POST", body, errorMessage: "Failed to create user" });
 }
 
 export async function updateUser(id: string, body: { name?: string; role?: string }): Promise<ManagedUser> {
-  const res = await fetch(`${API_BASE}/api/users/${id}`, {
-    method: "PATCH",
-    headers: apiHeaders(),
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Failed to update user" }));
-    throw new Error(err.detail || "Failed to update user");
-  }
-  return await res.json();
+  return request<ManagedUser>(`/api/users/${id}`, { method: "PATCH", body, errorMessage: "Failed to update user" });
 }
 
 export async function deleteUser(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/users/${id}`, {
-    method: "DELETE",
-    headers: apiHeaders(),
-  });
-  if (!res.ok && res.status !== 204) {
-    const err = await res.json().catch(() => ({ detail: "Failed to delete user" }));
-    throw new Error(err.detail || "Failed to delete user");
-  }
+  await request<void>(`/api/users/${id}`, { method: "DELETE", errorMessage: "Failed to delete user" });
 }
 
 // ---------------------------------------------------------------------------
@@ -680,48 +557,23 @@ export interface CreateInvitationsResult {
 
 export async function fetchInvitations(statusFilter?: string): Promise<Invitation[]> {
   const qs = statusFilter ? `?status_filter=${encodeURIComponent(statusFilter)}` : "";
-  const res = await fetch(`${API_BASE}/api/invitations${qs}`, { headers: apiHeaders() });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
-    throw new Error(err.detail || `HTTP ${res.status}`);
-  }
-  return await res.json();
+  return request<Invitation[]>(`/api/invitations${qs}`);
 }
 
 export async function createInvitations(invites: InviteInput[]): Promise<CreateInvitationsResult> {
-  const res = await fetch(`${API_BASE}/api/invitations`, {
+  return request<CreateInvitationsResult>("/api/invitations", {
     method: "POST",
-    headers: apiHeaders(),
-    body: JSON.stringify({ invites }),
+    body: { invites },
+    errorMessage: "Failed to send invitations",
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Failed to send invitations" }));
-    throw new Error(err.detail || "Failed to send invitations");
-  }
-  return await res.json();
 }
 
 export async function resendInvitation(id: string): Promise<Invitation> {
-  const res = await fetch(`${API_BASE}/api/invitations/${id}/resend`, {
-    method: "POST",
-    headers: apiHeaders(),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Failed to resend invitation" }));
-    throw new Error(err.detail || "Failed to resend invitation");
-  }
-  return await res.json();
+  return request<Invitation>(`/api/invitations/${id}/resend`, { method: "POST", errorMessage: "Failed to resend invitation" });
 }
 
 export async function revokeInvitation(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/invitations/${id}`, {
-    method: "DELETE",
-    headers: apiHeaders(),
-  });
-  if (!res.ok && res.status !== 204) {
-    const err = await res.json().catch(() => ({ detail: "Failed to revoke invitation" }));
-    throw new Error(err.detail || "Failed to revoke invitation");
-  }
+  await request<void>(`/api/invitations/${id}`, { method: "DELETE", errorMessage: "Failed to revoke invitation" });
 }
 
 export interface InvitationLookup {
@@ -734,25 +586,19 @@ export interface InvitationLookup {
 }
 
 export async function lookupInvitation(token: string): Promise<InvitationLookup> {
-  const res = await fetch(`${API_BASE}/api/invitations/lookup/${encodeURIComponent(token)}`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "This invitation link is not valid" }));
-    throw new Error(err.detail || "This invitation link is not valid");
-  }
-  return await res.json();
+  return request<InvitationLookup>(`/api/invitations/lookup/${encodeURIComponent(token)}`, {
+    auth: false,
+    errorMessage: "This invitation link is not valid",
+  });
 }
 
 export async function acceptInvitation(token: string, name?: string): Promise<{ ok: boolean; email: string; name: string; role: string }> {
-  const res = await fetch(`${API_BASE}/api/invitations/accept`, {
+  return request("/api/invitations/accept", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token, name: name ?? "" }),
+    auth: false,
+    body: { token, name: name ?? "" },
+    errorMessage: "Failed to accept invitation",
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Failed to accept invitation" }));
-    throw new Error(err.detail || "Failed to accept invitation");
-  }
-  return await res.json();
 }
 
 // ---------------------------------------------------------------------------
@@ -768,13 +614,7 @@ export interface AnalyticsData {
 }
 
 export async function fetchAnalytics(days = 30): Promise<AnalyticsData | null> {
-  try {
-    const res = await fetch(`${API_BASE}/api/analytics?days=${days}`, { headers: apiHeaders() });
-    if (!res.ok) throw new Error(`${res.status}`);
-    return await res.json();
-  } catch {
-    return null;
-  }
+  return request<AnalyticsData | null>(`/api/analytics?days=${days}`, { fallback: null });
 }
 
 // ---------------------------------------------------------------------------
@@ -803,32 +643,15 @@ export interface ConversationDetail extends ConversationSummary {
 }
 
 export async function fetchConversations(): Promise<ConversationSummary[]> {
-  try {
-    const res = await fetch(`${API_BASE}/api/conversations`, { headers: apiHeaders() });
-    if (!res.ok) return [];
-    return await res.json();
-  } catch {
-    return [];
-  }
+  return request<ConversationSummary[]>("/api/conversations", { fallback: [] });
 }
 
 export async function fetchConversation(id: string): Promise<ConversationDetail | null> {
-  try {
-    const res = await fetch(`${API_BASE}/api/conversations/${id}`, { headers: apiHeaders() });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
-  }
+  return request<ConversationDetail | null>(`/api/conversations/${id}`, { fallback: null });
 }
 
 export async function renameConversation(id: string, title: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/conversations/${id}`, {
-    method: "PATCH",
-    headers: apiHeaders(),
-    body: JSON.stringify({ title }),
-  });
-  if (!res.ok) throw new Error("Failed to rename conversation");
+  await request<void>(`/api/conversations/${id}`, { method: "PATCH", body: { title }, errorMessage: "Failed to rename conversation" });
 }
 
 // ---------------------------------------------------------------------------
@@ -853,26 +676,11 @@ export interface CurrentUser {
 }
 
 export async function fetchMe(): Promise<CurrentUser | null> {
-  try {
-    const res = await fetch(`${API_BASE}/api/me`, { headers: apiHeaders() });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
-  }
+  return request<CurrentUser | null>("/api/me", { fallback: null });
 }
 
 export async function updateMe(body: { name?: string; preferences?: UserPreferences }): Promise<CurrentUser> {
-  const res = await fetch(`${API_BASE}/api/me`, {
-    method: "PUT",
-    headers: apiHeaders(),
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Failed to save profile" }));
-    throw new Error(err.detail || "Failed to save profile");
-  }
-  return await res.json();
+  return request<CurrentUser>("/api/me", { method: "PUT", body, errorMessage: "Failed to save profile" });
 }
 
 // ---------------------------------------------------------------------------
@@ -890,25 +698,16 @@ export interface Notification {
 }
 
 export async function fetchNotifications(): Promise<{ items: Notification[]; unread: number } | null> {
-  try {
-    const res = await fetch(`${API_BASE}/api/notifications`, { headers: apiHeaders() });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
-  }
+  return request<{ items: Notification[]; unread: number } | null>("/api/notifications", { fallback: null });
 }
 
 export async function markNotificationsRead(): Promise<void> {
-  await fetch(`${API_BASE}/api/notifications/read`, { method: "POST", headers: apiHeaders() }).catch(() => undefined);
+  // Fire-and-forget: a failed read-marker should never surface to the user.
+  await request<void>("/api/notifications/read", { method: "POST", fallback: undefined });
 }
 
 export async function deleteConversation(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/conversations/${id}`, {
-    method: "DELETE",
-    headers: apiHeaders(),
-  });
-  if (!res.ok) throw new Error("Failed to delete conversation");
+  await request<void>(`/api/conversations/${id}`, { method: "DELETE", errorMessage: "Failed to delete conversation" });
 }
 
 export function queryKnowledgeBase(
@@ -916,6 +715,8 @@ export function queryKnowledgeBase(
   projectIds: string[],
   conversationId?: string | null,
 ): ReadableStream<Uint8Array> {
+  // SSE stream: reads the response body incrementally, so it builds its own
+  // fetch rather than going through request() (which parses a whole JSON body).
   const controller = new AbortController();
 
   const stream = new ReadableStream<Uint8Array>({
