@@ -172,6 +172,27 @@ Connectors track their position using an opaque `watermark` dict stored in `data
 
 The HTTP middleware creates a new `AsyncSession` per request and injects it along with a scoped `SearchPipeline` instance ([main.py:74-83](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/main.py#L74-L83)). This ensures each request has its own transaction boundary.
 
+### Repository Layer for Data Access
+
+Persistence for each aggregate lives in a **repository module** under `backend/app/repositories/` (`UsersRepository`, `SourcesRepository`, `ProjectsRepository`, `InvitationsRepository`, `ConversationsRepository`). A repository is a *deep module*: it hides the SQL and the aggregate's domain invariants behind a small interface, so route handlers become thin adapters (parse request → one repository call → shape response).
+
+The seam has three rules that keep concerns from leaking across it:
+
+- **Repositories flush but never commit.** The per-request session (above) is the unit of work; the handler commits once after the repository call(s). Tests reuse the same session with a rollback, so they exercise real SQL in isolation.
+- **Invariants raise domain errors.** Violations (last-admin protection, invite expiry, unknown id, …) raise a `DomainError` subclass from `repositories/errors.py`. A single `@app.exception_handler(DomainError)` in `main.py` maps `status_code` + `detail` to the HTTP response, so repositories never import HTTP concepts.
+- **Cross-cutting side effects stay in the adapter.** Audit logging and cache-generation bumps live in the handler, not the repository.
+
+Because the interface (not the endpoint) is the test surface, the highest-risk rules are unit-testable without FastAPI — see `backend/tests/test_*_repository.py`.
+
+```mermaid
+flowchart LR
+  H["Route handler<br/>(thin adapter)"] -->|"one call"| R["Repository<br/>(SQL + invariants)"]
+  R -->|"raises"| E["DomainError"]
+  E -->|"mapped once in main.py"| HTTP["HTTP status + detail"]
+  R -->|"flush (no commit)"| DB[("Postgres")]
+  H -->|"commit once"| DB
+```
+
 Sources: [schema.py:135-166](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/models/schema.py#L135-L166), [registry.py:21-64](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/registry.py#L21-L64), [main.py:74-83](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/main.py#L74-L83)
 <!-- END:AUTOGEN diekg_02_architecture_design-decisions -->
 

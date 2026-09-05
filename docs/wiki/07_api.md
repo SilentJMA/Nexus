@@ -13,6 +13,8 @@ The following files were used as context for generating this wiki page:
 
 > **Related Pages**: [[System Architecture|02_architecture.md]], [[Search Pipeline|04_search-pipeline.md]]
 
+> **Implementation note:** most CRUD handlers in `routes.py` are thin adapters over the [repository layer](02_architecture.md#repository-layer-for-data-access) — they parse the request, call one repository method, and shape the response. Domain-rule failures (unknown id, last-admin protection, invite expiry, …) are raised as `DomainError`s inside the repositories and mapped to their HTTP status/detail by a single handler in `main.py`, so the status codes documented below come from that central mapping. The query, analytics, and settings endpoints still hold their logic inline.
+
 ---
 
 <!-- BEGIN:AUTOGEN diekg_07_api_authentication -->
