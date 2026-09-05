@@ -47,3 +47,16 @@ class LastAdminError(DomainError):
 
 class SelfDeleteError(DomainError):
     """A user tried to delete their own account."""
+
+
+# --- Source invariants -----------------------------------------------------
+
+
+class SourceNotFoundError(NotFoundError):
+    def __init__(self, detail: str = "Source not found") -> None:
+        super().__init__(detail)
+
+
+class SyncInProgressError(ConflictError):
+    def __init__(self, detail: str = "Sync already in progress") -> None:
+        super().__init__(detail)

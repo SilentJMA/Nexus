@@ -21,6 +21,8 @@ from pathlib import Path
 
 from app import cache as answer_cache
 from app.api.auth import get_current_user, require_role, _hash_key
+from app.repositories.errors import SourceNotFoundError, SyncInProgressError
+from app.repositories.sources import SourcesRepository, SourceWithDetails
 from app.repositories.users import UsersRepository
 from app.api.ratelimit import check_rate_limit, check_token_budget, track_token_usage, get_usage_stats
 from app.models.schema import (
@@ -49,32 +51,20 @@ router = APIRouter(prefix="/api")
 _EMBEDDING_TABLES = [SlackEmbedding, CodeEmbedding, WikiEmbedding, CustomEmbedding]
 
 
-async def _document_count(db: AsyncSession, source_id: UUID) -> int:
-    """Count documents across all embedding tables for a given source."""
-    total = 0
-    for tbl in _EMBEDDING_TABLES:
-        result = await db.execute(
-            select(func.count(tbl.id)).where(tbl.source_id == source_id)
-        )
-        total += result.scalar() or 0
-    return total
-
-
-async def _source_project_ids(db: AsyncSession, source_id: UUID) -> list[str]:
-    """Return project IDs linked to a source."""
-    result = await db.execute(
-        select(ProjectSource.project_id).where(ProjectSource.source_id == source_id)
+def _source_response(details: SourceWithDetails) -> SourceResponse:
+    s = details.source
+    return SourceResponse(
+        id=str(s.id),
+        name=s.name,
+        type=s.type.value,
+        config=s.config or {},
+        sync_status=s.sync_status.value,
+        sync_schedule=s.sync_schedule,
+        last_sync_at=s.last_sync_at.isoformat() if s.last_sync_at else None,
+        last_error=s.last_error,
+        document_count=details.document_count,
+        project_ids=details.project_ids,
     )
-    return [str(r) for r in result.scalars().all()]
-
-
-async def _total_documents(db: AsyncSession) -> int:
-    """Count all documents across all embedding tables."""
-    total = 0
-    for tbl in _EMBEDDING_TABLES:
-        result = await db.execute(select(func.count(tbl.id)))
-        total += result.scalar() or 0
-    return total
 
 
 # ---------------------------------------------------------------------------
@@ -204,7 +194,7 @@ async def dashboard_stats(
             "last_sync_at": s.last_sync_at.isoformat() if s.last_sync_at else None,
         })
 
-    total_docs = await _total_documents(db)
+    total_docs = await SourcesRepository(db).total_documents()
 
     return DashboardStatsResponse(
         total_sources=len(sources),
@@ -764,26 +754,8 @@ async def list_sources(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> list[SourceResponse]:
-    db: AsyncSession = request.state.db
-    result = await db.execute(select(DataSource))
-    sources = result.scalars().all()
-    responses = []
-    for s in sources:
-        doc_count = await _document_count(db, s.id)
-        pids = await _source_project_ids(db, s.id)
-        responses.append(SourceResponse(
-            id=str(s.id),
-            name=s.name,
-            type=s.type.value,
-            config=s.config or {},
-            sync_status=s.sync_status.value,
-            sync_schedule=s.sync_schedule,
-            last_sync_at=s.last_sync_at.isoformat() if s.last_sync_at else None,
-            last_error=s.last_error,
-            document_count=doc_count,
-            project_ids=pids,
-        ))
-    return responses
+    sources = await SourcesRepository(request.state.db).list_with_details()
+    return [_source_response(d) for d in sources]
 
 
 @router.post("/sources", status_code=status.HTTP_201_CREATED)
@@ -793,29 +765,13 @@ async def create_source(
     user: User = Depends(get_current_user),
 ) -> SourceResponse:
     db: AsyncSession = request.state.db
-    source = DataSource(
-        name=body.name,
-        type=body.type,
-        config=body.config,
-        sync_schedule=body.sync_schedule,
+    source = await SourcesRepository(db).create(
+        name=body.name, type=body.type, config=body.config, sync_schedule=body.sync_schedule
     )
-    db.add(source)
-    await db.flush()
     await _record_audit(db, user.id, "create_source", f"sources/{source.id}", {"name": source.name, "type": source.type.value})
     await db.commit()
     await db.refresh(source)
-    return SourceResponse(
-        id=str(source.id),
-        name=source.name,
-        type=source.type.value,
-        config=source.config or {},
-        sync_status=source.sync_status.value,
-        sync_schedule=source.sync_schedule,
-        last_sync_at=None,
-        last_error=None,
-        document_count=0,
-        project_ids=[],
-    )
+    return _source_response(SourceWithDetails(source=source, document_count=0, project_ids=[]))
 
 
 @router.put("/sources/{source_id}")
@@ -826,34 +782,10 @@ async def update_source(
     user: User = Depends(get_current_user),
 ) -> SourceResponse:
     db: AsyncSession = request.state.db
-    result = await db.execute(select(DataSource).where(DataSource.id == source_id))
-    source = result.scalar_one_or_none()
-    if source is None:
-        raise HTTPException(status_code=404, detail="Source not found")
-
-    if body.name is not None:
-        source.name = body.name
-    if body.config is not None:
-        source.config = body.config
-    if body.sync_schedule is not None:
-        source.sync_schedule = body.sync_schedule
-
+    repo = SourcesRepository(db)
+    await repo.update(source_id, name=body.name, config=body.config, sync_schedule=body.sync_schedule)
     await db.commit()
-    await db.refresh(source)
-    doc_count = await _document_count(db, source.id)
-    pids = await _source_project_ids(db, source.id)
-    return SourceResponse(
-        id=str(source.id),
-        name=source.name,
-        type=source.type.value,
-        config=source.config or {},
-        sync_status=source.sync_status.value,
-        sync_schedule=source.sync_schedule,
-        last_sync_at=source.last_sync_at.isoformat() if source.last_sync_at else None,
-        last_error=source.last_error,
-        document_count=doc_count,
-        project_ids=pids,
-    )
+    return _source_response(await repo.get_with_details(source_id))
 
 
 @router.post("/sources/{source_id}/sync")
@@ -863,12 +795,11 @@ async def sync_source(
     user: User = Depends(get_current_user),
 ) -> dict[str, str]:
     db: AsyncSession = request.state.db
-    result = await db.execute(select(DataSource).where(DataSource.id == source_id))
-    source = result.scalar_one_or_none()
+    source = await SourcesRepository(db).get(source_id)
     if source is None:
-        raise HTTPException(status_code=404, detail="Source not found")
+        raise SourceNotFoundError()
     if source.sync_status == SyncStatus.running:
-        raise HTTPException(status_code=409, detail="Sync already in progress")
+        raise SyncInProgressError()
 
     scheduler: "SyncScheduler" = request.app.state.scheduler
     import asyncio
@@ -996,15 +927,7 @@ async def delete_source(
     user: User = Depends(get_current_user),
 ) -> None:
     db: AsyncSession = request.state.db
-    result = await db.execute(select(DataSource).where(DataSource.id == source_id))
-    source = result.scalar_one_or_none()
-    if source is None:
-        raise HTTPException(status_code=404, detail="Source not found")
-
-    await db.execute(delete(ProjectSource).where(ProjectSource.source_id == source_id))
-    for EmbTable in (SlackEmbedding, CodeEmbedding, WikiEmbedding, CustomEmbedding):
-        await db.execute(delete(EmbTable).where(EmbTable.source_id == source_id))
-    await db.delete(source)
+    await SourcesRepository(db).delete(source_id)
     await db.commit()
 
 
@@ -1118,30 +1041,8 @@ async def list_project_sources(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> list[SourceResponse]:
-    db: AsyncSession = request.state.db
-    result = await db.execute(
-        select(DataSource)
-        .join(ProjectSource, ProjectSource.source_id == DataSource.id)
-        .where(ProjectSource.project_id == project_id)
-    )
-    sources = result.scalars().all()
-    responses = []
-    for s in sources:
-        doc_count = await _document_count(db, s.id)
-        pids = await _source_project_ids(db, s.id)
-        responses.append(SourceResponse(
-            id=str(s.id),
-            name=s.name,
-            type=s.type.value,
-            config=s.config or {},
-            sync_status=s.sync_status.value,
-            sync_schedule=s.sync_schedule,
-            last_sync_at=s.last_sync_at.isoformat() if s.last_sync_at else None,
-            last_error=s.last_error,
-            document_count=doc_count,
-            project_ids=pids,
-        ))
-    return responses
+    sources = await SourcesRepository(request.state.db).list_for_project(project_id)
+    return [_source_response(d) for d in sources]
 
 
 @router.put("/projects/{project_id}/sources")
