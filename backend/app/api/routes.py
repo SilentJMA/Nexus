@@ -188,7 +188,55 @@ async def setup_status(request: Request) -> dict[str, Any]:
     db: AsyncSession = request.state.db
     result = await db.execute(select(func.count()).select_from(User))
     user_count = result.scalar_one()
-    return {"has_users": user_count > 0, "app_name": request.app.state.settings.app.name}
+    key_result = await db.execute(select(func.count()).select_from(ApiKey))
+    key_count = key_result.scalar_one()
+    return {
+        "has_users": user_count > 0,
+        "has_api_keys": key_count > 0,
+        "app_name": request.app.state.settings.app.name,
+    }
+
+
+@router.post("/setup/create-admin", status_code=status.HTTP_201_CREATED)
+async def setup_create_admin(request: Request) -> dict[str, Any]:
+    """One-time public endpoint: create the first admin user and API key.
+
+    Only works when the api_keys table is empty — once any key exists,
+    this endpoint returns 403 and is effectively disabled.
+    """
+    import secrets as _secrets
+
+    db: AsyncSession = request.state.db
+
+    key_result = await db.execute(select(func.count()).select_from(ApiKey))
+    if key_result.scalar_one() > 0:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Setup already completed. Create new keys from Profile → API Keys.",
+        )
+
+    user_result = await db.execute(select(User).limit(1))
+    user = user_result.scalar_one_or_none()
+
+    if user is None:
+        user = User(email="admin@nexus.local", name="Admin", role=UserRole.admin)
+        db.add(user)
+        await db.flush()
+
+    raw_key = f"dk_{_secrets.token_urlsafe(32)}"
+    key_hash = _hash_key(raw_key)
+    prefix = raw_key[:8] + "..."
+
+    api_key = ApiKey(
+        user_id=user.id,
+        name="Setup Key",
+        key_hash=key_hash,
+        key_prefix=prefix,
+    )
+    db.add(api_key)
+    await db.commit()
+
+    return {"key": raw_key, "email": user.email, "name": user.name}
 
 
 # ---------------------------------------------------------------------------
