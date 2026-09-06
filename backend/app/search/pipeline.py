@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json as _json
 import logging
 import math
 import time
@@ -16,11 +17,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import cache as embed_cache
 from app.config import SearchConfig
 from app.providers.registry import ProviderRegistry
+from app.search.planner import plan_query
 
 logger = logging.getLogger(__name__)
 
 TOP_K = 20
 MIN_RESULTS_FOR_RERANK = 5
+
+
+@dataclass
+class SearchFilters:
+    """Optional filters applied to every retriever's SQL query."""
+
+    source_types: list[str] | None = None
+    source_ids: list[str] | None = None
+    date_after: datetime | None = None
+    date_before: datetime | None = None
+    metadata_filters: dict[str, Any] | None = None
 
 
 @dataclass
@@ -45,6 +58,64 @@ _SOURCE_TYPE_HALF_LIFE_KEY = {
 }
 
 
+_RETRIEVER_SOURCE_TYPES: dict[str, str | None] = {
+    "vector": None,
+    "fulltext": None,
+    "code": "code",
+    "thread_summary": "slack",
+    "slack_fts": "slack",
+    "wiki_vector": "wiki",
+}
+
+
+def _has_source_type(retriever: str, source_types: set[str]) -> bool:
+    """Return True if the retriever's required source type exists in scope."""
+    required = _RETRIEVER_SOURCE_TYPES.get(retriever)
+    return required is None or required in source_types
+
+
+def _build_filter_clauses(
+    filters: SearchFilters | None,
+    table_alias: str = "eu",
+    source_table_alias: str = "ds",
+) -> tuple[str, dict[str, Any]]:
+    """Build SQL WHERE fragments and params from SearchFilters.
+
+    Returns (sql_fragment, params) where sql_fragment can be appended after
+    existing WHERE clauses with ``AND``.
+    """
+    if filters is None:
+        return "", {}
+
+    clauses: list[str] = []
+    params: dict[str, Any] = {}
+
+    if filters.source_types:
+        clauses.append(f"{source_table_alias}.type::text = ANY(:_f_source_types)")
+        params["_f_source_types"] = filters.source_types
+
+    if filters.source_ids:
+        clauses.append(f"{table_alias}.source_id = ANY(CAST(:_f_source_ids AS uuid[]))")
+        params["_f_source_ids"] = filters.source_ids
+
+    if filters.date_after:
+        clauses.append(f"{table_alias}.created_at > :_f_date_after")
+        params["_f_date_after"] = filters.date_after
+
+    if filters.date_before:
+        clauses.append(f"{table_alias}.created_at < :_f_date_before")
+        params["_f_date_before"] = filters.date_before
+
+    if filters.metadata_filters:
+        clauses.append(f"{table_alias}.metadata_ @> CAST(:_f_metadata AS jsonb)")
+        params["_f_metadata"] = _json.dumps(filters.metadata_filters)
+
+    sql = ""
+    if clauses:
+        sql = " AND " + " AND ".join(clauses)
+    return sql, params
+
+
 class SearchPipeline:
     """Orchestrates multi-strategy retrieval, fusion, and reranking."""
 
@@ -65,6 +136,7 @@ class SearchPipeline:
         query: str,
         project_ids: list[str] | None = None,
         tools: list[str] | None = None,
+        filters: SearchFilters | None = None,
     ) -> list[EvidenceRow]:
         available_retrievers = {
             "vector": self._vector_search,
@@ -90,7 +162,7 @@ class SearchPipeline:
             )
         else:
             source_types = await self._available_source_types(pids)
-        active = tools if tools else self._plan(source_types)
+        active = tools if tools else await self._plan(query, source_types)
         active = [n for n in active if n in available_retrievers]
         t_embed = time.perf_counter()
 
@@ -99,8 +171,8 @@ class SearchPipeline:
             try:
                 if self._session_factory is not None:
                     async with self._session_factory() as db:
-                        return name, await fn(query, pids, db)
-                return name, await fn(query, pids, self._db)
+                        return name, await fn(query, pids, db, filters)
+                return name, await fn(query, pids, self._db, filters)
             except Exception as exc:
                 logger.exception("Retriever %s failed: %s", name, exc)
                 return name, []
@@ -153,8 +225,29 @@ class SearchPipeline:
         )
         return {row[0] for row in result.fetchall()}
 
+    async def _plan(self, query: str, source_types: set[str]) -> list[str]:
+        """Pick retrievers for this query.
+
+        When ``use_llm_planner`` is enabled, delegates to the LLM-based planner
+        in ``search.planner`` which selects tools based on query semantics.
+        Falls back to the heuristic (source-type based) on failure or when
+        the flag is off.
+        """
+        if self._config.use_llm_planner:
+            try:
+                provider = self._registry.get_synth_provider()
+                tools = await plan_query(query, provider)
+                valid = [t for t in tools if _has_source_type(t, source_types)]
+                if valid:
+                    logger.info("LLM planner selected: %s", valid)
+                    return valid
+            except Exception:
+                logger.warning("LLM planner failed, falling back to heuristic")
+
+        return self._heuristic_plan(source_types)
+
     @staticmethod
-    def _plan(source_types: set[str]) -> list[str]:
+    def _heuristic_plan(source_types: set[str]) -> list[str]:
         """Pick retrievers based on which source types actually exist in scope."""
         tools = ["vector", "fulltext"]
         if "code" in source_types:
@@ -188,12 +281,13 @@ class SearchPipeline:
     # Retrievers
     # ------------------------------------------------------------------
 
-    async def _vector_search(self, query: str, project_ids: list[str], db: AsyncSession) -> list[EvidenceRow]:
+    async def _vector_search(self, query: str, project_ids: list[str], db: AsyncSession, filters: SearchFilters | None = None) -> list[EvidenceRow]:
         query_embedding = await self._embed_query(query)
         embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
+        f_sql, f_params = _build_filter_clauses(filters, "eu", "ds")
 
         result = await db.execute(
-            text("""
+            text(f"""
                 SELECT
                     eu.content,
                     eu.source_ref,
@@ -205,7 +299,7 @@ class SearchPipeline:
                 FROM embeddings_unified eu
                 JOIN data_sources ds ON ds.id = eu.source_id
                 LEFT JOIN project_sources ps ON ps.source_id = ds.id
-                WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
+                WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[]))){f_sql}
                 ORDER BY eu.embedding <=> CAST(:embedding AS vector)
                 LIMIT :top_k
             """),
@@ -213,6 +307,7 @@ class SearchPipeline:
                 "embedding": embedding_literal,
                 "project_ids": project_ids, "no_filter": not project_ids,
                 "top_k": TOP_K,
+                **f_params,
             },
         )
 
@@ -230,9 +325,10 @@ class SearchPipeline:
             for row in rows
         ]
 
-    async def _fulltext_search(self, query: str, project_ids: list[str], db: AsyncSession) -> list[EvidenceRow]:
+    async def _fulltext_search(self, query: str, project_ids: list[str], db: AsyncSession, filters: SearchFilters | None = None) -> list[EvidenceRow]:
+        f_sql, f_params = _build_filter_clauses(filters, "eu", "ds")
         result = await db.execute(
-            text("""
+            text(f"""
                 WITH query_idf AS (
                     SELECT
                         word,
@@ -268,7 +364,7 @@ class SearchPipeline:
                   AND (
                       to_tsvector('english', eu.content) @@ plainto_tsquery('english', :query)
                       OR similarity(eu.content, :query) > 0.1
-                  )
+                  ){f_sql}
                 ORDER BY rank_score DESC
                 LIMIT :top_k
             """),
@@ -276,6 +372,7 @@ class SearchPipeline:
                 "query": query,
                 "project_ids": project_ids, "no_filter": not project_ids,
                 "top_k": TOP_K,
+                **f_params,
             },
         )
 
@@ -293,12 +390,13 @@ class SearchPipeline:
             for row in rows
         ]
 
-    async def _code_search(self, query: str, project_ids: list[str], db: AsyncSession) -> list[EvidenceRow]:
+    async def _code_search(self, query: str, project_ids: list[str], db: AsyncSession, filters: SearchFilters | None = None) -> list[EvidenceRow]:
         query_embedding = await self._embed_query(query)
         embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
+        f_sql, f_params = _build_filter_clauses(filters, "ce", "ds")
 
         result = await db.execute(
-            text("""
+            text(f"""
                 SELECT
                     ce.content,
                     ce.source_ref,
@@ -309,7 +407,7 @@ class SearchPipeline:
                 FROM code_embeddings ce
                 JOIN data_sources ds ON ds.id = ce.source_id
                 LEFT JOIN project_sources ps ON ps.source_id = ds.id
-                WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
+                WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[]))){f_sql}
                 ORDER BY ce.embedding <=> CAST(:embedding AS vector)
                 LIMIT :top_k
             """),
@@ -317,6 +415,7 @@ class SearchPipeline:
                 "embedding": embedding_literal,
                 "project_ids": project_ids, "no_filter": not project_ids,
                 "top_k": TOP_K,
+                **f_params,
             },
         )
 
@@ -334,13 +433,14 @@ class SearchPipeline:
             for row in rows
         ]
 
-    async def _thread_summary_search(self, query: str, project_ids: list[str], db: AsyncSession) -> list[EvidenceRow]:
+    async def _thread_summary_search(self, query: str, project_ids: list[str], db: AsyncSession, filters: SearchFilters | None = None) -> list[EvidenceRow]:
         """Search over distilled Slack thread summaries stored in raw_summary."""
         query_embedding = await self._embed_query(query)
         embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
+        f_sql, f_params = _build_filter_clauses(filters, "se", "ds")
 
         result = await db.execute(
-            text("""
+            text(f"""
                 SELECT
                     se.content,
                     se.source_ref,
@@ -353,7 +453,7 @@ class SearchPipeline:
                 JOIN data_sources ds ON ds.id = se.source_id
                 LEFT JOIN project_sources ps ON ps.source_id = ds.id
                 WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
-                  AND se.raw_summary != ''
+                  AND se.raw_summary != ''{f_sql}
                 ORDER BY se.embedding <=> CAST(:embedding AS vector)
                 LIMIT :top_k
             """),
@@ -361,6 +461,7 @@ class SearchPipeline:
                 "embedding": embedding_literal,
                 "project_ids": project_ids, "no_filter": not project_ids,
                 "top_k": TOP_K,
+                **f_params,
             },
         )
 
@@ -378,10 +479,11 @@ class SearchPipeline:
             for row in rows
         ]
 
-    async def _slack_fts_search(self, query: str, project_ids: list[str], db: AsyncSession) -> list[EvidenceRow]:
+    async def _slack_fts_search(self, query: str, project_ids: list[str], db: AsyncSession, filters: SearchFilters | None = None) -> list[EvidenceRow]:
         """Slack-specific full-text search optimized for message content."""
+        f_sql, f_params = _build_filter_clauses(filters, "se", "ds")
         result = await db.execute(
-            text("""
+            text(f"""
                 SELECT
                     se.content,
                     se.source_ref,
@@ -396,7 +498,7 @@ class SearchPipeline:
                 JOIN data_sources ds ON ds.id = se.source_id
                 LEFT JOIN project_sources ps ON ps.source_id = ds.id
                 WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
-                  AND to_tsvector('english', se.content) @@ plainto_tsquery('english', :query)
+                  AND to_tsvector('english', se.content) @@ plainto_tsquery('english', :query){f_sql}
                 ORDER BY rank_score DESC
                 LIMIT :top_k
             """),
@@ -404,6 +506,7 @@ class SearchPipeline:
                 "query": query,
                 "project_ids": project_ids, "no_filter": not project_ids,
                 "top_k": TOP_K,
+                **f_params,
             },
         )
 
@@ -421,13 +524,14 @@ class SearchPipeline:
             for row in rows
         ]
 
-    async def _wiki_vector_search(self, query: str, project_ids: list[str], db: AsyncSession) -> list[EvidenceRow]:
+    async def _wiki_vector_search(self, query: str, project_ids: list[str], db: AsyncSession, filters: SearchFilters | None = None) -> list[EvidenceRow]:
         """Vector search scoped to wiki_embeddings table."""
         query_embedding = await self._embed_query(query)
         embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
+        f_sql, f_params = _build_filter_clauses(filters, "we", "ds")
 
         result = await db.execute(
-            text("""
+            text(f"""
                 SELECT
                     we.content,
                     we.source_ref,
@@ -438,7 +542,7 @@ class SearchPipeline:
                 FROM wiki_embeddings we
                 JOIN data_sources ds ON ds.id = we.source_id
                 LEFT JOIN project_sources ps ON ps.source_id = ds.id
-                WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
+                WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[]))){f_sql}
                 ORDER BY we.embedding <=> CAST(:embedding AS vector)
                 LIMIT :top_k
             """),
@@ -446,6 +550,7 @@ class SearchPipeline:
                 "embedding": embedding_literal,
                 "project_ids": project_ids, "no_filter": not project_ids,
                 "top_k": TOP_K,
+                **f_params,
             },
         )
 

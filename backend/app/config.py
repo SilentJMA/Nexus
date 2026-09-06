@@ -113,6 +113,7 @@ class SearchConfig(BaseModel):
     rerank_top_n: int = 10
     rerank_enabled: bool = True
     rerank_timeout_s: float = 4.0
+    use_llm_planner: bool = False
     max_results_per_source: int = 3
     context_expansion_chunks: int = 2
     # Only the top-N fused rows get neighbouring chunks merged in; the rest are

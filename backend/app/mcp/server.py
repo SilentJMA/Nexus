@@ -15,9 +15,27 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.config import load_settings
 from app.providers.registry import ProviderRegistry
-from app.search.pipeline import SearchPipeline
+from app.search.pipeline import SearchFilters, SearchPipeline
 
 logger = logging.getLogger(__name__)
+
+
+def _build_mcp_filters(
+    source_types: list[str] | None = None,
+    date_after: str | None = None,
+    date_before: str | None = None,
+    metadata: dict | None = None,
+) -> SearchFilters | None:
+    """Convert MCP tool kwargs into a SearchFilters instance (or None)."""
+    if not any([source_types, date_after, date_before, metadata]):
+        return None
+    from datetime import datetime
+    return SearchFilters(
+        source_types=source_types,
+        date_after=datetime.fromisoformat(date_after) if date_after else None,
+        date_before=datetime.fromisoformat(date_before) if date_before else None,
+        metadata_filters=metadata,
+    )
 
 TOP_K = 20
 
@@ -44,12 +62,22 @@ def _create_mcp_server() -> FastMCP:
 
     @mcp.tool(
         name="search",
-        description="Semantic and full-text search across all knowledge sources. Returns ranked evidence rows with content, source URL, type, and relevance score.",
+        description="Semantic and full-text search across all knowledge sources. Returns ranked evidence rows with content, source URL, type, and relevance score. Optional filters: source_types (list), date_after (ISO 8601), date_before (ISO 8601), metadata (JSON object for JSONB containment).",
     )
-    async def search(query: str, project_id: str | None = None, top_k: int = 10) -> str:
+    async def search(
+        query: str,
+        project_id: str | None = None,
+        top_k: int = 10,
+        source_types: list[str] | None = None,
+        date_after: str | None = None,
+        date_before: str | None = None,
+        metadata: dict | None = None,
+    ) -> str:
+        from app.search.pipeline import SearchFilters
+        filters = _build_mcp_filters(source_types, date_after, date_before, metadata)
         async with session_factory() as db:
             pipeline = SearchPipeline(db, registry, settings.search)
-            results = await pipeline.search(query, [project_id] if project_id else None, tools=["vector", "fulltext"])
+            results = await pipeline.search(query, [project_id] if project_id else None, tools=["vector", "fulltext"], filters=filters)
             return _format_results(results[:top_k])
 
     # ------------------------------------------------------------------

@@ -79,12 +79,21 @@ def _source_response(details: SourceWithDetails) -> SourceResponse:
 # Request / response models
 # ---------------------------------------------------------------------------
 
+class QueryFilters(BaseModel):
+    source_types: list[str] | None = None
+    source_ids: list[str] | None = None
+    date_after: str | None = None
+    date_before: str | None = None
+    metadata: dict[str, Any] | None = None
+
+
 class QueryRequest(BaseModel):
     query: str
     project_ids: list[str] = Field(default_factory=list)
     conversation_id: str | None = None
     tools: list[str] | None = None
     max_results: int = Field(default=10, ge=1, le=50)
+    filters: QueryFilters | None = None
 
 
 class ConversationSummary(BaseModel):
@@ -326,10 +335,23 @@ async def query(
         tools = body.tools
         yield _sse_event("status", {"stage": "searching", "tools": tools or []})
 
+        search_filters = None
+        if body.filters:
+            from datetime import datetime as _dt
+            from app.search.pipeline import SearchFilters
+            search_filters = SearchFilters(
+                source_types=body.filters.source_types,
+                source_ids=body.filters.source_ids,
+                date_after=_dt.fromisoformat(body.filters.date_after) if body.filters.date_after else None,
+                date_before=_dt.fromisoformat(body.filters.date_before) if body.filters.date_before else None,
+                metadata_filters=body.filters.metadata,
+            )
+
         results = await pipeline.search(
             query=body.query,
             project_ids=body.project_ids,
             tools=tools,
+            filters=search_filters,
         )
 
         evidence = [
