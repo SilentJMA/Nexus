@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import Sidebar from "@/components/Sidebar";
@@ -12,14 +13,21 @@ const inter = Inter({
   variable: "--font-inter",
 });
 
+const PUBLIC_PATHS = ["/setup", "/invite"];
+
 export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const pathname = usePathname();
+  const router = useRouter();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
+
+  const isPublicPath = PUBLIC_PATHS.some((p) => pathname.startsWith(p));
 
   useEffect(() => {
     const savedCollapsed = localStorage.getItem("nexus-sidebar-collapsed");
@@ -29,7 +37,16 @@ export default function RootLayout({
       setDarkMode(true);
       document.documentElement.classList.add("dark");
     }
-  }, []);
+
+    if (!isPublicPath) {
+      const key = localStorage.getItem("nexus-api-key");
+      if (!key) {
+        router.replace("/setup");
+        return;
+      }
+    }
+    setAuthChecked(true);
+  }, [isPublicPath, router]);
 
   const toggleSidebar = () => {
     setSidebarCollapsed((prev) => {
@@ -52,6 +69,24 @@ export default function RootLayout({
       return next;
     });
   };
+
+  if (isPublicPath) {
+    return (
+      <html lang="en" className={inter.variable} suppressHydrationWarning>
+        <body className="min-h-screen bg-background font-sans text-foreground antialiased">
+          <I18nProvider>{children}</I18nProvider>
+        </body>
+      </html>
+    );
+  }
+
+  if (!authChecked) {
+    return (
+      <html lang="en" className={inter.variable} suppressHydrationWarning>
+        <body className="min-h-screen bg-background font-sans text-foreground antialiased" />
+      </html>
+    );
+  }
 
   return (
     <html lang="en" className={inter.variable} suppressHydrationWarning>

@@ -17,10 +17,10 @@ import asyncpg
 
 DB_URL = os.environ.get(
     "DATABASE_URL",
-    "postgresql://ck_user:ck_password@localhost:5432/diekg",
+    "postgresql://ck_user:ck_password@localhost:5432/nexus",
 )
 
-DEMO_USER_EMAIL = "demo@diekg.dev"
+DEMO_USER_EMAIL = "demo@nexus.local"
 DEMO_PROJECT_NAME = "Cerebras KB"
 DEMO_API_KEY = "dk-demo-key-seed-0000000000000000"
 
