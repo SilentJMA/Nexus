@@ -3,17 +3,27 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Any
+import logging
+import time
 
+import httpx
 from fastapi import Depends, HTTPException, Request, Security, status
 from fastapi.security import APIKeyHeader, HTTPBearer, HTTPAuthorizationCredentials
+from jose import JWTError, jwt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.schema import ApiKey, User
+from app.config import load_settings
+from app.models.schema import ApiKey, User, UserRole
+
+logger = logging.getLogger(__name__)
 
 api_key_header = APIKeyHeader(name="DK-API-Key", auto_error=False)
 bearer_scheme = HTTPBearer(auto_error=False)
+
+_jwks_cache: dict | None = None
+_jwks_cache_at: float = 0.0
+_JWKS_TTL = 3600
 
 
 def _hash_key(raw_key: str) -> str:
@@ -54,7 +64,7 @@ async def get_current_user(
         if user is not None:
             return user
 
-    # OIDC session validation stub
+    # OIDC JWT validation
     user = await _validate_oidc_token(db, token)
     if user is not None:
         return user
@@ -65,12 +75,92 @@ async def get_current_user(
     )
 
 
+async def _fetch_jwks(issuer: str, jwks_url: str) -> dict:
+    """Fetch the JWKS from the OIDC provider, cached for 1 hour."""
+    global _jwks_cache, _jwks_cache_at
+
+    if _jwks_cache and (time.time() - _jwks_cache_at) < _JWKS_TTL:
+        return _jwks_cache
+
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        if not jwks_url:
+            config_url = f"{issuer.rstrip('/')}/.well-known/openid-configuration"
+            resp = await client.get(config_url)
+            resp.raise_for_status()
+            jwks_url = resp.json()["jwks_uri"]
+
+        resp = await client.get(jwks_url)
+        resp.raise_for_status()
+        _jwks_cache = resp.json()
+        _jwks_cache_at = time.time()
+        return _jwks_cache
+
+
 async def _validate_oidc_token(db: AsyncSession, token: str) -> User | None:
     """Validate an OIDC JWT token and return the associated user.
 
-    Verifies the token signature, checks expiry and audience claims,
-    extracts the subject, and looks up the user by oidc_sub.
+    Verifies the token signature against the issuer's JWKS, checks expiry and
+    audience claims, then looks up or auto-provisions the user.
     """
+    settings = load_settings()
+    if not settings.auth.oidc_issuer:
+        return None
+
+    try:
+        jwks = await _fetch_jwks(
+            settings.auth.oidc_issuer,
+            settings.auth.oidc_jwks_url,
+        )
+        payload = jwt.decode(
+            token,
+            jwks,
+            algorithms=["RS256", "ES256"],
+            audience=settings.auth.oidc_audience or settings.auth.oidc_client_id,
+            issuer=settings.auth.oidc_issuer,
+        )
+    except JWTError:
+        return None
+    except httpx.HTTPError:
+        logger.warning("Failed to fetch OIDC JWKS from %s", settings.auth.oidc_issuer)
+        return None
+
+    sub = payload.get("sub")
+    email = payload.get("email")
+    name = payload.get("name", email)
+
+    if not sub:
+        return None
+
+    # Look up by oidc_sub first
+    result = await db.execute(select(User).where(User.oidc_sub == sub))
+    user = result.scalar_one_or_none()
+    if user is not None:
+        return user
+
+    # Fall back to email match — link the OIDC sub to an existing account
+    if email:
+        result = await db.execute(select(User).where(User.email == email))
+        user = result.scalar_one_or_none()
+        if user is not None:
+            user.oidc_sub = sub
+            await db.flush()
+            await db.commit()
+            return user
+
+    # Auto-provision a new user if the issuer is trusted
+    if email:
+        user = User(
+            email=email,
+            name=name or email,
+            role=UserRole(settings.auth.default_role),
+            oidc_sub=sub,
+        )
+        db.add(user)
+        await db.flush()
+        await db.commit()
+        logger.info("Auto-provisioned OIDC user: %s (%s)", email, sub)
+        return user
+
     return None
 
 

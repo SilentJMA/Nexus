@@ -105,6 +105,10 @@ class AnswerCacheConfig(BaseModel):
     max_entries_per_scope: int = 32
 
 
+class IngestionConfig(BaseModel):
+    enable_ocr: bool = False
+
+
 class SearchConfig(BaseModel):
     rrf_k: int = 60
     retriever_weights: dict[str, float] = Field(default_factory=lambda: {
@@ -113,6 +117,7 @@ class SearchConfig(BaseModel):
     rerank_top_n: int = 10
     rerank_enabled: bool = True
     rerank_timeout_s: float = 4.0
+    use_llm_planner: bool = False
     max_results_per_source: int = 3
     context_expansion_chunks: int = 2
     # Only the top-N fused rows get neighbouring chunks merged in; the rest are
@@ -140,6 +145,7 @@ class Settings(BaseSettings):
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
     search: SearchConfig = Field(default_factory=SearchConfig)
+    ingestion: IngestionConfig = Field(default_factory=IngestionConfig)
 
     model_config = {"env_prefix": "CK_"}
 
