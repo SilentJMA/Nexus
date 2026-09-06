@@ -42,7 +42,7 @@ echo "[dev] press Ctrl+C to stop both"
 
 # Process substitution keeps $! pointing at the real service subshell,
 # so kill_tree can reach uvicorn/npm and their children.
-( cd backend && exec "${UVICORN}" app.main:app --reload --host 0.0.0.0 --port "${BACKEND_PORT}" ) > >(prefix "backend") 2>&1 &
+( cd backend && export PYTHONPATH="${PWD}:${PYTHONPATH:-}" && exec "${UVICORN}" app.main:app --reload --host 0.0.0.0 --port "${BACKEND_PORT}" ) > >(prefix "backend") 2>&1 &
 pids+=($!)
 
 ( cd frontend && exec npm run dev -- --port "${FRONTEND_PORT}" ) > >(prefix "frontend") 2>&1 &

@@ -33,17 +33,17 @@ def _substitute_env_vars(value: Any) -> Any:
 class ProviderModelConfig(BaseModel):
     model_config = {"extra": "ignore"}
 
-    provider: str
-    model: str
+    provider: str = ""
+    model: str = ""
     api_key: str = ""
     base_url: str = ""
 
 
 class ProvidersConfig(BaseModel):
-    embed: ProviderModelConfig = Field(default_factory=lambda: ProviderModelConfig(provider="openai", model="text-embedding-3-small"))
-    distill: ProviderModelConfig = Field(default_factory=lambda: ProviderModelConfig(provider="anthropic", model="claude-sonnet-4-20250514"))
-    rerank: ProviderModelConfig = Field(default_factory=lambda: ProviderModelConfig(provider="openai", model="gpt-4o-mini"))
-    synthesize: ProviderModelConfig = Field(default_factory=lambda: ProviderModelConfig(provider="anthropic", model="claude-sonnet-4-20250514"))
+    embed: ProviderModelConfig = Field(default_factory=ProviderModelConfig)
+    distill: ProviderModelConfig = Field(default_factory=ProviderModelConfig)
+    rerank: ProviderModelConfig = Field(default_factory=ProviderModelConfig)
+    synthesize: ProviderModelConfig = Field(default_factory=ProviderModelConfig)
 
 
 class AuthConfig(BaseModel):

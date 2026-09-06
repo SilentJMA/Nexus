@@ -128,7 +128,7 @@ FRONTEND_PORT="$(env_value FRONTEND_PORT)"; FRONTEND_PORT="${FRONTEND_PORT:-3000
 log "Waiting for the backend to become healthy (migrations run on boot)..."
 ok=0
 for _ in $(seq 1 60); do
-  if curl -fsS "http://localhost:${BACKEND_PORT}/health" >/dev/null 2>&1; then
+  if curl -fsS "http://localhost:${BACKEND_PORT}/api/health" >/dev/null 2>&1; then
     ok=1; break
   fi
   sleep 2

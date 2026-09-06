@@ -2,6 +2,10 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
+ENV PYTHONPATH=/app
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+
 # gcc/libpq-dev build the native deps (asyncpg, cryptography); curl powers the
 # container healthcheck defined in docker-compose.yml.
 RUN apt-get update && \
@@ -17,5 +21,4 @@ RUN chmod +x entrypoint.sh
 
 EXPOSE 8000
 
-# entrypoint.sh runs migrations, then launches uvicorn.
 CMD ["./entrypoint.sh"]

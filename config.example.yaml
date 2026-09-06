@@ -33,17 +33,17 @@ app:
 # ---------------------------------------------------------------------------
 providers:
   embed:
-    provider: openai
+    provider: openai                # openai | ollama | lmstudio
     model: text-embedding-3-small   # 1536 dims — matches the pgvector column size
   distill:
-    provider: anthropic
+    provider: anthropic             # anthropic | openai | openrouter | ollama
     model: claude-haiku-4-5-20251001
   rerank:
-    provider: openai
+    provider: openai                # openai | anthropic | openrouter | ollama
     model: gpt-4o-mini
   synthesize:
-    provider: anthropic
-    model: claude-sonnet-5
+    provider: anthropic             # anthropic | openai | openrouter | ollama
+    model: claude-sonnet-4-20250514 # or claude-sonnet-5, gpt-4o, etc.
 
 # Provider-level credentials (applied to every capability using that provider)
 anthropic:

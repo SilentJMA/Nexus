@@ -32,13 +32,13 @@ db-shell:
 # Migrations run automatically when the backend container boots (see
 # backend/entrypoint.sh). This target is for local, non-Docker development.
 migrate:
-	cd backend && alembic upgrade head
+	cd backend && PYTHONPATH=$$(pwd) alembic upgrade head
 
 migrate-new:
-	cd backend && alembic revision --autogenerate -m "$(name)"
+	cd backend && PYTHONPATH=$$(pwd) alembic revision --autogenerate -m "$(name)"
 
 backend-dev:
-	cd backend && uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+	cd backend && PYTHONPATH=$$(pwd) uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 frontend-dev:
 	cd frontend && npm run dev

@@ -77,7 +77,7 @@ This will:
    (only if they do not already exist).
 2. Generate `SESSION_SECRET` and a Fernet `ENCRYPTION_KEY` into `.env` if unset.
 3. Build the images and start all services.
-4. Wait for the backend `/health` endpoint (migrations run during boot).
+4. Wait for the backend `/api/health` endpoint (migrations run during boot).
 5. Optionally seed demo data (`--seed`).
 
 ### Or step by step
@@ -91,7 +91,7 @@ echo "SESSION_SECRET=$(openssl rand -hex 32)" >> .env
 echo "ENCRYPTION_KEY=$(openssl rand -base64 32 | tr '+/' '-_')" >> .env
 
 docker compose up -d --build      # migrations run automatically on backend boot
-curl -fsS http://localhost:8000/health
+curl -fsS http://localhost:8000/api/health
 ```
 
 Add demo data at any time:
@@ -179,7 +179,7 @@ docker compose ps               # health/status of every service
 
 **Health checks**
 
-- Backend: `GET http://localhost:8000/health` → `{"status":"ok"}`
+- Backend: `GET /api/health` → `{"status":"ok"}`
 - Compose: `docker compose ps` shows each service's health state.
 
 **Backups** (Postgres holds all durable state):
@@ -232,7 +232,7 @@ Fully non-interactive sequence for an automation agent on a fresh clone:
 ```bash
 cd cerebras-knowledge
 ./setup.sh --seed                                   # idempotent; generates secrets, builds, migrates, seeds
-curl -fsS http://localhost:8000/health              # -> {"status":"ok"}
+curl -fsS http://localhost:8000/api/health              # -> {"status":"ok"}
 curl -fsS http://localhost:3000 >/dev/null && echo "frontend up"
 ```
 
