@@ -182,6 +182,15 @@ async def health_check() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@router.get("/setup/status")
+async def setup_status(request: Request) -> dict[str, Any]:
+    """Public endpoint: check if the system has been set up (users exist)."""
+    db: AsyncSession = request.state.db
+    result = await db.execute(select(func.count()).select_from(User))
+    user_count = result.scalar_one()
+    return {"has_users": user_count > 0, "app_name": request.app.state.settings.app.name}
+
+
 # ---------------------------------------------------------------------------
 # Dashboard stats
 # ---------------------------------------------------------------------------

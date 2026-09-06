@@ -25,10 +25,9 @@ from datetime import datetime, timedelta, timezone
 
 import asyncpg
 
-# The live dev database is `diekg` (see docker/init + .env). Allow override.
 DB_URL = os.environ.get(
     "SEED_DB_URL",
-    os.environ.get("DATABASE_URL", "postgresql://ck_user:ck_password@localhost:5432/diekg"),
+    os.environ.get("DATABASE_URL", "postgresql://ck_user:ck_password@localhost:5432/nexus"),
 ).replace("postgresql+asyncpg://", "postgresql://")
 
 SHOWCASE_TAG = "showcase"

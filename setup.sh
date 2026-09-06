@@ -155,10 +155,13 @@ cat <<EOF
     Backend   ->  http://localhost:${BACKEND_PORT}
     API docs  ->  http://localhost:${BACKEND_PORT}/docs
 
-  Next steps:
-    - Add your LLM provider key(s) to .env (ANTHROPIC_API_KEY / OPENAI_API_KEY / OPENROUTER_API_KEY)
-      and set provider routing in config.yaml, then: docker compose restart backend
-    - Load demo data anytime with: make seed  (or ./setup.sh --seed)
-    - Tail logs with: make logs
+  First run?
+    1. Find your admin API key in the logs:  docker compose logs backend | grep "API key"
+    2. Open http://localhost:${FRONTEND_PORT} — the setup page will ask for that key.
+    3. Configure LLM providers in config.yaml, then: docker compose restart backend
+
+  Other commands:
+    - Load demo data: make seed  (or ./setup.sh --seed)
+    - Tail logs: make logs
 
 EOF
