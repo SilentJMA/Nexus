@@ -1,0 +1,13 @@
+# Optional dependencies — install these for additional features.
+# They are NOT required for the app to start and run.
+
+# MCP server (for Claude Code / Cursor integration)
+mcp>=1.0.0
+
+# Headless browser crawling (JS-heavy sites, deep crawls)
+crawl4ai>=0.6.0
+
+# OCR-based document ingestion (PDFs with images, scanned docs)
+# These pull in PyTorch — expect a large install.
+surya-ocr>=0.8.0
+marker-pdf>=1.0.0

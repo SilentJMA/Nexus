@@ -12,8 +12,10 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends gcc libpq-dev curl && \
     rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
+COPY requirements.txt requirements-optional.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements-optional.txt || \
+    echo "[Dockerfile] Optional deps skipped — OCR, MCP, and crawl4ai features unavailable."
 
 COPY . .
 
