@@ -32,6 +32,11 @@ class ProviderRegistry:
         self._instances: dict[str, LLMProvider] = {}
 
     def _get_or_create(self, pmc: ProviderModelConfig) -> LLMProvider:
+        if not pmc.provider or not pmc.model:
+            raise ValueError(
+                "LLM provider not configured. Set provider and model "
+                "for each capability in config.yaml under 'providers'."
+            )
         cache_key = f"{pmc.provider}:{pmc.model}:{pmc.base_url}"
         if cache_key not in self._instances:
             cls = _PROVIDER_CLASSES.get(pmc.provider)
