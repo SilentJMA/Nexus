@@ -126,6 +126,12 @@ async function request<T>(path: string, opts: RequestOptions<T> = {}): Promise<T
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
     if (!res.ok) {
+      if (res.status === 401 && opts.auth !== false) {
+        try {
+          localStorage.removeItem("nexus-api-key");
+          window.location.href = "/setup";
+        } catch { /* SSR guard */ }
+      }
       let detail = opts.errorMessage ?? `Request failed (${res.status})`;
       try {
         const parsed = await res.json();

@@ -44,6 +44,20 @@ export default function RootLayout({
         router.replace("/setup");
         return;
       }
+      const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+      fetch(`${apiBase}/api/me`, { headers: { "DK-API-Key": key } })
+        .then((res) => {
+          if (!res.ok) {
+            localStorage.removeItem("nexus-api-key");
+            router.replace("/setup");
+          } else {
+            setAuthChecked(true);
+          }
+        })
+        .catch(() => {
+          setAuthChecked(true);
+        });
+      return;
     }
     setAuthChecked(true);
   }, [isPublicPath, router]);
