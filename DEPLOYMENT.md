@@ -22,12 +22,15 @@ copy-pasteable, non-interactive command.
 ```bash
 git clone https://github.com/SilentJMA/DieKG.git
 cd DieKG/cerebras-knowledge
-./setup.sh --seed          # build, start, migrate, load demo data
-open http://localhost:3000
+./setup.sh                 # build, start, migrate, bootstrap admin
+docker compose logs backend | grep "API key"   # copy the admin API key
+open http://localhost:3000  # paste the key on the setup page
 ```
 
 `setup.sh` is idempotent — re-running it never overwrites your `.env`, config, or
-secrets. Migrations run automatically every time the backend container boots.
+secrets. Migrations and admin bootstrap run automatically every time the backend
+container boots. No seed data is required — the system is fully usable after
+pasting the API key. Add `--seed` to load demo data.
 
 ---
 
@@ -53,7 +56,7 @@ everything builds inside Docker.
 |---------|---------------|------|---------|
 | `postgres` | `pgvector/pgvector:pg17` | 5432 | Primary store + pgvector/pg_trgm |
 | `redis` | `redis:7-alpine` | 6379 | Cache and rate limiting |
-| `backend` | `./backend` | 8000 | FastAPI API; runs migrations on boot |
+| `backend` | `./backend` | 8000 | FastAPI API; runs migrations + admin bootstrap on boot |
 | `frontend` | `./frontend` | 3000 | Next.js 15 (standalone) UI |
 
 All four declare healthchecks; `frontend` waits for `backend` to be healthy, and
@@ -77,8 +80,19 @@ This will:
    (only if they do not already exist).
 2. Generate `SESSION_SECRET` and a Fernet `ENCRYPTION_KEY` into `.env` if unset.
 3. Build the images and start all services.
-4. Wait for the backend `/api/health` endpoint (migrations run during boot).
+4. Wait for the backend `/api/health` endpoint (migrations + admin bootstrap run during boot).
 5. Optionally seed demo data (`--seed`).
+
+On first boot (empty `users` table), the backend creates a default admin user
+(`admin@nexus.local`) and prints the API key to stdout. Retrieve it with:
+
+```bash
+docker compose logs backend | grep "API key"
+```
+
+Open `http://localhost:3000` — the frontend redirects to a **setup page** where you
+paste the key. The key is shown only once; save it or create new keys later in
+Profile → API Keys.
 
 ### Or step by step
 
@@ -90,8 +104,9 @@ cp config.example.yaml config.yaml
 echo "SESSION_SECRET=$(openssl rand -hex 32)" >> .env
 echo "ENCRYPTION_KEY=$(openssl rand -base64 32 | tr '+/' '-_')" >> .env
 
-docker compose up -d --build      # migrations run automatically on backend boot
+docker compose up -d --build      # migrations + admin bootstrap run on backend boot
 curl -fsS http://localhost:8000/api/health
+docker compose logs backend | grep "API key"   # first boot only — save the key
 ```
 
 Add demo data at any time:
@@ -218,8 +233,10 @@ schema automatically. Take a database backup before upgrading production.
 | Symptom | Likely cause / fix |
 |---------|--------------------|
 | `backend` unhealthy on first boot | Migration or DB connection error — `docker compose logs backend`. Confirm `postgres` is healthy. |
+| Frontend redirects to `/setup` | No API key in browser storage. Paste the key from `docker compose logs backend \| grep "API key"`. If the key was lost, connect to the DB and create a new user/key, or `make clean && ./setup.sh` to start fresh. |
 | Frontend loads but calls fail (CORS/404) | `NEXT_PUBLIC_API_URL` was wrong at **build** time. Fix `.env`, then `docker compose build frontend && up -d frontend`. |
 | `config.yaml` mounted as a directory | It must exist as a file before `up`. Run `./setup.sh` or `cp config.example.yaml config.yaml`. |
+| "LLM provider not configured" error | Each capability (embed, distill, rerank, synthesize) must be explicitly set in `config.yaml` — there are no hardcoded defaults. Set provider and model for each, then `docker compose restart backend`. |
 | Answers are empty / provider errors | No provider key set, or `config.yaml` routes to a model you have no key for. Set the key in `.env`, `docker compose restart backend`. |
 | Sync stuck in `running` | The watchdog resets stale syncs on restart and after `app.stale_sync_timeout_minutes`. |
 
@@ -231,9 +248,15 @@ Fully non-interactive sequence for an automation agent on a fresh clone:
 
 ```bash
 cd cerebras-knowledge
-./setup.sh --seed                                   # idempotent; generates secrets, builds, migrates, seeds
+./setup.sh                                             # idempotent; generates secrets, builds, migrates, bootstraps admin
 curl -fsS http://localhost:8000/api/health              # -> {"status":"ok"}
-curl -fsS http://localhost:3000 >/dev/null && echo "frontend up"
+curl -fsS http://localhost:8000/api/setup/status        # -> {"has_users":true,"app_name":"Nexus"}
+
+# Extract the bootstrap API key from logs
+API_KEY=$(docker compose logs backend 2>&1 | grep -oP 'API key:\s+\K\S+')
+
+# Verify auth works
+curl -fsS -H "DK-API-Key: $API_KEY" http://localhost:8000/api/me
 ```
 
 Guardrails for agents:
@@ -242,4 +265,6 @@ Guardrails for agents:
   secrets. Provider keys and Slack tokens belong only in `.env` (or the DB via
   the UI), never in tracked files.
 - `setup.sh` is safe to re-run; it will not clobber existing secrets or config.
+- The bootstrap admin key is printed **only on first boot** (when the `users`
+  table is empty). Subsequent boots skip bootstrap silently.
 - To reset everything (destroys data): `make clean` then `./setup.sh`.

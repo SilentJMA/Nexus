@@ -41,7 +41,7 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across six parallel r
 | Database | PostgreSQL 17 + pgvector (HNSW indexes) |
 | Cache | Redis 7 — rate limiting + query-path cache (embeddings, rerank scores, semantic answers), with a bounded in-process fallback |
 | Search | 6 retriever strategies → RRF fusion → LLM reranking |
-| Auth | OIDC (Google, Okta, Azure AD) + API key authentication |
+| Auth | OIDC (Google, Okta, Azure AD) + API key authentication (SHA-256 hashed) |
 
 ## Getting Started
 
@@ -54,25 +54,36 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across six parallel r
 
 ### Quick Start
 
-One command from a fresh clone to a running, migrated stack:
+One command from a fresh clone to a running stack — no seed data required:
 
 ```bash
 git clone https://github.com/SilentJMA/DieKG.git
 cd DieKG/cerebras-knowledge
 
-./setup.sh --seed        # build, start, migrate, and load showcase demo data
-open http://localhost:3000
+./setup.sh               # build, start, migrate, bootstrap admin
 ```
+
+On first boot, the backend creates a default **admin user** and **API key**, printing the key to the container logs:
+
+```bash
+docker compose logs backend | grep "API key"
+```
+
+Open `http://localhost:3000` — you'll be redirected to the **setup page** where you paste the API key from the logs. Once validated, you're in.
 
 `setup.sh` creates `.env` and `config.yaml` from the templates, auto-generates
 `SESSION_SECRET` and `ENCRYPTION_KEY`, builds the images, starts everything, and
-waits for the backend to report healthy. Database migrations run automatically
-whenever the backend container boots, so there is no separate migrate step. The
-script is idempotent — re-running it never overwrites your secrets or config.
+waits for the backend to report healthy. Database migrations and admin bootstrap
+run automatically whenever the backend container boots (both are idempotent).
+Re-running `setup.sh` never overwrites your secrets or config.
 
-Then add your LLM provider key(s) to `.env` (`ANTHROPIC_API_KEY`,
-`OPENAI_API_KEY`, or `OPENROUTER_API_KEY`), set provider routing in `config.yaml`
-(or **Settings → LLM Providers** in the UI), and `docker compose restart backend`.
+**Next:** add your LLM provider key(s) to `.env` (`ANTHROPIC_API_KEY`,
+`OPENAI_API_KEY`, or `OPENROUTER_API_KEY`), configure provider routing in
+`config.yaml` (each capability — embed, distill, rerank, synthesize — must be
+explicitly set; there are no hardcoded defaults), and `docker compose restart backend`.
+You can also configure providers from **Settings → LLM Providers** in the UI.
+
+To load demo data: `./setup.sh --seed` or `make seed`.
 
 For production hardening (public URLs, TLS/reverse proxy, backups, upgrades), see
 **[DEPLOYMENT.md](DEPLOYMENT.md)**.
@@ -102,19 +113,22 @@ Each LLM capability is independently routed to a provider and model:
 ```yaml
 providers:
   embed:
-    provider: openai
-    model: text-embedding-3-large
-    dimensions: 3072
+    provider: openai                # openai | ollama | lmstudio
+    model: text-embedding-3-small
   distill:
-    provider: anthropic
-    model: claude-sonnet-5
+    provider: anthropic             # anthropic | openai | openrouter | ollama
+    model: claude-haiku-4-5-20251001
   rerank:
-    provider: openai
+    provider: openai                # openai | anthropic | openrouter | ollama
     model: gpt-4o-mini
   synthesize:
-    provider: anthropic
-    model: claude-sonnet-5
+    provider: anthropic             # anthropic | openai | openrouter | ollama
+    model: claude-sonnet-4-20250514
 ```
+
+> **No hardcoded defaults.** Every capability must be explicitly configured — the
+> backend raises a clear error if a provider or model is missing, rather than
+> silently falling back to a default.
 
 Any OpenAI-compatible endpoint (vLLM, Groq, Together, Azure OpenAI…) works with `provider: openai` plus a `base_url`. Use **Settings → LLM Providers → Test connection** to verify a model before saving.
 
@@ -299,11 +313,12 @@ Key tables: `users` (with JSONB `preferences`), `projects`, `project_members`, `
 │   │   ├── cache.py        # Query-path cache: embeddings, rerank scores, answer cache
 │   │   └── synthesis_prompt.py  # Cacheable synthesis system prompt (stable prefix)
 │   ├── alembic/            # Database migrations
-│   ├── entrypoint.sh       # Runs migrations, then starts uvicorn (container boot)
+│   ├── scripts/            # bootstrap.py (first-run admin), seed_showcase_data.py
+│   ├── entrypoint.sh       # Runs migrations, bootstrap, then starts uvicorn
 │   └── Dockerfile
 ├── frontend/
 │   ├── src/
-│   │   ├── app/            # Next.js pages (dashboard, sources, projects, query, profile, settings, admin)
+│   │   ├── app/            # Next.js pages (dashboard, sources, projects, query, profile, settings, admin, setup)
 │   │   ├── components/     # Sidebar, Header, StatsCard, SourcesTable, SearchBar
 │   │   └── lib/            # API client + types, i18n context (i18n.tsx) + locale dictionaries (locales/)
 │   └── Dockerfile
