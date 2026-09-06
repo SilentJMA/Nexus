@@ -14,67 +14,64 @@ if TYPE_CHECKING:
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select, text, union_all, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-import yaml
 from pathlib import Path
 
 from app import cache as answer_cache
 from app.api.auth import get_current_user, require_role, _hash_key
+from app.repositories.errors import (
+    InvalidInvitationError,
+    SourceNotFoundError,
+    SyncInProgressError,
+)
+from app.repositories.invitations import (
+    InvitationsRepository,
+    InvitePolicy,
+    NewInvite,
+    invitation_is_valid,
+)
+from app.repositories.analytics import AnalyticsRepository
+from app.repositories.conversations import ConversationsRepository
+from app.repositories.projects import ProjectsRepository, ProjectWithCounts
+from app.repositories.sources import SourcesRepository, SourceWithDetails
 from app.repositories.users import UsersRepository
+from app.settings_store import SettingsResponse, SettingsStore, SettingsUpdateRequest
 from app.api.ratelimit import check_rate_limit, check_token_budget, track_token_usage, get_usage_stats
 from app.models.schema import (
     ApiKey,
     AuditLog,
-    CodeEmbedding,
     Conversation,
     ConversationMessage,
-    CustomEmbedding,
     DataSource,
     Invitation,
     InviteStatus,
     Project,
     ProjectMember,
     ProjectSource,
-    SlackEmbedding,
     SourceType,
     SyncStatus,
     UserRole,
     User,
-    WikiEmbedding,
 )
 
 router = APIRouter(prefix="/api")
 
-_EMBEDDING_TABLES = [SlackEmbedding, CodeEmbedding, WikiEmbedding, CustomEmbedding]
 
-
-async def _document_count(db: AsyncSession, source_id: UUID) -> int:
-    """Count documents across all embedding tables for a given source."""
-    total = 0
-    for tbl in _EMBEDDING_TABLES:
-        result = await db.execute(
-            select(func.count(tbl.id)).where(tbl.source_id == source_id)
-        )
-        total += result.scalar() or 0
-    return total
-
-
-async def _source_project_ids(db: AsyncSession, source_id: UUID) -> list[str]:
-    """Return project IDs linked to a source."""
-    result = await db.execute(
-        select(ProjectSource.project_id).where(ProjectSource.source_id == source_id)
+def _source_response(details: SourceWithDetails) -> SourceResponse:
+    s = details.source
+    return SourceResponse(
+        id=str(s.id),
+        name=s.name,
+        type=s.type.value,
+        config=s.config or {},
+        sync_status=s.sync_status.value,
+        sync_schedule=s.sync_schedule,
+        last_sync_at=s.last_sync_at.isoformat() if s.last_sync_at else None,
+        last_error=s.last_error,
+        document_count=details.document_count,
+        project_ids=details.project_ids,
     )
-    return [str(r) for r in result.scalars().all()]
-
-
-async def _total_documents(db: AsyncSession) -> int:
-    """Count all documents across all embedding tables."""
-    total = 0
-    for tbl in _EMBEDDING_TABLES:
-        result = await db.execute(select(func.count(tbl.id)))
-        total += result.scalar() or 0
-    return total
 
 
 # ---------------------------------------------------------------------------
@@ -204,7 +201,7 @@ async def dashboard_stats(
             "last_sync_at": s.last_sync_at.isoformat() if s.last_sync_at else None,
         })
 
-    total_docs = await _total_documents(db)
+    total_docs = await SourcesRepository(db).total_documents()
 
     return DashboardStatsResponse(
         total_sources=len(sources),
@@ -494,19 +491,8 @@ async def list_conversations(
     user: User = Depends(get_current_user),
     limit: int = 50,
 ) -> list[ConversationSummary]:
-    db: AsyncSession = request.state.db
-    count_sub = (
-        select(func.count(ConversationMessage.id))
-        .where(ConversationMessage.conversation_id == Conversation.id)
-        .scalar_subquery()
-    )
-    result = await db.execute(
-        select(Conversation, count_sub)
-        .where(Conversation.user_id == user.id)
-        .order_by(Conversation.updated_at.desc())
-        .limit(min(limit, 200))
-    )
-    return [_conversation_summary(c, n or 0) for c, n in result.all()]
+    rows = await ConversationsRepository(request.state.db).list_for_user(user.id, limit=limit)
+    return [_conversation_summary(r.conversation, r.message_count) for r in rows]
 
 
 @router.get("/conversations/{conversation_id}")
@@ -515,20 +501,8 @@ async def get_conversation(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> ConversationDetail:
-    db: AsyncSession = request.state.db
-    result = await db.execute(
-        select(Conversation).where(Conversation.id == conversation_id, Conversation.user_id == user.id)
-    )
-    conv = result.scalar_one_or_none()
-    if conv is None:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-
-    msgs_result = await db.execute(
-        select(ConversationMessage)
-        .where(ConversationMessage.conversation_id == conv.id)
-        .order_by(ConversationMessage.created_at)
-    )
-    msgs = msgs_result.scalars().all()
+    detail = await ConversationsRepository(request.state.db).get_with_messages(conversation_id, user.id)
+    conv, msgs = detail.conversation, detail.messages
     summary = _conversation_summary(conv, len(msgs))
     return ConversationDetail(
         **summary.model_dump(),
@@ -557,18 +531,11 @@ async def rename_conversation(
     user: User = Depends(get_current_user),
 ) -> ConversationSummary:
     db: AsyncSession = request.state.db
-    result = await db.execute(
-        select(Conversation).where(Conversation.id == conversation_id, Conversation.user_id == user.id)
-    )
-    conv = result.scalar_one_or_none()
-    if conv is None:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    conv.title = body.title.strip()
+    repo = ConversationsRepository(db)
+    conv = await repo.rename(conversation_id, user.id, title=body.title)
     await db.commit()
-    count = await db.scalar(
-        select(func.count(ConversationMessage.id)).where(ConversationMessage.conversation_id == conv.id)
-    )
-    return _conversation_summary(conv, count or 0)
+    count = await repo.message_count(conv.id)
+    return _conversation_summary(conv, count)
 
 
 # ---------------------------------------------------------------------------
@@ -744,14 +711,7 @@ async def delete_conversation(
     user: User = Depends(get_current_user),
 ) -> None:
     db: AsyncSession = request.state.db
-    result = await db.execute(
-        select(Conversation).where(Conversation.id == conversation_id, Conversation.user_id == user.id)
-    )
-    conv = result.scalar_one_or_none()
-    if conv is None:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    await db.execute(delete(ConversationMessage).where(ConversationMessage.conversation_id == conv.id))
-    await db.delete(conv)
+    await ConversationsRepository(db).delete(conversation_id, user.id)
     await db.commit()
 
 
@@ -764,26 +724,8 @@ async def list_sources(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> list[SourceResponse]:
-    db: AsyncSession = request.state.db
-    result = await db.execute(select(DataSource))
-    sources = result.scalars().all()
-    responses = []
-    for s in sources:
-        doc_count = await _document_count(db, s.id)
-        pids = await _source_project_ids(db, s.id)
-        responses.append(SourceResponse(
-            id=str(s.id),
-            name=s.name,
-            type=s.type.value,
-            config=s.config or {},
-            sync_status=s.sync_status.value,
-            sync_schedule=s.sync_schedule,
-            last_sync_at=s.last_sync_at.isoformat() if s.last_sync_at else None,
-            last_error=s.last_error,
-            document_count=doc_count,
-            project_ids=pids,
-        ))
-    return responses
+    sources = await SourcesRepository(request.state.db).list_with_details()
+    return [_source_response(d) for d in sources]
 
 
 @router.post("/sources", status_code=status.HTTP_201_CREATED)
@@ -793,29 +735,13 @@ async def create_source(
     user: User = Depends(get_current_user),
 ) -> SourceResponse:
     db: AsyncSession = request.state.db
-    source = DataSource(
-        name=body.name,
-        type=body.type,
-        config=body.config,
-        sync_schedule=body.sync_schedule,
+    source = await SourcesRepository(db).create(
+        name=body.name, type=body.type, config=body.config, sync_schedule=body.sync_schedule
     )
-    db.add(source)
-    await db.flush()
     await _record_audit(db, user.id, "create_source", f"sources/{source.id}", {"name": source.name, "type": source.type.value})
     await db.commit()
     await db.refresh(source)
-    return SourceResponse(
-        id=str(source.id),
-        name=source.name,
-        type=source.type.value,
-        config=source.config or {},
-        sync_status=source.sync_status.value,
-        sync_schedule=source.sync_schedule,
-        last_sync_at=None,
-        last_error=None,
-        document_count=0,
-        project_ids=[],
-    )
+    return _source_response(SourceWithDetails(source=source, document_count=0, project_ids=[]))
 
 
 @router.put("/sources/{source_id}")
@@ -826,34 +752,10 @@ async def update_source(
     user: User = Depends(get_current_user),
 ) -> SourceResponse:
     db: AsyncSession = request.state.db
-    result = await db.execute(select(DataSource).where(DataSource.id == source_id))
-    source = result.scalar_one_or_none()
-    if source is None:
-        raise HTTPException(status_code=404, detail="Source not found")
-
-    if body.name is not None:
-        source.name = body.name
-    if body.config is not None:
-        source.config = body.config
-    if body.sync_schedule is not None:
-        source.sync_schedule = body.sync_schedule
-
+    repo = SourcesRepository(db)
+    await repo.update(source_id, name=body.name, config=body.config, sync_schedule=body.sync_schedule)
     await db.commit()
-    await db.refresh(source)
-    doc_count = await _document_count(db, source.id)
-    pids = await _source_project_ids(db, source.id)
-    return SourceResponse(
-        id=str(source.id),
-        name=source.name,
-        type=source.type.value,
-        config=source.config or {},
-        sync_status=source.sync_status.value,
-        sync_schedule=source.sync_schedule,
-        last_sync_at=source.last_sync_at.isoformat() if source.last_sync_at else None,
-        last_error=source.last_error,
-        document_count=doc_count,
-        project_ids=pids,
-    )
+    return _source_response(await repo.get_with_details(source_id))
 
 
 @router.post("/sources/{source_id}/sync")
@@ -863,12 +765,11 @@ async def sync_source(
     user: User = Depends(get_current_user),
 ) -> dict[str, str]:
     db: AsyncSession = request.state.db
-    result = await db.execute(select(DataSource).where(DataSource.id == source_id))
-    source = result.scalar_one_or_none()
+    source = await SourcesRepository(db).get(source_id)
     if source is None:
-        raise HTTPException(status_code=404, detail="Source not found")
+        raise SourceNotFoundError()
     if source.sync_status == SyncStatus.running:
-        raise HTTPException(status_code=409, detail="Sync already in progress")
+        raise SyncInProgressError()
 
     scheduler: "SyncScheduler" = request.app.state.scheduler
     import asyncio
@@ -996,15 +897,7 @@ async def delete_source(
     user: User = Depends(get_current_user),
 ) -> None:
     db: AsyncSession = request.state.db
-    result = await db.execute(select(DataSource).where(DataSource.id == source_id))
-    source = result.scalar_one_or_none()
-    if source is None:
-        raise HTTPException(status_code=404, detail="Source not found")
-
-    await db.execute(delete(ProjectSource).where(ProjectSource.source_id == source_id))
-    for EmbTable in (SlackEmbedding, CodeEmbedding, WikiEmbedding, CustomEmbedding):
-        await db.execute(delete(EmbTable).where(EmbTable.source_id == source_id))
-    await db.delete(source)
+    await SourcesRepository(db).delete(source_id)
     await db.commit()
 
 
@@ -1012,32 +905,25 @@ async def delete_source(
 # Projects
 # ---------------------------------------------------------------------------
 
+def _project_response(pwc: ProjectWithCounts) -> ProjectResponse:
+    p = pwc.project
+    return ProjectResponse(
+        id=str(p.id),
+        name=p.name,
+        description=p.description,
+        created_at=p.created_at.isoformat() if p.created_at else "",
+        member_count=pwc.member_count,
+        source_count=pwc.source_count,
+    )
+
+
 @router.get("/projects")
 async def list_projects(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> list[ProjectResponse]:
-    db: AsyncSession = request.state.db
-    result = await db.execute(select(Project))
-    projects = result.scalars().all()
-
-    responses = []
-    for p in projects:
-        member_count = await db.execute(
-            select(func.count(ProjectMember.user_id)).where(ProjectMember.project_id == p.id)
-        )
-        source_count = await db.execute(
-            select(func.count(ProjectSource.source_id)).where(ProjectSource.project_id == p.id)
-        )
-        responses.append(ProjectResponse(
-            id=str(p.id),
-            name=p.name,
-            description=p.description,
-            created_at=p.created_at.isoformat(),
-            member_count=member_count.scalar() or 0,
-            source_count=source_count.scalar() or 0,
-        ))
-    return responses
+    projects = await ProjectsRepository(request.state.db).list_with_counts()
+    return [_project_response(p) for p in projects]
 
 
 @router.post("/projects", status_code=status.HTTP_201_CREATED)
@@ -1047,27 +933,12 @@ async def create_project(
     user: User = Depends(get_current_user),
 ) -> ProjectResponse:
     db: AsyncSession = request.state.db
-    project = Project(
-        name=body.name,
-        description=body.description,
-        created_by=user.id,
+    project = await ProjectsRepository(db).create(
+        name=body.name, description=body.description, created_by=user.id
     )
-    db.add(project)
     await db.commit()
     await db.refresh(project)
-
-    member = ProjectMember(user_id=user.id, project_id=project.id)
-    db.add(member)
-    await db.commit()
-
-    return ProjectResponse(
-        id=str(project.id),
-        name=project.name,
-        description=project.description,
-        created_at=project.created_at.isoformat(),
-        member_count=1,
-        source_count=0,
-    )
+    return _project_response(ProjectWithCounts(project=project, member_count=1, source_count=0))
 
 
 @router.put("/projects/{project_id}")
@@ -1078,34 +949,10 @@ async def update_project(
     user: User = Depends(get_current_user),
 ) -> ProjectResponse:
     db: AsyncSession = request.state.db
-    result = await db.execute(select(Project).where(Project.id == project_id))
-    project = result.scalar_one_or_none()
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    if body.name is not None:
-        project.name = body.name
-    if body.description is not None:
-        project.description = body.description
-
+    repo = ProjectsRepository(db)
+    await repo.update(project_id, name=body.name, description=body.description)
     await db.commit()
-    await db.refresh(project)
-
-    member_count = await db.execute(
-        select(func.count(ProjectMember.user_id)).where(ProjectMember.project_id == project.id)
-    )
-    source_count = await db.execute(
-        select(func.count(ProjectSource.source_id)).where(ProjectSource.project_id == project.id)
-    )
-
-    return ProjectResponse(
-        id=str(project.id),
-        name=project.name,
-        description=project.description,
-        created_at=project.created_at.isoformat(),
-        member_count=member_count.scalar() or 0,
-        source_count=source_count.scalar() or 0,
-    )
+    return _project_response(await repo.get_with_counts(project_id))
 
 
 class ProjectSourceRequest(BaseModel):
@@ -1118,30 +965,8 @@ async def list_project_sources(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> list[SourceResponse]:
-    db: AsyncSession = request.state.db
-    result = await db.execute(
-        select(DataSource)
-        .join(ProjectSource, ProjectSource.source_id == DataSource.id)
-        .where(ProjectSource.project_id == project_id)
-    )
-    sources = result.scalars().all()
-    responses = []
-    for s in sources:
-        doc_count = await _document_count(db, s.id)
-        pids = await _source_project_ids(db, s.id)
-        responses.append(SourceResponse(
-            id=str(s.id),
-            name=s.name,
-            type=s.type.value,
-            config=s.config or {},
-            sync_status=s.sync_status.value,
-            sync_schedule=s.sync_schedule,
-            last_sync_at=s.last_sync_at.isoformat() if s.last_sync_at else None,
-            last_error=s.last_error,
-            document_count=doc_count,
-            project_ids=pids,
-        ))
-    return responses
+    sources = await SourcesRepository(request.state.db).list_for_project(project_id)
+    return [_source_response(d) for d in sources]
 
 
 @router.put("/projects/{project_id}/sources")
@@ -1152,20 +977,10 @@ async def set_project_sources(
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     db: AsyncSession = request.state.db
-    project = await db.get(Project, project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    await db.execute(
-        delete(ProjectSource).where(ProjectSource.project_id == project_id)
-    )
-
-    for sid in body.source_ids:
-        db.add(ProjectSource(project_id=project_id, source_id=UUID(sid)))
-
+    count = await ProjectsRepository(db).set_sources(project_id, body.source_ids)
     await db.commit()
     await answer_cache.bump_project_generation([str(project_id)])
-    return {"status": "ok", "source_count": len(body.source_ids)}
+    return {"status": "ok", "source_count": count}
 
 
 @router.post("/projects/{project_id}/sources/{source_id}")
@@ -1176,16 +991,9 @@ async def add_source_to_project(
     user: User = Depends(get_current_user),
 ) -> dict[str, str]:
     db: AsyncSession = request.state.db
-    existing = await db.execute(
-        select(ProjectSource).where(
-            ProjectSource.project_id == project_id,
-            ProjectSource.source_id == source_id,
-        )
-    )
-    if existing.scalar_one_or_none():
+    linked = await ProjectsRepository(db).add_source(project_id, source_id)
+    if not linked:
         return {"status": "already_linked"}
-
-    db.add(ProjectSource(project_id=project_id, source_id=source_id))
     await db.commit()
     await answer_cache.bump_project_generation([str(project_id)])
     return {"status": "linked"}
@@ -1199,12 +1007,7 @@ async def remove_source_from_project(
     user: User = Depends(get_current_user),
 ) -> None:
     db: AsyncSession = request.state.db
-    await db.execute(
-        delete(ProjectSource).where(
-            ProjectSource.project_id == project_id,
-            ProjectSource.source_id == source_id,
-        )
-    )
+    await ProjectsRepository(db).remove_source(project_id, source_id)
     await db.commit()
     await answer_cache.bump_project_generation([str(project_id)])
 
@@ -1216,14 +1019,7 @@ async def delete_project(
     user: User = Depends(get_current_user),
 ) -> None:
     db: AsyncSession = request.state.db
-    result = await db.execute(select(Project).where(Project.id == project_id))
-    project = result.scalar_one_or_none()
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    await db.execute(delete(ProjectMember).where(ProjectMember.project_id == project_id))
-    await db.execute(delete(ProjectSource).where(ProjectSource.project_id == project_id))
-    await db.delete(project)
+    await ProjectsRepository(db).delete(project_id)
     await db.commit()
 
 
@@ -1425,110 +1221,12 @@ async def revoke_api_key(
 # Settings
 # ---------------------------------------------------------------------------
 
-class SettingsResponse(BaseModel):
-    general: dict[str, Any]
-    llm_providers: dict[str, Any]
-    search: dict[str, Any]
-    auth: dict[str, Any]
-    notifications: dict[str, Any]
-
-
-ALL_RETRIEVERS = ["vector", "fulltext", "code", "thread_summary", "slack_fts", "wiki_vector"]
-
-
-def _redact(value: str) -> str:
-    """Redact a sensitive value."""
-    if not value:
-        return ""
-    return value[:4] + "****" if len(value) > 4 else "****"
-
-
 @router.get("/settings")
 async def get_settings(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> SettingsResponse:
-    settings = request.app.state.settings
-
-    def _cap(pmc) -> dict[str, Any]:
-        return {
-            "provider": pmc.provider,
-            "model": pmc.model,
-            "api_key": _redact(pmc.api_key),
-            "has_key": bool(pmc.api_key),
-            "base_url": pmc.base_url or "",
-        }
-
-    from app.providers.registry import AVAILABLE_PROVIDERS
-
-    auth = settings.auth
-    weights = {name: float(settings.search.retriever_weights.get(name, 1.0)) for name in ALL_RETRIEVERS}
-
-    return SettingsResponse(
-        general={
-            "instance_name": settings.app.name,
-            "instance_url": settings.app.url,
-            "default_project_id": settings.app.default_project_id,
-            "query_log_retention_days": settings.app.query_log_retention_days,
-            "audit_log_retention_days": settings.app.audit_log_retention_days,
-            "host": settings.server.host,
-            "port": settings.server.port,
-            "log_level": settings.server.log_level,
-            "cors_origins": settings.server.cors_origins,
-        },
-        llm_providers={
-            "available_providers": AVAILABLE_PROVIDERS,
-            "embed": _cap(settings.providers.embed),
-            "distill": _cap(settings.providers.distill),
-            "rerank": _cap(settings.providers.rerank),
-            "synthesize": _cap(settings.providers.synthesize),
-        },
-        search={
-            "rrf_k": settings.search.rrf_k,
-            "rerank_top_n": settings.search.rerank_top_n,
-            "rerank_enabled": settings.search.rerank_enabled,
-            "rerank_timeout_s": settings.search.rerank_timeout_s,
-            "max_results_per_source": settings.search.max_results_per_source,
-            "context_expansion_chunks": settings.search.context_expansion_chunks,
-            "context_expansion_top_n": settings.search.context_expansion_top_n,
-            "synthesis_max_chars_per_item": settings.search.synthesis_max_chars_per_item,
-            "synthesis_max_total_chars": settings.search.synthesis_max_total_chars,
-            "retriever_weights": weights,
-            "age_decay": settings.search.age_decay.model_dump(),
-            "answer_cache": settings.search.answer_cache.model_dump(),
-        },
-        auth={
-            "mode": "oidc" if auth.oidc_issuer else "api_key",
-            "oidc_provider": auth.oidc_provider,
-            "oidc_issuer": auth.oidc_issuer,
-            "oidc_audience": auth.oidc_audience,
-            "oidc_jwks_url": auth.oidc_jwks_url,
-            "oidc_client_id": auth.oidc_client_id,
-            "has_client_secret": bool(auth.oidc_client_secret),
-            "default_role": auth.default_role,
-            "allow_api_keys": auth.allow_api_keys,
-            "require_project_scope": auth.require_project_scope,
-            "invite_expiry_days": auth.invite_expiry_days,
-            "invite_allowed_domains": auth.invite_allowed_domains,
-        },
-        notifications={
-            "prefs": _notification_prefs(user),
-            "note": "Notification preferences are saved per user.",
-        },
-    )
-
-
-class SettingsUpdateRequest(BaseModel):
-    app: dict[str, Any] | None = None
-    providers: dict[str, Any] | None = None
-    search: dict[str, Any] | None = None
-    server: dict[str, Any] | None = None
-    auth: dict[str, Any] | None = None
-    notifications: dict[str, bool] | None = None
-
-
-def _is_secret_placeholder(val: Any) -> bool:
-    return not isinstance(val, str) or val == "" or "****" in val
+    return SettingsStore.view(request.app.state.settings, _notification_prefs(user))
 
 
 @router.put("/settings")
@@ -1558,120 +1256,10 @@ async def update_settings(
         return await get_settings(request, user)
 
     config_path = Path(os.environ.get("DK_CONFIG_PATH", "../config.yaml")).resolve()
-    if not config_path.exists():
+    try:
+        SettingsStore(config_path).apply(body)
+    except FileNotFoundError:
         raise HTTPException(status_code=500, detail="Config file not found")
-
-    with open(config_path) as f:
-        raw = yaml.safe_load(f) or {}
-
-    if body.app:
-        existing_app = raw.get("app", {}) or {}
-        for key in ("name", "url", "default_project_id"):
-            if key in body.app:
-                existing_app[key] = str(body.app[key] or "")
-        for key in ("query_log_retention_days", "audit_log_retention_days"):
-            if key in body.app:
-                existing_app[key] = max(1, int(body.app[key]))
-        raw["app"] = existing_app
-
-    if body.providers:
-        existing = raw.get("providers", {}) or {}
-        for cap in ("embed", "distill", "rerank", "synthesize"):
-            if cap in body.providers:
-                cap_update = body.providers[cap] or {}
-                existing.setdefault(cap, {})
-                for field in ("provider", "model", "api_key", "base_url"):
-                    if field in cap_update:
-                        val = cap_update[field]
-                        if field == "api_key" and _is_secret_placeholder(val):
-                            continue
-                        existing[cap][field] = val
-        raw["providers"] = existing
-
-    if body.search:
-        existing_search = raw.get("search", {}) or {}
-        for key in (
-            "rrf_k", "rerank_top_n", "max_results_per_source", "context_expansion_chunks",
-            "context_expansion_top_n", "synthesis_max_chars_per_item", "synthesis_max_total_chars",
-        ):
-            if key in body.search:
-                existing_search[key] = int(body.search[key])
-        if "rerank_enabled" in body.search:
-            existing_search["rerank_enabled"] = bool(body.search["rerank_enabled"])
-        if "rerank_timeout_s" in body.search:
-            existing_search["rerank_timeout_s"] = max(0.5, float(body.search["rerank_timeout_s"]))
-        if "retriever_weights" in body.search:
-            existing_search["retriever_weights"] = {
-                k: float(v) for k, v in (body.search["retriever_weights"] or {}).items() if k in ALL_RETRIEVERS
-            }
-        if "age_decay" in body.search:
-            existing_decay = existing_search.get("age_decay", {}) or {}
-            existing_decay.update({k: int(v) for k, v in (body.search["age_decay"] or {}).items()})
-            existing_search["age_decay"] = existing_decay
-        if "answer_cache" in body.search:
-            ac_in = body.search["answer_cache"] or {}
-            ac = existing_search.get("answer_cache", {}) or {}
-            if "enabled" in ac_in:
-                ac["enabled"] = bool(ac_in["enabled"])
-            if "project_ids" in ac_in:
-                ac["project_ids"] = [str(p) for p in (ac_in["project_ids"] or [])]
-            if "similarity_threshold" in ac_in:
-                ac["similarity_threshold"] = min(1.0, max(0.5, float(ac_in["similarity_threshold"])))
-            if "ttl_seconds" in ac_in:
-                ac["ttl_seconds"] = max(60, int(ac_in["ttl_seconds"]))
-            if "max_entries_per_scope" in ac_in:
-                ac["max_entries_per_scope"] = max(1, int(ac_in["max_entries_per_scope"]))
-            existing_search["answer_cache"] = ac
-        raw["search"] = existing_search
-
-    if body.server:
-        existing_server = raw.get("server", {}) or {}
-        for key in ("host", "log_level"):
-            if key in body.server and body.server[key]:
-                existing_server[key] = str(body.server[key])
-        if "port" in body.server:
-            existing_server["port"] = int(body.server["port"])
-        if "cors_origins" in body.server:
-            origins = body.server["cors_origins"]
-            if isinstance(origins, str):
-                origins = [o.strip() for o in origins.replace("\n", ",").split(",") if o.strip()]
-            existing_server["cors_origins"] = list(origins)
-        raw["server"] = existing_server
-
-    if body.auth:
-        existing_auth = raw.get("auth", {}) or {}
-        oidc = existing_auth.get("oidc", {}) or {}
-        if "oidc_provider" in body.auth:
-            oidc["provider"] = str(body.auth["oidc_provider"] or "")
-        if "oidc_client_id" in body.auth:
-            oidc["client_id"] = str(body.auth["oidc_client_id"] or "")
-        if "oidc_client_secret" in body.auth and not _is_secret_placeholder(body.auth["oidc_client_secret"]):
-            oidc["client_secret"] = str(body.auth["oidc_client_secret"])
-        existing_auth["oidc"] = oidc
-        for key in ("oidc_issuer", "oidc_audience", "oidc_jwks_url", "default_role"):
-            if key in body.auth:
-                existing_auth[key] = str(body.auth[key] or "")
-        for key in ("allow_api_keys", "require_project_scope"):
-            if key in body.auth:
-                existing_auth[key] = bool(body.auth[key])
-        if "invite_expiry_days" in body.auth:
-            try:
-                existing_auth["invite_expiry_days"] = max(1, min(365, int(body.auth["invite_expiry_days"])))
-            except (TypeError, ValueError):
-                pass
-        if "invite_allowed_domains" in body.auth:
-            domains_raw = body.auth["invite_allowed_domains"]
-            if isinstance(domains_raw, str):
-                domains_raw = [domains_raw]
-            existing_auth["invite_allowed_domains"] = [
-                d.strip().lower().lstrip("@")
-                for d in (domains_raw or [])
-                if isinstance(d, str) and d.strip()
-            ]
-        raw["auth"] = existing_auth
-
-    with open(config_path, "w") as f:
-        yaml.dump(raw, f, default_flow_style=False, sort_keys=False)
 
     new_settings = load_settings()
     request.app.state.settings = new_settings
@@ -1721,7 +1309,7 @@ async def test_provider(
 
     settings = request.app.state.settings
     api_key = body.api_key
-    if _is_secret_placeholder(api_key):
+    if SettingsStore.is_secret_placeholder(api_key):
         configured = getattr(settings.providers, body.capability)
         api_key = configured.api_key if configured.provider == body.provider else ""
         if not api_key:
@@ -1801,7 +1389,7 @@ async def list_provider_models(
 
     settings = request.app.state.settings
     api_key = body.api_key
-    if _is_secret_placeholder(api_key):
+    if SettingsStore.is_secret_placeholder(api_key):
         api_key = ""
         for cap in ("embed", "distill", "rerank", "synthesize"):
             pmc = getattr(settings.providers, cap)
@@ -1978,6 +1566,18 @@ def _invite_to_response(inv: Invitation, invited_by_name: str) -> InviteResponse
     )
 
 
+def _invite_policy(request: Request) -> InvitePolicy:
+    """Build the invite policy from instance auth config."""
+    auth_cfg = request.app.state.settings.auth
+    ttl_days = getattr(auth_cfg, "invite_expiry_days", _INVITE_TTL_DAYS) or _INVITE_TTL_DAYS
+    allowed = frozenset(
+        d.strip().lower().lstrip("@")
+        for d in getattr(auth_cfg, "invite_allowed_domains", []) or []
+        if d.strip()
+    )
+    return InvitePolicy(ttl_days=ttl_days, allowed_domains=allowed)
+
+
 @router.get("/invitations")
 async def list_invitations(
     request: Request,
@@ -1985,16 +1585,9 @@ async def list_invitations(
     status_filter: str | None = None,
 ) -> list[InviteResponse]:
     """List invitations, most recent first. Pass status_filter=pending to narrow."""
-    db: AsyncSession = request.state.db
-    stmt = (
-        select(Invitation, User.name)
-        .outerjoin(User, User.id == Invitation.invited_by)
-        .order_by(Invitation.created_at.desc())
-    )
-    if status_filter in {s.value for s in InviteStatus}:
-        stmt = stmt.where(Invitation.status == InviteStatus(status_filter))
-    result = await db.execute(stmt)
-    return [_invite_to_response(inv, by_name or "") for (inv, by_name) in result.all()]
+    filt = InviteStatus(status_filter) if status_filter in {s.value for s in InviteStatus} else None
+    rows = await InvitationsRepository(request.state.db).list_with_inviter(filt)
+    return [_invite_to_response(inv, by_name or "") for (inv, by_name) in rows]
 
 
 @router.post("/invitations", status_code=status.HTTP_201_CREATED)
@@ -2004,75 +1597,20 @@ async def create_invitations(
     admin: User = Depends(require_role("admin")),
 ) -> dict[str, Any]:
     """Create one or more invitations. Skips existing users and refreshes duplicate pending invites."""
-    import secrets
-    from datetime import datetime, timedelta, timezone
-
     db: AsyncSession = request.state.db
-    auth_cfg = request.app.state.settings.auth
-    ttl_days = getattr(auth_cfg, "invite_expiry_days", _INVITE_TTL_DAYS) or _INVITE_TTL_DAYS
-    allowed_domains = {
-        d.strip().lower().lstrip("@")
-        for d in getattr(auth_cfg, "invite_allowed_domains", []) or []
-        if d.strip()
-    }
-    now = datetime.now(timezone.utc)
-    expires = now + timedelta(days=ttl_days)
-    created: list[InviteResponse] = []
-    errors: list[dict[str, str]] = []
-    seen: set[str] = set()
-
-    for item in body.invites:
-        email = item.email.strip().lower()
-        if not email or "@" not in email:
-            errors.append({"email": item.email, "detail": "Invalid email address"})
-            continue
-        if allowed_domains and email.rsplit("@", 1)[-1] not in allowed_domains:
-            errors.append({"email": email, "detail": "Email domain is not on the allowed list"})
-            continue
-        if email in seen:
-            continue
-        seen.add(email)
-
-        existing_user = await db.execute(select(User.id).where(func.lower(User.email) == email))
-        if existing_user.scalar_one_or_none() is not None:
-            errors.append({"email": email, "detail": "Already a member"})
-            continue
-
-        token = secrets.token_urlsafe(32)
-        # Refresh an outstanding pending invite for the same email instead of duplicating.
-        dup = await db.execute(
-            select(Invitation).where(
-                func.lower(Invitation.email) == email, Invitation.status == InviteStatus.pending
-            )
-        )
-        inv = dup.scalar_one_or_none()
-        if inv is not None:
-            inv.name = item.name.strip() or inv.name
-            inv.role = UserRole(item.role)
-            inv.token = token
-            inv.invited_by = admin.id
-            inv.expires_at = expires
-        else:
-            inv = Invitation(
-                email=email,
-                name=item.name.strip(),
-                role=UserRole(item.role),
-                token=token,
-                status=InviteStatus.pending,
-                invited_by=admin.id,
-                expires_at=expires,
-            )
-            db.add(inv)
-        await db.flush()
-        created.append(_invite_to_response(inv, admin.name))
-
+    created, errors = await InvitationsRepository(db).create_many(
+        [NewInvite(email=i.email, name=i.name, role=i.role) for i in body.invites],
+        policy=_invite_policy(request),
+        invited_by=admin.id,
+    )
     if created:
         await _record_audit(
             db, admin.id, "create_invitations", "invitations",
-            {"emails": [c.email for c in created]},
+            {"emails": [inv.email for inv in created]},
         )
     await db.commit()
-    return {"created": [c.model_dump() for c in created], "errors": errors}
+    responses = [_invite_to_response(inv, admin.name) for inv in created]
+    return {"created": [r.model_dump() for r in responses], "errors": errors}
 
 
 @router.post("/invitations/{invite_id}/resend")
@@ -2082,21 +1620,10 @@ async def resend_invitation(
     admin: User = Depends(require_role("admin")),
 ) -> InviteResponse:
     """Regenerate the token and extend the expiry of a pending invitation."""
-    import secrets
-    from datetime import datetime, timedelta, timezone
-
     db: AsyncSession = request.state.db
-    result = await db.execute(select(Invitation).where(Invitation.id == invite_id))
-    inv = result.scalar_one_or_none()
-    if inv is None:
-        raise HTTPException(status_code=404, detail="Invitation not found")
-    if inv.status == InviteStatus.accepted:
-        raise HTTPException(status_code=400, detail="That invitation was already accepted")
-    ttl_days = getattr(request.app.state.settings.auth, "invite_expiry_days", _INVITE_TTL_DAYS) or _INVITE_TTL_DAYS
-    inv.token = secrets.token_urlsafe(32)
-    inv.status = InviteStatus.pending
-    inv.expires_at = datetime.now(timezone.utc) + timedelta(days=ttl_days)
-    inv.invited_by = admin.id
+    inv = await InvitationsRepository(db).resend(
+        invite_id, policy=_invite_policy(request), invited_by=admin.id
+    )
     await _record_audit(db, admin.id, "resend_invitation", f"invitations/{invite_id}", {"email": inv.email})
     await db.commit()
     await db.refresh(inv)
@@ -2111,11 +1638,7 @@ async def revoke_invitation(
 ) -> None:
     """Revoke a pending invitation (kept for the audit trail)."""
     db: AsyncSession = request.state.db
-    result = await db.execute(select(Invitation).where(Invitation.id == invite_id))
-    inv = result.scalar_one_or_none()
-    if inv is None:
-        raise HTTPException(status_code=404, detail="Invitation not found")
-    inv.status = InviteStatus.revoked
+    inv = await InvitationsRepository(db).revoke(invite_id)
     await _record_audit(db, admin.id, "revoke_invitation", f"invitations/{invite_id}", {"email": inv.email})
     await db.commit()
 
@@ -2123,16 +1646,10 @@ async def revoke_invitation(
 @router.get("/invitations/lookup/{token}")
 async def lookup_invitation(token: str, request: Request) -> dict[str, Any]:
     """Public: resolve an invite token so the accept page can show who's invited and to what."""
-    from datetime import datetime, timezone
-
-    db: AsyncSession = request.state.db
-    result = await db.execute(select(Invitation).where(Invitation.token == token))
-    inv = result.scalar_one_or_none()
+    inv = await InvitationsRepository(request.state.db).get_by_token(token)
     if inv is None:
-        raise HTTPException(status_code=404, detail="This invitation link is not valid")
-    valid = inv.status == InviteStatus.pending and (
-        inv.expires_at is None or inv.expires_at > datetime.now(timezone.utc)
-    )
+        raise InvalidInvitationError()
+    valid = invitation_is_valid(inv)
     return {
         "email": inv.email,
         "name": inv.name or "",
@@ -2146,34 +1663,8 @@ async def lookup_invitation(token: str, request: Request) -> dict[str, Any]:
 @router.post("/invitations/accept")
 async def accept_invitation(body: InviteAcceptRequest, request: Request) -> dict[str, Any]:
     """Public: accept an invite, provisioning the user record it was issued for."""
-    from datetime import datetime, timezone
-
     db: AsyncSession = request.state.db
-    result = await db.execute(select(Invitation).where(Invitation.token == body.token))
-    inv = result.scalar_one_or_none()
-    if inv is None:
-        raise HTTPException(status_code=404, detail="This invitation link is not valid")
-    now = datetime.now(timezone.utc)
-    if inv.status != InviteStatus.pending:
-        raise HTTPException(status_code=400, detail="This invitation is no longer active")
-    if inv.expires_at is not None and inv.expires_at <= now:
-        inv.status = InviteStatus.expired
-        await db.commit()
-        raise HTTPException(status_code=400, detail="This invitation has expired")
-
-    existing = await db.execute(select(User).where(func.lower(User.email) == inv.email))
-    user = existing.scalar_one_or_none()
-    if user is None:
-        user = User(
-            email=inv.email,
-            name=(body.name.strip() or inv.name or inv.email.split("@")[0]),
-            role=inv.role,
-        )
-        db.add(user)
-        await db.flush()
-    inv.status = InviteStatus.accepted
-    inv.accepted_at = now
-    inv.accepted_user_id = user.id
+    inv, user = await InvitationsRepository(db).accept(body.token, name=body.name)
     await db.commit()
     return {"ok": True, "email": inv.email, "name": user.name, "role": user.role.value}
 
@@ -2189,76 +1680,13 @@ async def get_analytics(
     days: int = 30,
 ) -> dict[str, Any]:
     """Return aggregated analytics for the dashboard."""
-    db: AsyncSession = request.state.db
-
-    query_volume = await db.execute(
-        text("""
-            SELECT DATE(created_at) AS day, COUNT(*) AS count
-            FROM audit_log
-            WHERE action = 'query'
-              AND created_at >= NOW() - make_interval(days => :days_int)
-            GROUP BY DATE(created_at)
-            ORDER BY day
-        """),
-        {"days_int": days},
-    )
-    volume_data = [
-        {"date": row.day.isoformat(), "count": row.count}
-        for row in query_volume.fetchall()
-    ]
-
-    top_queries_result = await db.execute(
-        text("""
-            SELECT details->>'query' AS query_text, COUNT(*) AS count
-            FROM audit_log
-            WHERE action = 'query'
-              AND created_at >= NOW() - make_interval(days => :days_int)
-              AND details->>'query' IS NOT NULL
-            GROUP BY details->>'query'
-            ORDER BY count DESC
-            LIMIT 10
-        """),
-        {"days_int": days},
-    )
-    top_queries = [
-        {"query": row.query_text, "count": row.count}
-        for row in top_queries_result.fetchall()
-    ]
-
-    source_usage = []
-    for tbl in _EMBEDDING_TABLES:
-        result = await db.execute(
-            select(
-                DataSource.name,
-                DataSource.type,
-                func.count(tbl.id).label("doc_count"),
-            )
-            .join(DataSource, DataSource.id == tbl.source_id)
-            .group_by(DataSource.name, DataSource.type)
-        )
-        for row in result.fetchall():
-            source_usage.append({
-                "source_name": row.name,
-                "source_type": row.type.value if hasattr(row.type, "value") else str(row.type),
-                "document_count": row.doc_count,
-            })
-
-    total_queries_result = await db.execute(
-        text("""
-            SELECT COUNT(*) FROM audit_log
-            WHERE action = 'query'
-              AND created_at >= NOW() - make_interval(days => :days_int)
-        """),
-        {"days_int": days},
-    )
-    total_queries = total_queries_result.scalar() or 0
-
+    analytics = AnalyticsRepository(request.state.db)
     return {
         "period_days": days,
-        "total_queries": total_queries,
-        "query_volume": volume_data,
-        "top_queries": top_queries,
-        "source_usage": source_usage,
+        "total_queries": await analytics.total_queries(days),
+        "query_volume": await analytics.query_volume(days),
+        "top_queries": await analytics.top_queries(days),
+        "source_usage": await analytics.source_usage(),
         # Process-wide counters since this worker started: cache hit/miss per layer
         # (embedding, rerank, answer) and LLM token usage incl. provider-cached reads.
         "cache": answer_cache.stats(),

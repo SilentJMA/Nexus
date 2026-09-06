@@ -47,3 +47,62 @@ class LastAdminError(DomainError):
 
 class SelfDeleteError(DomainError):
     """A user tried to delete their own account."""
+
+
+# --- Source invariants -----------------------------------------------------
+
+
+class SourceNotFoundError(NotFoundError):
+    def __init__(self, detail: str = "Source not found") -> None:
+        super().__init__(detail)
+
+
+class SyncInProgressError(ConflictError):
+    def __init__(self, detail: str = "Sync already in progress") -> None:
+        super().__init__(detail)
+
+
+# --- Project invariants ----------------------------------------------------
+
+
+class ProjectNotFoundError(NotFoundError):
+    def __init__(self, detail: str = "Project not found") -> None:
+        super().__init__(detail)
+
+
+# --- Conversation invariants -----------------------------------------------
+
+
+class ConversationNotFoundError(NotFoundError):
+    def __init__(self, detail: str = "Conversation not found") -> None:
+        super().__init__(detail)
+
+
+# --- Invitation invariants -------------------------------------------------
+
+
+class InvitationNotFoundError(NotFoundError):
+    def __init__(self, detail: str = "Invitation not found") -> None:
+        super().__init__(detail)
+
+
+class InvalidInvitationError(NotFoundError):
+    """The token does not resolve to any invitation."""
+
+    def __init__(self, detail: str = "This invitation link is not valid") -> None:
+        super().__init__(detail)
+
+
+class InvitationAlreadyAcceptedError(DomainError):
+    def __init__(self, detail: str = "That invitation was already accepted") -> None:
+        super().__init__(detail)
+
+
+class InvitationInactiveError(DomainError):
+    def __init__(self, detail: str = "This invitation is no longer active") -> None:
+        super().__init__(detail)
+
+
+class InvitationExpiredError(DomainError):
+    def __init__(self, detail: str = "This invitation has expired") -> None:
+        super().__init__(detail)

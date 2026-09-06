@@ -1,0 +1,165 @@
+"""Sources repository.
+
+A deep module over the ``data_sources`` aggregate. It hides the document-count
+fan-out across the four per-type embedding tables, the project-association
+lookup, and the delete cascade behind a small interface, so the /sources
+handlers stop repeating those queries and constructing ``SourceResponse`` by
+hand.
+
+Like the users repository, methods ``flush`` but never ``commit`` -- the caller
+owns the unit of work -- and audit logging stays in the API adapter.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from uuid import UUID
+
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.schema import (
+    CodeEmbedding,
+    CustomEmbedding,
+    DataSource,
+    ProjectSource,
+    SlackEmbedding,
+    SourceType,
+    WikiEmbedding,
+)
+from app.repositories.errors import SourceNotFoundError
+
+# The four per-type embedding tables share an identical schema; a source's
+# documents may live in any of them.
+_EMBEDDING_TABLES = [SlackEmbedding, CodeEmbedding, WikiEmbedding, CustomEmbedding]
+
+
+@dataclass(frozen=True)
+class SourceWithDetails:
+    """A source plus the derived fields the sources table shows."""
+
+    source: DataSource
+    document_count: int
+    project_ids: list[str] = field(default_factory=list)
+
+
+class SourcesRepository:
+    def __init__(self, db: AsyncSession) -> None:
+        self._db = db
+
+    # --- derived counts ----------------------------------------------------
+
+    async def document_count(self, source_id: UUID) -> int:
+        """Documents for one source, summed across every embedding table."""
+        total = 0
+        for tbl in _EMBEDDING_TABLES:
+            result = await self._db.execute(
+                select(func.count(tbl.id)).where(tbl.source_id == source_id)
+            )
+            total += result.scalar() or 0
+        return total
+
+    async def total_documents(self) -> int:
+        """Every document across every source and embedding table."""
+        total = 0
+        for tbl in _EMBEDDING_TABLES:
+            result = await self._db.execute(select(func.count(tbl.id)))
+            total += result.scalar() or 0
+        return total
+
+    async def project_ids(self, source_id: UUID) -> list[str]:
+        result = await self._db.execute(
+            select(ProjectSource.project_id).where(
+                ProjectSource.source_id == source_id
+            )
+        )
+        return [str(r) for r in result.scalars().all()]
+
+    # --- reads -------------------------------------------------------------
+
+    async def list_all(self) -> list[DataSource]:
+        result = await self._db.execute(select(DataSource))
+        return list(result.scalars().all())
+
+    async def get(self, source_id: UUID) -> DataSource | None:
+        result = await self._db.execute(
+            select(DataSource).where(DataSource.id == source_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def _details_for(self, source: DataSource) -> SourceWithDetails:
+        return SourceWithDetails(
+            source=source,
+            document_count=await self.document_count(source.id),
+            project_ids=await self.project_ids(source.id),
+        )
+
+    async def list_with_details(self) -> list[SourceWithDetails]:
+        return [await self._details_for(s) for s in await self.list_all()]
+
+    async def list_for_project(self, project_id: UUID) -> list[SourceWithDetails]:
+        result = await self._db.execute(
+            select(DataSource)
+            .join(ProjectSource, ProjectSource.source_id == DataSource.id)
+            .where(ProjectSource.project_id == project_id)
+        )
+        return [await self._details_for(s) for s in result.scalars().all()]
+
+    async def get_with_details(self, source_id: UUID) -> SourceWithDetails:
+        source = await self.get(source_id)
+        if source is None:
+            raise SourceNotFoundError()
+        return await self._details_for(source)
+
+    # --- mutations ---------------------------------------------------------
+
+    async def create(
+        self,
+        *,
+        name: str,
+        type: SourceType,
+        config: dict | None = None,
+        sync_schedule: str | None = None,
+    ) -> DataSource:
+        source = DataSource(
+            name=name, type=type, config=config or {}, sync_schedule=sync_schedule
+        )
+        self._db.add(source)
+        await self._db.flush()
+        await self._db.refresh(source)
+        return source
+
+    async def update(
+        self,
+        source_id: UUID,
+        *,
+        name: str | None = None,
+        config: dict | None = None,
+        sync_schedule: str | None = None,
+    ) -> DataSource:
+        source = await self.get(source_id)
+        if source is None:
+            raise SourceNotFoundError()
+        if name is not None:
+            source.name = name
+        if config is not None:
+            source.config = config
+        if sync_schedule is not None:
+            source.sync_schedule = sync_schedule
+        await self._db.flush()
+        await self._db.refresh(source)
+        return source
+
+    async def delete(self, source_id: UUID) -> DataSource:
+        """Delete a source and the rows that reference it (associations + docs)."""
+        source = await self.get(source_id)
+        if source is None:
+            raise SourceNotFoundError()
+        await self._db.execute(
+            delete(ProjectSource).where(ProjectSource.source_id == source_id)
+        )
+        for tbl in _EMBEDDING_TABLES:
+            await self._db.execute(delete(tbl).where(tbl.source_id == source_id))
+        await self._db.delete(source)
+        await self._db.flush()
+        return source
