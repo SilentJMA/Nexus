@@ -105,6 +105,10 @@ class AnswerCacheConfig(BaseModel):
     max_entries_per_scope: int = 32
 
 
+class IngestionConfig(BaseModel):
+    enable_ocr: bool = False
+
+
 class SearchConfig(BaseModel):
     rrf_k: int = 60
     retriever_weights: dict[str, float] = Field(default_factory=lambda: {
@@ -141,6 +145,7 @@ class Settings(BaseSettings):
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
     search: SearchConfig = Field(default_factory=SearchConfig)
+    ingestion: IngestionConfig = Field(default_factory=IngestionConfig)
 
     model_config = {"env_prefix": "CK_"}
 

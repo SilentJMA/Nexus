@@ -16,14 +16,30 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import get_current_user
+from app.config import load_settings
 from app.connectors.custom import CHUNK_OVERLAP, CHUNK_SIZE, _chunk_text
+from app.ingest.document_parser import DocumentParser
 from app.models.schema import CustomEmbedding, DataSource, SourceType, SyncStatus, User
 
 router = APIRouter(prefix="/api")
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent.parent / "uploads"
-ALLOWED_EXTENSIONS = {".md", ".txt", ".pdf", ".csv", ".json", ".html", ".rst"}
+ALLOWED_EXTENSIONS = {
+    ".md", ".txt", ".pdf", ".csv", ".json", ".html", ".rst",
+    ".docx", ".pptx", ".xlsx",
+    ".jpg", ".jpeg", ".png", ".tiff", ".bmp", ".webp",
+}
 MAX_UPLOAD_SIZE = 50 * 1024 * 1024  # 50 MB
+
+_parser: DocumentParser | None = None
+
+
+def _get_parser() -> DocumentParser:
+    global _parser
+    if _parser is None:
+        settings = load_settings()
+        _parser = DocumentParser(enable_ocr=settings.ingestion.enable_ocr)
+    return _parser
 
 
 class UploadedFileResponse(BaseModel):
@@ -44,19 +60,9 @@ def _ensure_upload_dir() -> Path:
 
 
 def _extract_text(file_path: Path) -> str:
-    ext = file_path.suffix.lower()
-    if ext == ".pdf":
-        import pdfplumber
-
-        pages = []
-        with pdfplumber.open(file_path) as pdf:
-            for page in pdf.pages:
-                text = page.extract_text()
-                if text:
-                    pages.append(text)
-        return "\n\n".join(pages)
-
-    return file_path.read_text(encoding="utf-8", errors="replace")
+    parser = _get_parser()
+    doc = parser.parse(file_path)
+    return doc.text
 
 
 @router.post("/uploads", status_code=status.HTTP_201_CREATED)
