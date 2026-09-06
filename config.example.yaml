@@ -56,7 +56,10 @@ openai:
 #   api_key: ${OPENROUTER_API_KEY}
 
 ollama:
-  base_url: http://localhost:11434
+  base_url: http://host.docker.internal:11434   # use host.docker.internal in Docker; localhost for local dev
+
+# lmstudio:
+#   base_url: http://host.docker.internal:1234/v1
 
 # ---------------------------------------------------------------------------
 # Authentication (Settings → Authentication)

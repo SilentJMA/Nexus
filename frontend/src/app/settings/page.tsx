@@ -61,7 +61,7 @@ const PROVIDER_META: Record<
   ollama: {
     label: "Ollama (local)",
     needsKey: false,
-    defaultUrl: "http://localhost:11434",
+    defaultUrl: "http://host.docker.internal:11434",
     keyPlaceholder: "not required",
     models: {
       embed: ["nomic-embed-text", "mxbai-embed-large"],
@@ -73,7 +73,7 @@ const PROVIDER_META: Record<
   lmstudio: {
     label: "LM Studio (local)",
     needsKey: false,
-    defaultUrl: "http://localhost:1234/v1",
+    defaultUrl: "http://host.docker.internal:1234/v1",
     keyPlaceholder: "not required",
     models: {},
   },
@@ -598,6 +598,11 @@ export default function SettingsPage() {
                                   value={pf.base_url}
                                   onChange={(e) => update("providers", { [cap.id]: { ...pf, base_url: e.target.value } } as Partial<SettingsForm["providers"]>)}
                                 />
+                                {meta && !meta.needsKey && (
+                                  <p className="mt-1 text-2xs text-muted-foreground">
+                                    Docker: use <code className="font-mono text-2xs">host.docker.internal</code> instead of <code className="font-mono text-2xs">localhost</code> to reach the host machine.
+                                  </p>
+                                )}
                               </Labeled>
                             </div>
                             <p className={`mt-2 text-2xs ${embedWarning ? "text-destructive" : "text-muted-foreground"}`}>

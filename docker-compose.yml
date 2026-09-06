@@ -35,6 +35,8 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     environment:
@@ -52,7 +54,7 @@ services:
     volumes:
       # config.yaml is created from config.example.yaml by setup.sh before the
       # first `up`; it holds provider routing and search tuning, not secrets.
-      - ./config.yaml:/app/config.yaml:ro
+      - ./config.yaml:/app/config.yaml
       # Persist user-uploaded custom-source files across restarts.
       - backend_uploads:/app/uploads
     healthcheck:
