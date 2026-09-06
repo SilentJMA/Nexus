@@ -31,6 +31,7 @@ from app.repositories.invitations import (
     NewInvite,
     invitation_is_valid,
 )
+from app import notifications as notify
 from app.repositories.analytics import AnalyticsRepository
 from app.repositories.conversations import ConversationsRepository
 from app.repositories.projects import ProjectsRepository, ProjectWithCounts
@@ -595,20 +596,8 @@ async def update_me(
 # Notifications (derived from source health + audit log)
 # ---------------------------------------------------------------------------
 
-DEFAULT_NOTIFICATION_PREFS: dict[str, bool] = {
-    "sync_failures": True,
-    "stale_sources": True,
-    "new_sources": False,
-    "rate_limits": True,
-    "weekly_report": True,
-}
-
-STALE_AFTER_HOURS = 24
-
-
 def _notification_prefs(user: User) -> dict[str, bool]:
-    prefs = (user.preferences or {}).get("notifications") or {}
-    return {**DEFAULT_NOTIFICATION_PREFS, **{k: bool(v) for k, v in prefs.items()}}
+    return notify.prefs_for(user.preferences)
 
 
 @router.get("/notifications")
@@ -616,51 +605,14 @@ async def list_notifications(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timezone
 
     db: AsyncSession = request.state.db
-    prefs = _notification_prefs(user)
     now = datetime.now(timezone.utc)
     read_at_raw = (user.preferences or {}).get("notifications_read_at")
     read_at = datetime.fromisoformat(read_at_raw) if read_at_raw else None
 
-    items: list[dict[str, Any]] = []
-
     sources = (await db.execute(select(DataSource))).scalars().all()
-    for s in sources:
-        ts = s.last_sync_at or now
-        if s.sync_status == SyncStatus.error and prefs["sync_failures"]:
-            items.append({
-                "id": f"sync-error-{s.id}",
-                "kind": "error",
-                "title": f"Sync failed: {s.name}",
-                "description": (s.last_error or "The last sync attempt returned an error.")[:160],
-                "created_at": ts,
-                "href": "/sources",
-            })
-        elif (
-            prefs["stale_sources"]
-            and s.sync_schedule
-            and s.last_sync_at
-            and now - s.last_sync_at > timedelta(hours=STALE_AFTER_HOURS)
-        ):
-            items.append({
-                "id": f"stale-{s.id}",
-                "kind": "warning",
-                "title": f"{s.name} hasn't synced recently",
-                "description": f"Last successful sync was {int((now - s.last_sync_at).total_seconds() // 3600)}h ago.",
-                "created_at": ts,
-                "href": "/sources",
-            })
-        elif s.last_sync_at and now - s.last_sync_at < timedelta(days=7) and s.sync_status == SyncStatus.idle:
-            items.append({
-                "id": f"sync-ok-{s.id}-{int(s.last_sync_at.timestamp())}",
-                "kind": "success",
-                "title": f"Sync completed: {s.name}",
-                "description": f"{s.name} is up to date.",
-                "created_at": s.last_sync_at,
-                "href": "/sources",
-            })
     audit_rows = (
         await db.execute(
             select(AuditLog)
@@ -669,26 +621,15 @@ async def list_notifications(
             .limit(10)
         )
     ).scalars().all()
-    for a in audit_rows:
-        if a.action == "create_source" and not prefs["new_sources"]:
-            continue
-        items.append({
-            "id": f"audit-{a.id}",
-            "kind": "info",
-            "title": a.action.replace("_", " ").capitalize(),
-            "description": (a.details or {}).get("name") or a.resource,
-            "created_at": a.created_at or now,
-            "href": "/sources" if a.action == "create_source" else "/profile?tab=activity",
-        })
 
-    items.sort(key=lambda x: x["created_at"], reverse=True)
-    items = items[:20]
-    for it in items:
-        created = it["created_at"]
-        it["read"] = bool(read_at and created <= read_at)
-        it["created_at"] = created.isoformat()
-
-    return {"items": items, "unread": sum(1 for it in items if not it["read"])}
+    items, unread = notify.derive(
+        sources=list(sources),
+        audit_rows=list(audit_rows),
+        prefs=_notification_prefs(user),
+        read_at=read_at,
+        now=now,
+    )
+    return {"items": items, "unread": unread}
 
 
 @router.post("/notifications/read", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
