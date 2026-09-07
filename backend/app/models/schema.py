@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import enum
+import os
 import uuid
 from datetime import datetime
 
@@ -150,7 +151,7 @@ def _embedding_table(tablename: str) -> type:
         id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
         source_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("data_sources.id"), nullable=False)
         source_ref: Mapped[str] = mapped_column(Text, nullable=False)
-        embedding: Mapped[list[float]] = mapped_column(Vector(1536))
+        embedding: Mapped[list[float]] = mapped_column(Vector(int(os.environ.get("EMBEDDING_DIM", "1536"))))
         content: Mapped[str] = mapped_column(Text, nullable=False)
         raw_summary: Mapped[str] = mapped_column(Text, default="")
         metadata_: Mapped[dict] = mapped_column("metadata", JSONB, default=dict)
