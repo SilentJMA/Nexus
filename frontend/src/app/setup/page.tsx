@@ -15,6 +15,7 @@ export default function SetupPage() {
   const [loading, setLoading] = useState(false);
   const [canCreateAdmin, setCanCreateAdmin] = useState(false);
   const [generatedKey, setGeneratedKey] = useState("");
+  const [copied, setCopied] = useState(false);
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
@@ -153,17 +154,46 @@ export default function SetupPage() {
             </label>
             <div
               style={{
-                padding: "10px 12px", fontSize: 13, fontFamily: "monospace",
-                background: "var(--bg-subtle, #f1f5f9)", borderRadius: 8,
-                border: "1px solid var(--border-color, #e2e8f0)",
-                wordBreak: "break-all", lineHeight: 1.6,
+                display: "flex", alignItems: "stretch", gap: 0,
+                borderRadius: 8, border: "1px solid var(--border-color, #e2e8f0)",
+                overflow: "hidden",
               }}
             >
-              {generatedKey}
+              <div
+                style={{
+                  flex: 1, padding: "10px 12px", fontSize: 13, fontFamily: "monospace",
+                  background: "var(--bg-subtle, #f1f5f9)",
+                  wordBreak: "break-all", lineHeight: 1.6,
+                }}
+              >
+                {generatedKey}
+              </div>
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(generatedKey);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2000);
+                }}
+                style={{
+                  padding: "8px 14px", fontSize: 12, fontWeight: 600,
+                  background: copied ? "#059669" : "#4F46E5", color: "#fff",
+                  border: "none", cursor: "pointer", whiteSpace: "nowrap",
+                }}
+              >
+                {copied ? "Copied!" : "Copy"}
+              </button>
             </div>
-            <p style={{ fontSize: 12, color: "#dc2626", marginTop: 8, marginBottom: 0, fontWeight: 500 }}>
-              Save this key now — it will not be shown again.
-            </p>
+            <div
+              style={{
+                marginTop: 12, padding: "10px 14px",
+                background: "#fef2f2", borderRadius: 8,
+                border: "1px solid #fecaca",
+                fontSize: 12, color: "#991b1b", lineHeight: 1.5,
+              }}
+            >
+              <strong>Save this key now.</strong> Store it in a password manager or a safe place.
+              This is the only time it will be displayed — you cannot retrieve it later.
+            </div>
             <button onClick={() => router.push("/")} style={btnStyle(false)}>
               Continue to Dashboard
             </button>

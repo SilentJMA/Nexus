@@ -63,13 +63,7 @@ cd DieKG/cerebras-knowledge
 ./setup.sh               # build, start, migrate, bootstrap admin
 ```
 
-On first boot, the backend creates a default **admin user** and **API key**, printing the key to the container logs:
-
-```bash
-docker compose logs backend | grep "API key"
-```
-
-Open `http://localhost:3000` — you'll be redirected to the **setup page** where you paste the API key from the logs. Once validated, you're in.
+Open `http://localhost:3000` — you'll be redirected to the **setup page**. Click **Create Admin Account** to generate your admin user and API key. The key is displayed on screen — **copy and save it somewhere safe**, it will not be shown again.
 
 `setup.sh` creates `.env` and `config.yaml` from the templates, auto-generates
 `SESSION_SECRET` and `ENCRYPTION_KEY`, builds the images, starts everything, and

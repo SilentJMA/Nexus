@@ -156,8 +156,8 @@ cat <<EOF
     API docs  ->  http://localhost:${BACKEND_PORT}/docs
 
   First run?
-    1. Find your admin API key in the logs:  docker compose logs backend | grep "API key"
-    2. Open http://localhost:${FRONTEND_PORT} — the setup page will ask for that key.
+    1. Open http://localhost:${FRONTEND_PORT} and click "Create Admin Account".
+    2. Copy and save the API key shown on screen — it will not be shown again.
     3. Configure LLM providers in config.yaml, then: docker compose restart backend
 
   Other commands:
