@@ -389,56 +389,58 @@ async def query(
 
         yield _sse_event("status", {"stage": "planning"})
 
-        tools = body.tools
-        yield _sse_event("status", {"stage": "searching", "tools": tools or []})
-
-        search_filters = None
-        if body.filters:
-            from datetime import datetime as _dt
-            from app.search.pipeline import SearchFilters
-            search_filters = SearchFilters(
-                source_types=body.filters.source_types,
-                source_ids=body.filters.source_ids,
-                date_after=_dt.fromisoformat(body.filters.date_after) if body.filters.date_after else None,
-                date_before=_dt.fromisoformat(body.filters.date_before) if body.filters.date_before else None,
-                metadata_filters=body.filters.metadata,
-            )
-
-        results = await pipeline.search(
-            query=body.query,
-            project_ids=body.project_ids,
-            tools=tools,
-            filters=search_filters,
-        )
-
-        evidence = [
-            {
-                "content": r.content,
-                "source_url": r.source_url,
-                "source_type": r.source_type,
-                "source_name": r.source_name,
-                "score": r.score,
-            }
-            for r in results[: body.max_results]
-        ]
-        yield _sse_event("evidence", {"items": evidence})
-
-        try:
-            await _record_audit(
-                db, user.id, "query", f"conversations/{conversation_id}",
-                {"query": body.query, "project_ids": body.project_ids, "results": len(evidence)},
-            )
-            await db.commit()
-        except Exception:
-            logger.exception("Failed to record query audit entry")
-
-        yield _sse_event("status", {"stage": "synthesizing"})
-
         answer_parts: list[str] = []
         t_synth = time.perf_counter()
         t_first: float | None = None
         evidence_chars = 0
+        evidence: list[dict[str, Any]] = []
+
         try:
+            tools = body.tools
+            yield _sse_event("status", {"stage": "searching", "tools": tools or []})
+
+            search_filters = None
+            if body.filters:
+                from datetime import datetime as _dt
+                from app.search.pipeline import SearchFilters
+                search_filters = SearchFilters(
+                    source_types=body.filters.source_types,
+                    source_ids=body.filters.source_ids,
+                    date_after=_dt.fromisoformat(body.filters.date_after) if body.filters.date_after else None,
+                    date_before=_dt.fromisoformat(body.filters.date_before) if body.filters.date_before else None,
+                    metadata_filters=body.filters.metadata,
+                )
+
+            results = await pipeline.search(
+                query=body.query,
+                project_ids=body.project_ids,
+                tools=tools,
+                filters=search_filters,
+            )
+
+            evidence = [
+                {
+                    "content": r.content,
+                    "source_url": r.source_url,
+                    "source_type": r.source_type,
+                    "source_name": r.source_name,
+                    "score": r.score,
+                }
+                for r in results[: body.max_results]
+            ]
+            yield _sse_event("evidence", {"items": evidence})
+
+            try:
+                await _record_audit(
+                    db, user.id, "query", f"conversations/{conversation_id}",
+                    {"query": body.query, "project_ids": body.project_ids, "results": len(evidence)},
+                )
+                await db.commit()
+            except Exception:
+                logger.exception("Failed to record query audit entry")
+
+            yield _sse_event("status", {"stage": "synthesizing"})
+
             synthesizer = request.app.state.provider_registry.get_synthesize_provider()
             search_cfg = request.app.state.settings.search
 
@@ -447,8 +449,6 @@ async def query(
                 messages.append({"role": m.role, "content": m.content})
 
             if evidence:
-                # The LLM sees a size-capped view of the evidence; the UI and stored
-                # citations keep the full content.
                 numbered = _shape_evidence(
                     evidence,
                     per_item=search_cfg.synthesis_max_chars_per_item,
@@ -520,8 +520,10 @@ def _classify_query_error(exc: Exception) -> dict[str, Any]:
         return {"code": "provider_auth", "message": detail}
     if any(k in msg for k in ("rate limit", "429", "too many requests")):
         return {"code": "provider_rate_limit", "message": detail}
-    if any(k in msg for k in ("model not found", "does not exist", "model_not_found")):
+    if any(k in msg for k in ("model not found", "does not exist", "model_not_found", "no models loaded", "model is not loaded")):
         return {"code": "provider_model", "message": detail}
+    if any(k in msg for k in ("400 bad request", "422 unprocessable", "invalid request")):
+        return {"code": "provider_connection", "message": detail}
     if "no provider configured" in msg or "no synthesize provider" in msg or "no embed" in msg:
         return {"code": "no_provider", "message": detail}
     return {"code": "unknown", "message": detail}
