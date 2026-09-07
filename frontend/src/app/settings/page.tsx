@@ -317,8 +317,8 @@ export default function SettingsPage() {
     if (form.search.rrf_k < 1) errors.push(t("st.val.rrfk"));
     if (form.search.rerank_top_n < 1) errors.push(t("st.val.rerankTopN"));
     if (form.providers.embed.provider === "anthropic") errors.push(t("st.val.anthropicEmbed"));
-    (Object.keys(form.providers) as Capability[]).forEach((c) => {
-      if (!form.providers[c].model.trim()) { const cc = CAPABILITIES.find((x) => x.id === c); errors.push(t("st.val.needsModel", { label: cc ? t(cc.labelKey) : c })); }
+    (["embed", "distill", "rerank", "synthesize"] as Capability[]).forEach((c) => {
+      if (!form.providers[c].model?.trim()) { const cc = CAPABILITIES.find((x) => x.id === c); errors.push(t("st.val.needsModel", { label: cc ? t(cc.labelKey) : c })); }
     });
     if (form.app.url && !/^https?:\/\//.test(form.app.url)) errors.push(t("st.val.instanceUrl"));
     return errors;

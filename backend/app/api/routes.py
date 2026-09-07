@@ -1255,7 +1255,16 @@ _EMBEDDING_TABLES = ["slack_embeddings", "code_embeddings", "wiki_embeddings", "
 async def _resize_embedding_columns(engine: Any, new_dim: int) -> None:
     """ALTER the vector columns to a new dimension, clearing incompatible rows and rebuilding indexes."""
     from sqlalchemy import text as sql_text
+    view_sql = (
+        "CREATE VIEW embeddings_unified AS "
+        + " UNION ALL ".join(
+            f"SELECT id, source_id, source_ref, embedding, content, raw_summary, metadata, "
+            f"created_at, updated_at, '{t.split('_')[0]}' AS source_type FROM {t}"
+            for t in _EMBEDDING_TABLES
+        )
+    )
     async with engine.begin() as conn:
+        await conn.execute(sql_text("DROP VIEW IF EXISTS embeddings_unified"))
         for table in _EMBEDDING_TABLES:
             await conn.execute(sql_text(f"DROP INDEX IF EXISTS ix_{table}_embedding_hnsw"))
             await conn.execute(sql_text(f"DELETE FROM {table}"))
@@ -1264,6 +1273,7 @@ async def _resize_embedding_columns(engine: Any, new_dim: int) -> None:
                 f"CREATE INDEX ix_{table}_embedding_hnsw ON {table} "
                 f"USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)"
             ))
+        await conn.execute(sql_text(view_sql))
     logger.info("Resized embedding columns to %d dimensions", new_dim)
 
 

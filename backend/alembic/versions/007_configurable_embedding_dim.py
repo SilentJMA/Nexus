@@ -29,8 +29,21 @@ def _get_dim() -> int:
         return 1536
 
 
+_VIEW_SQL = """
+CREATE VIEW embeddings_unified AS
+SELECT id, source_id, source_ref, embedding, content, raw_summary, metadata, created_at, updated_at, 'slack' AS source_type FROM slack_embeddings
+UNION ALL
+SELECT id, source_id, source_ref, embedding, content, raw_summary, metadata, created_at, updated_at, 'code' AS source_type FROM code_embeddings
+UNION ALL
+SELECT id, source_id, source_ref, embedding, content, raw_summary, metadata, created_at, updated_at, 'wiki' AS source_type FROM wiki_embeddings
+UNION ALL
+SELECT id, source_id, source_ref, embedding, content, raw_summary, metadata, created_at, updated_at, 'custom' AS source_type FROM custom_embeddings
+"""
+
+
 def upgrade() -> None:
     dim = _get_dim()
+    op.execute("DROP VIEW IF EXISTS embeddings_unified")
     for table in TABLES:
         op.execute(f"DROP INDEX IF EXISTS ix_{table}_embedding_hnsw")
         op.execute(f"DELETE FROM {table} WHERE array_length(embedding::real[], 1) IS DISTINCT FROM {dim}")
@@ -39,9 +52,11 @@ def upgrade() -> None:
             f"CREATE INDEX ix_{table}_embedding_hnsw ON {table} "
             f"USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)"
         )
+    op.execute(_VIEW_SQL)
 
 
 def downgrade() -> None:
+    op.execute("DROP VIEW IF EXISTS embeddings_unified")
     for table in TABLES:
         op.execute(f"DROP INDEX IF EXISTS ix_{table}_embedding_hnsw")
         op.execute(f"DELETE FROM {table}")
@@ -50,3 +65,4 @@ def downgrade() -> None:
             f"CREATE INDEX ix_{table}_embedding_hnsw ON {table} "
             f"USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)"
         )
+    op.execute(_VIEW_SQL)
