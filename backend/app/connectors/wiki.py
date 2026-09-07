@@ -63,6 +63,10 @@ class WikiConnector:
     # ------------------------------------------------------------------
 
     async def _fetch_confluence(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:
+        if not self._api_token:
+            logger.error("Confluence API token is not configured — skipping sync")
+            return
+
         headers = {
             "Authorization": f"Bearer {self._api_token}",
             "Accept": "application/json",
@@ -138,6 +142,10 @@ class WikiConnector:
     # ------------------------------------------------------------------
 
     async def _fetch_notion(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:
+        if not self._api_token:
+            logger.error("Notion API token is not configured — skipping sync")
+            return
+
         headers = {
             "Authorization": f"Bearer {self._api_token}",
             "Notion-Version": "2022-06-28",

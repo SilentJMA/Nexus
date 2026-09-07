@@ -14,7 +14,9 @@ RUN apt-get update && \
 
 COPY requirements.txt requirements-optional.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-RUN pip install --no-cache-dir -r requirements-optional.txt || \
+# Install optional deps but use core requirements as constraints so they
+# cannot upgrade starlette/fastapi/etc. to incompatible versions.
+RUN pip install --no-cache-dir -c requirements.txt -r requirements-optional.txt || \
     echo "[Dockerfile] Optional deps skipped — OCR, MCP, and crawl4ai features unavailable."
 
 COPY . .
