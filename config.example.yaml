@@ -44,9 +44,12 @@ providers:
   synthesize:
     provider: anthropic             # anthropic | openai | openrouter | ollama
     model: claude-sonnet-4-20250514 # or claude-sonnet-5, gpt-4o, etc.
+  embedding_dim: 1536               # must match the embed model's output dimension
+                                    # common values: 1536 (OpenAI), 768 (nomic/local), 384 (MiniLM)
+                                    # changing this clears all embeddings — sources must re-sync
 
 # --- Fully local example (LM Studio) ---
-# Uncomment below and set EMBEDDING_DIM=768 in .env to run without cloud APIs.
+# Uncomment below to run without cloud APIs. Set embedding_dim to match your model.
 # providers:
 #   embed:
 #     provider: lmstudio
@@ -64,6 +67,7 @@ providers:
 #     provider: lmstudio
 #     model: qwen2.5-7b-instruct
 #     base_url: http://host.docker.internal:1234/v1
+#   embedding_dim: 768
 
 # Provider-level credentials (applied to every capability using that provider)
 anthropic:

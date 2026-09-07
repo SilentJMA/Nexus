@@ -51,7 +51,6 @@ services:
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       SESSION_SECRET: ${SESSION_SECRET:-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
-      EMBEDDING_DIM: ${EMBEDDING_DIM:-1536}
     volumes:
       # config.yaml is created from config.example.yaml by setup.sh before the
       # first `up`; it holds provider routing and search tuning, not secrets.

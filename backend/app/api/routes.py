@@ -1249,6 +1249,24 @@ async def get_settings(
     return SettingsStore.view(request.app.state.settings, _notification_prefs(user))
 
 
+_EMBEDDING_TABLES = ["slack_embeddings", "code_embeddings", "wiki_embeddings", "custom_embeddings"]
+
+
+async def _resize_embedding_columns(engine: Any, new_dim: int) -> None:
+    """ALTER the vector columns to a new dimension, clearing incompatible rows and rebuilding indexes."""
+    from sqlalchemy import text as sql_text
+    async with engine.begin() as conn:
+        for table in _EMBEDDING_TABLES:
+            await conn.execute(sql_text(f"DROP INDEX IF EXISTS ix_{table}_embedding_hnsw"))
+            await conn.execute(sql_text(f"DELETE FROM {table}"))
+            await conn.execute(sql_text(f"ALTER TABLE {table} ALTER COLUMN embedding TYPE vector({new_dim})"))
+            await conn.execute(sql_text(
+                f"CREATE INDEX ix_{table}_embedding_hnsw ON {table} "
+                f"USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)"
+            ))
+    logger.info("Resized embedding columns to %d dimensions", new_dim)
+
+
 @router.put("/settings")
 async def update_settings(
     body: SettingsUpdateRequest,
@@ -1281,6 +1299,7 @@ async def update_settings(
     except FileNotFoundError:
         raise HTTPException(status_code=500, detail="Config file not found")
 
+    old_dim = request.app.state.settings.providers.embedding_dim
     new_settings = load_settings()
     request.app.state.settings = new_settings
 
@@ -1293,6 +1312,10 @@ async def update_settings(
             "app.search.pipeline", fromlist=["SearchPipeline"]
         ).SearchPipeline(db, new_registry, new_settings.search, session_factory=session_factory)
         await old_registry.close()
+
+    new_dim = new_settings.providers.embedding_dim
+    if new_dim != old_dim:
+        await _resize_embedding_columns(request.app.state.engine, new_dim)
 
     await _record_audit(
         request.state.db, user.id, "update_settings", "settings",

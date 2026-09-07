@@ -94,6 +94,7 @@ class SettingsStore:
                 "distill": _cap(settings.providers.distill),
                 "rerank": _cap(settings.providers.rerank),
                 "synthesize": _cap(settings.providers.synthesize),
+                "embedding_dim": settings.providers.embedding_dim,
             },
             search={
                 "rrf_k": settings.search.rrf_k,
@@ -165,6 +166,10 @@ class SettingsStore:
                             if field == "api_key" and cls.is_secret_placeholder(val):
                                 continue
                             existing[cap][field] = val
+            if "embedding_dim" in body.providers:
+                dim = int(body.providers["embedding_dim"])
+                if dim in (256, 384, 512, 768, 1024, 1536, 3072):
+                    existing["embedding_dim"] = dim
             raw["providers"] = existing
 
         if body.search:

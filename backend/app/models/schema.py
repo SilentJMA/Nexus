@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import enum
-import os
 import uuid
 from datetime import datetime
 
@@ -142,6 +141,19 @@ class DataSource(Base):
 # Embedding tables (one per source type, identical schema)
 # ---------------------------------------------------------------------------
 
+def _get_embedding_dim() -> int:
+    """Read embedding dimension from config.yaml (providers.embedding_dim) or EMBEDDING_DIM env var."""
+    import os
+    env_dim = os.environ.get("EMBEDDING_DIM")
+    if env_dim:
+        return int(env_dim)
+    try:
+        from app.config import load_settings
+        return load_settings().providers.embedding_dim
+    except Exception:
+        return 1536
+
+
 def _embedding_table(tablename: str) -> type:
     """Factory for per-source-type embedding tables with identical columns."""
 
@@ -151,7 +163,7 @@ def _embedding_table(tablename: str) -> type:
         id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
         source_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("data_sources.id"), nullable=False)
         source_ref: Mapped[str] = mapped_column(Text, nullable=False)
-        embedding: Mapped[list[float]] = mapped_column(Vector(int(os.environ.get("EMBEDDING_DIM", "1536"))))
+        embedding: Mapped[list[float]] = mapped_column(Vector(_get_embedding_dim()))
         content: Mapped[str] = mapped_column(Text, nullable=False)
         raw_summary: Mapped[str] = mapped_column(Text, default="")
         metadata_: Mapped[dict] = mapped_column("metadata", JSONB, default=dict)

@@ -113,7 +113,7 @@ interface ProviderForm { provider: string; model: string; api_key: string; base_
 interface SettingsForm {
   app: { name: string; url: string; default_project_id: string; query_log_retention_days: number; audit_log_retention_days: number };
   server: { host: string; port: number; log_level: string; cors_origins: string };
-  providers: Record<Capability, ProviderForm>;
+  providers: Record<Capability, ProviderForm> & { embedding_dim: number };
   search: {
     rrf_k: number; rerank_top_n: number; rerank_enabled: boolean; rerank_timeout_s: number;
     max_results_per_source: number; context_expansion_chunks: number;
@@ -163,7 +163,7 @@ function toForm(s: AppSettings): SettingsForm {
       log_level: g.log_level || "info",
       cors_origins: (g.cors_origins || []).join("\n"),
     },
-    providers: { embed: cap("embed"), distill: cap("distill"), rerank: cap("rerank"), synthesize: cap("synthesize") },
+    providers: { embed: cap("embed"), distill: cap("distill"), rerank: cap("rerank"), synthesize: cap("synthesize"), embedding_dim: Number(p.embedding_dim || 1536) },
     search: {
       rrf_k: Number(q.rrf_k ?? 60),
       rerank_top_n: Number(q.rerank_top_n ?? 10),
@@ -214,15 +214,15 @@ function sectionPayload(section: Section, f: SettingsForm): Record<string, any> 
       return { app: f.app };
     case "server":
       return { server: { ...f.server, cors_origins: f.server.cors_origins.split(/[\n,]/).map((x) => x.trim()).filter(Boolean) } };
-    case "providers":
-      return {
-        providers: Object.fromEntries(
-          (Object.keys(f.providers) as Capability[]).map((c) => [
-            c,
-            { provider: f.providers[c].provider, model: f.providers[c].model, base_url: f.providers[c].base_url, api_key: f.providers[c].api_key },
-          ]),
-        ),
-      };
+    case "providers": {
+      const caps = Object.fromEntries(
+        (["embed", "distill", "rerank", "synthesize"] as Capability[]).map((c) => [
+          c,
+          { provider: f.providers[c].provider, model: f.providers[c].model, base_url: f.providers[c].base_url, api_key: f.providers[c].api_key },
+        ]),
+      );
+      return { providers: { ...caps, embedding_dim: f.providers.embedding_dim } };
+    }
     case "search":
       return { search: f.search };
     case "auth": {
@@ -604,6 +604,22 @@ export default function SettingsPage() {
                                   </p>
                                 )}
                               </Labeled>
+                              {cap.id === "embed" && (
+                                <Labeled label="Vector Dimensions">
+                                  <select
+                                    className="form-input"
+                                    value={form.providers.embedding_dim}
+                                    onChange={(e) => update("providers", { embedding_dim: Number(e.target.value) } as any)}
+                                  >
+                                    {[256, 384, 512, 768, 1024, 1536, 3072].map((d) => (
+                                      <option key={d} value={d}>{d}{d === 1536 ? " (OpenAI default)" : d === 768 ? " (local models)" : ""}</option>
+                                    ))}
+                                  </select>
+                                  <p className="mt-1 text-2xs text-muted-foreground">
+                                    Must match the embedding model&apos;s output size. Changing this clears all existing embeddings and requires re-syncing sources.
+                                  </p>
+                                </Labeled>
+                              )}
                             </div>
                             <p className={`mt-2 text-2xs ${embedWarning ? "text-destructive" : "text-muted-foreground"}`}>
                               {embedWarning ? t("st.prov.embedWarning") : t(cap.hintKey)}

@@ -44,6 +44,7 @@ class ProvidersConfig(BaseModel):
     distill: ProviderModelConfig = Field(default_factory=ProviderModelConfig)
     rerank: ProviderModelConfig = Field(default_factory=ProviderModelConfig)
     synthesize: ProviderModelConfig = Field(default_factory=ProviderModelConfig)
+    embedding_dim: int = 1536
 
 
 class AuthConfig(BaseModel):
