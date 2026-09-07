@@ -21,17 +21,22 @@ class OpenAIProvider:
         self.model = model
         self.api_key = api_key
         self.base_url = base_url or "https://api.openai.com/v1"
+        headers: dict[str, str] = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
         self._client = httpx.AsyncClient(
             base_url=self.base_url,
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-            },
+            headers=headers,
             timeout=httpx.Timeout(60.0, connect=10.0),
         )
 
     async def embed(self, texts: list[str], **kwargs: Any) -> list[list[float]]:
         """Generate embeddings via the OpenAI embeddings endpoint."""
+        if not self.api_key and "localhost" not in self.base_url and "host.docker.internal" not in self.base_url:
+            raise RuntimeError(
+                f"No API key configured for {self.provider_name} embed provider. "
+                "Set the key in Settings → LLM Providers."
+            )
         payload: dict[str, Any] = {
             "model": kwargs.get("model", self.model),
             "input": texts,
@@ -47,6 +52,11 @@ class OpenAIProvider:
 
     async def complete(self, messages: list[dict[str, Any]], **kwargs: Any) -> AsyncIterator[str]:
         """Stream a chat completion from the OpenAI API."""
+        if not self.api_key and "localhost" not in self.base_url and "host.docker.internal" not in self.base_url:
+            raise RuntimeError(
+                f"No API key configured for {self.provider_name}. "
+                "Set the key in Settings → LLM Providers."
+            )
         model = kwargs.get("model", self.model)
         payload: dict[str, Any] = {
             "model": model,

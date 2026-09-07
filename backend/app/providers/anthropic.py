@@ -15,13 +15,15 @@ class AnthropicProvider:
         self.model = model
         self.api_key = api_key
         self.base_url = base_url or "https://api.anthropic.com"
+        headers: dict[str, str] = {
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        }
+        if self.api_key:
+            headers["x-api-key"] = self.api_key
         self._client = httpx.AsyncClient(
             base_url=self.base_url,
-            headers={
-                "x-api-key": self.api_key,
-                "anthropic-version": "2023-06-01",
-                "content-type": "application/json",
-            },
+            headers=headers,
             timeout=httpx.Timeout(60.0, connect=10.0),
         )
 
@@ -38,6 +40,11 @@ class AnthropicProvider:
 
     async def complete(self, messages: list[dict[str, Any]], **kwargs: Any) -> AsyncIterator[str]:
         """Stream a completion from the Anthropic Messages API."""
+        if not self.api_key:
+            raise RuntimeError(
+                "No API key configured for Anthropic. "
+                "Set ANTHROPIC_API_KEY or configure it in Settings → LLM Providers."
+            )
         system_parts: list[str] = []
         api_messages: list[dict[str, Any]] = []
         for msg in messages:
