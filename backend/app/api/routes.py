@@ -483,7 +483,7 @@ async def query(
                 except Exception:
                     logger.debug("answer cache store failed", exc_info=True)
         except Exception as exc:
-            yield _sse_event("error", {"message": str(exc)})
+            yield _sse_event("error", _classify_query_error(exc))
         finally:
             t_done = time.perf_counter()
             logger.info(
@@ -505,6 +505,26 @@ async def query(
 
 def _sse_event(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+def _classify_query_error(exc: Exception) -> dict[str, Any]:
+    msg = str(exc).lower()
+    detail = str(exc)
+    if isinstance(exc, (ConnectionError, OSError)) or any(
+        k in msg for k in ("connection refused", "connection attempt", "connect call failed", "no route to host", "name or service not known")
+    ):
+        return {"code": "provider_connection", "message": detail}
+    if "timeout" in msg or "timed out" in msg:
+        return {"code": "provider_timeout", "message": detail}
+    if any(k in msg for k in ("401", "unauthorized", "invalid api key", "authentication")):
+        return {"code": "provider_auth", "message": detail}
+    if any(k in msg for k in ("rate limit", "429", "too many requests")):
+        return {"code": "provider_rate_limit", "message": detail}
+    if any(k in msg for k in ("model not found", "does not exist", "model_not_found")):
+        return {"code": "provider_model", "message": detail}
+    if "no provider configured" in msg or "no synthesize provider" in msg or "no embed" in msg:
+        return {"code": "no_provider", "message": detail}
+    return {"code": "unknown", "message": detail}
 
 
 def _clip(text_: str, limit: int) -> str:

@@ -24,6 +24,7 @@ interface ChatMessage {
   content: string;
   citations: Citation[];
   error?: string | null;
+  errorCode?: string | null;
   status?: string;
 }
 
@@ -46,7 +47,7 @@ function parseSSE(
     onToken: (text: string) => void;
     onEvidence: (citations: Citation[]) => void;
     onStatus: (stage: string) => void;
-    onError: (message: string) => void;
+    onError: (message: string, code?: string) => void;
   },
 ) {
   return (async () => {
@@ -83,7 +84,7 @@ function parseSSE(
           } else if (currentEvent === "status" && parsed.stage) {
             handlers.onStatus(parsed.stage);
           } else if (currentEvent === "error" && parsed.message) {
-            handlers.onError(parsed.message);
+            handlers.onError(parsed.message, parsed.code);
           }
         } catch {
           // skip malformed
@@ -134,6 +135,43 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+const ERROR_ICONS: Record<string, string> = {
+  provider_connection: "🔌",
+  provider_timeout: "⏱",
+  provider_auth: "🔑",
+  provider_rate_limit: "🚦",
+  provider_model: "🤖",
+  no_provider: "⚙️",
+  network: "📡",
+};
+
+function QueryError({ code, detail, onRetry }: { code?: string | null; detail: string; onRetry: () => void }) {
+  const { t } = useI18n();
+  const errorCode = code || "unknown";
+  const titleKey = `query.error.${errorCode}`;
+  const hintKey = `query.error.${errorCode}.hint`;
+  const title = t(titleKey) !== titleKey ? t(titleKey) : t("query.somethingWrong");
+  const hint = t(hintKey) !== hintKey ? t(hintKey) : null;
+  const icon = ERROR_ICONS[errorCode] || "⚠️";
+
+  return (
+    <div className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+      <p className="font-medium">{icon} {title}</p>
+      {hint && <p className="mt-1.5 text-2sm opacity-80">{hint}</p>}
+      <details className="mt-2">
+        <summary className="cursor-pointer text-2sm opacity-60 hover:opacity-80">{t("query.somethingWrong")}</summary>
+        <pre className="mt-1 whitespace-pre-wrap break-all text-2xs font-mono opacity-60">{detail}</pre>
+      </details>
+      <button
+        onClick={onRetry}
+        className="mt-2 text-2sm font-medium underline"
+      >
+        {t("query.tryAgain")}
+      </button>
+    </div>
+  );
+}
+
 function MessageBubble({
   message,
   isStreaming,
@@ -164,16 +202,11 @@ function MessageBubble({
         </div>
         <div className="min-w-0 flex-1 space-y-2">
           {message.error ? (
-            <div className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-              <p className="font-medium">{t("query.somethingWrong")}</p>
-              <p className="mt-1 text-2sm opacity-90">{message.error}</p>
-              <button
-                onClick={() => onFollowUp("__retry__")}
-                className="mt-2 text-2sm font-medium underline"
-              >
-                {t("query.tryAgain")}
-              </button>
-            </div>
+            <QueryError
+              code={message.errorCode}
+              detail={message.error}
+              onRetry={() => onFollowUp("__retry__")}
+            />
           ) : message.content ? (
             <div className="group rounded-2xl rounded-bl-md border border-border bg-card px-4 py-3 text-card-foreground shadow-sm">
               <MarkdownMessage content={message.content} citations={message.citations} />
@@ -318,10 +351,17 @@ function QueryContent() {
             setSelectedCitations(citations);
           },
           onStatus: (stage) => patch((m) => ({ ...m, status: stage })),
-          onError: (message) => patch((m) => ({ ...m, error: message })),
+          onError: (message, code) => patch((m) => ({ ...m, error: message, errorCode: code })),
         });
       } catch (err) {
-        patch((m) => ({ ...m, error: err instanceof Error ? err.message : t("query.failedAnswer") }));
+        const msg = err instanceof Error ? err.message.toLowerCase() : "";
+        const isNetwork = err instanceof TypeError || msg.includes("network") || msg.includes("failed to fetch") || msg.includes("load failed");
+        const errorCode = isNetwork ? "network" : msg.includes("query failed: 4") ? "provider_auth" : "unknown";
+        patch((m) => ({
+          ...m,
+          error: err instanceof Error ? err.message : t("query.failedAnswer"),
+          errorCode,
+        }));
       } finally {
         setIsLoading(false);
         refreshConversations();
