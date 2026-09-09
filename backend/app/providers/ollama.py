@@ -17,6 +17,7 @@ class OllamaProvider:
         self._client = httpx.AsyncClient(
             base_url=self.base_url,
             timeout=httpx.Timeout(120.0, connect=10.0),
+            limits=httpx.Limits(max_connections=200, max_keepalive_connections=50),
         )
 
     async def embed(self, texts: list[str], **kwargs: Any) -> list[list[float]]:

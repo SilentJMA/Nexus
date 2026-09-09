@@ -30,6 +30,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.database.url,
         pool_size=settings.database.pool_size,
         max_overflow=settings.database.max_overflow,
+        pool_pre_ping=settings.database.pool_pre_ping,
         echo=False,
     )
     session_factory = async_sessionmaker(engine, expire_on_commit=False)

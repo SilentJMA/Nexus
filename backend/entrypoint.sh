@@ -14,5 +14,10 @@ alembic upgrade head
 echo "[entrypoint] Checking for first-run bootstrap..."
 python -m scripts.bootstrap
 
-echo "[entrypoint] Starting API server on 0.0.0.0:${BACKEND_PORT:-8000}..."
-exec uvicorn app.main:app --host 0.0.0.0 --port "${BACKEND_PORT:-8000}"
+echo "[entrypoint] Starting API server on 0.0.0.0:${BACKEND_PORT:-8000} (workers: ${UVICORN_WORKERS:-4})..."
+exec uvicorn app.main:app \
+  --host 0.0.0.0 \
+  --port "${BACKEND_PORT:-8000}" \
+  --workers "${UVICORN_WORKERS:-4}" \
+  --limit-concurrency "${UVICORN_LIMIT_CONCURRENCY:-500}" \
+  --timeout-keep-alive 30

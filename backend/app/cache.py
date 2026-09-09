@@ -107,7 +107,7 @@ async def _get_redis() -> Redis | None:
         return None
     _redis_tried = True
     try:
-        client = Redis.from_url(_redis_url, decode_responses=True)
+        client = Redis.from_url(_redis_url, decode_responses=True, max_connections=50)
         await client.ping()
         _redis = client
         return _redis

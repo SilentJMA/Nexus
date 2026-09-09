@@ -520,6 +520,9 @@ async def query(
             messages.append({"role": "user", "content": user_content})
 
             async for chunk in synthesizer.complete(messages):
+                if await request.is_disconnected():
+                    logger.info("Client disconnected during synthesis for conversation %s", conversation_id)
+                    break
                 if t_first is None:
                     t_first = time.perf_counter()
                 answer_parts.append(chunk)

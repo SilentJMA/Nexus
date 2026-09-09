@@ -78,8 +78,9 @@ class AppConfig(BaseModel):
 
 class DatabaseConfig(BaseModel):
     url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/nexus"
-    pool_size: int = 10
-    max_overflow: int = 20
+    pool_size: int = 40
+    max_overflow: int = 60
+    pool_pre_ping: bool = True
 
 
 class AgeDecayConfig(BaseModel):
@@ -97,11 +98,11 @@ class AnswerCacheConfig(BaseModel):
     invalidated whenever a source linked to one of those projects finishes a sync.
     """
 
-    enabled: bool = False
+    enabled: bool = True
     project_ids: list[str] = Field(default_factory=list)
-    # Cosine similarity between query embeddings required for a hit. 0.97 ≈ the same
-    # question with trivial rewording; lower it only with a quality check.
-    similarity_threshold: float = 0.97
+    # Cosine similarity between query embeddings required for a hit. 0.95 allows
+    # minor rephrasings to hit the cache while preserving answer quality.
+    similarity_threshold: float = 0.95
     ttl_seconds: int = 3_600
     max_entries_per_scope: int = 32
 
