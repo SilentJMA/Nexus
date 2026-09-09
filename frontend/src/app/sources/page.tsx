@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
+import { useRouter } from "next/navigation";
 import SourcesTable from "@/components/SourcesTable";
 import {
   fetchSources,
@@ -22,9 +23,9 @@ import { useI18n } from "@/lib/i18n";
 
 export default function SourcesPage() {
   const { t } = useI18n();
+  const router = useRouter();
   const [sources, setSources] = useState<Source[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showAddModal, setShowAddModal] = useState(false);
   const [editTarget, setEditTarget] = useState<Source | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Source | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,21 +54,6 @@ export default function SourcesPage() {
   const showToast = (message: string, type: "info" | "success" | "error" = "info") => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 4000);
-  };
-
-  const handleCreate = async (name: string, type: string, schedule: string, config: SourceConfig, projectId?: string) => {
-    setError(null);
-    try {
-      const newSource = await createSource({ name, type, sync_schedule: schedule || undefined, config });
-      if (projectId) {
-        try { await addSourceToProject(projectId, newSource.id); } catch { /* best-effort */ }
-      }
-      setSources((prev) => [...prev, newSource]);
-      setShowAddModal(false);
-      showToast(t("srcs.toast.created", { name }), "success");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("srcs.err.create"));
-    }
   };
 
   const handleEdit = async (name: string, schedule: string, config: SourceConfig, projectId?: string) => {
@@ -168,7 +154,7 @@ export default function SourcesPage() {
           </button>
           <button
             type="button"
-            onClick={() => setShowAddModal(true)}
+            onClick={() => router.push("/sources/add")}
             className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -241,7 +227,7 @@ export default function SourcesPage() {
           <p className="mt-4 text-sm font-semibold text-foreground">{t("srcs.emptyTitle")}</p>
           <p className="mt-1.5 text-2sm text-muted-foreground">{t("srcs.emptySubtitle")}</p>
           <button
-            onClick={() => setShowAddModal(true)}
+            onClick={() => router.push("/sources/add")}
             className="mt-5 inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-2sm font-medium text-primary-foreground hover:bg-primary/90"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -261,14 +247,6 @@ export default function SourcesPage() {
           onBulkDelete={handleBulkDelete}
           statusFilter={statusFilter}
           onStatusFilterChange={setStatusFilter}
-        />
-      )}
-
-      {showAddModal && (
-        <SourceModal
-          mode="add"
-          onClose={() => { setShowAddModal(false); setError(null); }}
-          onSubmit={handleCreate}
         />
       )}
 

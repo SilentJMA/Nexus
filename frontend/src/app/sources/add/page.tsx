@@ -1,0 +1,629 @@
+"use client";
+
+import { useState, useRef, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import {
+  fetchProjects,
+  createSource,
+  addSourceToProject,
+  uploadFile,
+  testConnection,
+  type Project,
+  type SourceConfig,
+  type Source,
+  type TestConnectionResult,
+} from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
+
+type SourceType = Source["type"];
+
+export default function AddSourcePage() {
+  const { t } = useI18n();
+  const router = useRouter();
+
+  const [name, setName] = useState("");
+  const [type, setType] = useState<SourceType>("code");
+  const [schedule, setSchedule] = useState("Every 1 hour");
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // GitHub config
+  const [ghRepo, setGhRepo] = useState("");
+  const [ghToken, setGhToken] = useState("");
+
+  // Slack config
+  const [slackTokenType, setSlackTokenType] = useState<"bot" | "user">("bot");
+  const [slackToken, setSlackToken] = useState("");
+  const [slackChannels, setSlackChannels] = useState("");
+
+  // Wiki config
+  const [wikiUrls, setWikiUrls] = useState("");
+
+  // Custom config
+  const [customUrls, setCustomUrls] = useState("");
+  const [uploadedFiles, setUploadedFiles] = useState<{ name: string; id: string }[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Test connection
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<TestConnectionResult | null>(null);
+
+  useEffect(() => {
+    fetchProjects().then(setProjects);
+  }, []);
+
+  const handleFileUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    const newFiles: { name: string; id: string }[] = [];
+    for (const file of Array.from(files)) {
+      try {
+        const result = await uploadFile(file);
+        newFiles.push({ name: file.name, id: result.id });
+      } catch {
+        // skip failed uploads
+      }
+    }
+    setUploadedFiles((prev) => [...prev, ...newFiles]);
+    setUploading(false);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const buildConfig = (): SourceConfig => {
+    if (type === "code") {
+      const repos = ghRepo.split(",").map((r) => r.trim()).filter(Boolean);
+      const config: SourceConfig = { repos };
+      if (ghToken.trim()) config.token = ghToken.trim();
+      return config;
+    }
+    if (type === "slack") {
+      const tokenKey = slackTokenType === "user" ? "user_token" : "bot_token";
+      return {
+        [tokenKey]: slackToken.trim(),
+        channels: slackChannels.split(",").map((c: string) => c.trim()).filter(Boolean),
+      };
+    }
+    if (type === "wiki") {
+      return { urls: wikiUrls.split("\n").map((u) => u.trim()).filter(Boolean) };
+    }
+    const urls = customUrls.split("\n").map((u) => u.trim()).filter(Boolean);
+    const config: SourceConfig = { urls };
+    if (uploadedFiles.length > 0) {
+      config.tags = { uploaded_file_ids: uploadedFiles.map((f) => f.id).join(",") };
+    }
+    return config;
+  };
+
+  const isValid = () => {
+    if (!name.trim()) return false;
+    if (type === "code" && !ghRepo.trim()) return false;
+    if (type === "custom" && !customUrls.trim() && uploadedFiles.length === 0) return false;
+    if (type === "slack" && !slackToken.trim()) return false;
+    if (type === "wiki" && !wikiUrls.trim()) return false;
+    return true;
+  };
+
+  const handleTestConnection = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const config = buildConfig();
+      const result = await testConnection(type, config);
+      setTestResult(result);
+    } catch {
+      setTestResult({ ok: false, error: t("srcs.test.unreachable") });
+    }
+    setTesting(false);
+  };
+
+  const handleSubmit = async () => {
+    if (!isValid()) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const newSource = await createSource({
+        name: name.trim(),
+        type,
+        sync_schedule: schedule || undefined,
+        config: buildConfig(),
+      });
+      if (selectedProjectId) {
+        try {
+          await addSourceToProject(selectedProjectId, newSource.id);
+        } catch {
+          /* best-effort */
+        }
+      }
+      router.push("/sources");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("srcs.err.create"));
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      {/* Breadcrumb */}
+      <nav className="mb-6 flex items-center gap-2 text-2sm text-muted-foreground">
+        <button onClick={() => router.push("/sources")} className="hover:text-foreground transition-colors">
+          {t("dash.panel.dataSources")}
+        </button>
+        <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+        </svg>
+        <span className="text-foreground font-medium">{t("srca.title")}</span>
+      </nav>
+
+      {/* Page header */}
+      <div className="mb-8">
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">{t("srca.title")}</h1>
+        <p className="mt-1 text-2sm text-muted-foreground">{t("srca.subtitle")}</p>
+      </div>
+
+      {error && (
+        <div className="mb-6 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-2sm text-destructive">
+          {error}
+        </div>
+      )}
+
+      <div className="space-y-8">
+        {/* Section 1: Basic Info */}
+        <section className="rounded-xl border border-border bg-card">
+          <div className="border-b border-border px-6 py-4">
+            <h2 className="text-sm font-semibold text-card-foreground">{t("srca.basicInfo")}</h2>
+            <p className="mt-0.5 text-2xs text-muted-foreground">{t("srca.basicInfoSub")}</p>
+          </div>
+          <div className="space-y-5 px-6 py-5">
+            <div>
+              <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                {t("srcs.modal.nameLabel")}
+                <span className="ml-1 text-destructive">*</span>
+              </label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t("srcs.modal.namePlaceholder")}
+                className="form-input"
+                autoFocus
+              />
+            </div>
+
+            {projects.length > 0 && (
+              <div>
+                <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                  {t("srcs.modal.assignProject")}
+                  <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.modal.optional")}</span>
+                </label>
+                <select
+                  value={selectedProjectId}
+                  onChange={(e) => setSelectedProjectId(e.target.value)}
+                  className="form-input"
+                >
+                  <option value="">{t("srcs.modal.noProject")}</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+                <p className="mt-1 text-2xs text-muted-foreground">{t("srcs.modal.assignHint")}</p>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Section 2: Source Type */}
+        <section className="rounded-xl border border-border bg-card">
+          <div className="border-b border-border px-6 py-4">
+            <h2 className="text-sm font-semibold text-card-foreground">{t("srca.sourceType")}</h2>
+            <p className="mt-0.5 text-2xs text-muted-foreground">{t("srca.sourceTypeSub")}</p>
+          </div>
+          <div className="px-6 py-5">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <TypeCard
+                selected={type === "code"}
+                onClick={() => { setType("code"); setTestResult(null); }}
+                icon={<GitHubIcon />}
+                title={t("srcs.type.github")}
+                desc={t("srcs.type.githubDesc")}
+              />
+              <TypeCard
+                selected={type === "slack"}
+                onClick={() => { setType("slack"); setTestResult(null); }}
+                icon={<SlackIcon />}
+                title={t("srcs.type.slack")}
+                desc={t("srcs.type.slackDesc")}
+              />
+              <TypeCard
+                selected={type === "custom"}
+                onClick={() => { setType("custom"); setTestResult(null); }}
+                icon={<CustomIcon />}
+                title={t("srcs.type.custom")}
+                desc={t("srcs.type.customDesc")}
+              />
+              <TypeCard
+                selected={type === "wiki"}
+                onClick={() => { setType("wiki"); setTestResult(null); }}
+                icon={<WikiIcon />}
+                title={t("srcs.type.wiki")}
+                desc={t("srcs.type.wikiDesc")}
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Section 3: Connector Configuration */}
+        <section className="rounded-xl border border-border bg-card">
+          <div className="border-b border-border px-6 py-4">
+            <h2 className="text-sm font-semibold text-card-foreground">
+              {type === "code" ? t("srcs.cfg.github") : type === "slack" ? t("srcs.cfg.slack") : type === "wiki" ? t("srcs.cfg.wiki") : t("srcs.cfg.content")}
+            </h2>
+            <p className="mt-0.5 text-2xs text-muted-foreground">{t("srca.configSub")}</p>
+          </div>
+          <div className="space-y-5 px-6 py-5">
+            {type === "code" && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                    {t("srcs.gh.repo")}
+                    <span className="ml-1 text-destructive">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={ghRepo}
+                    onChange={(e) => setGhRepo(e.target.value)}
+                    placeholder={t("srcs.gh.repoPlaceholder")}
+                    className="form-input"
+                  />
+                  <p className="mt-1 text-2xs text-muted-foreground">{t("srcs.gh.repoHint")}</p>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                    {t("srcs.gh.token")}
+                    <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.gh.tokenOptional")}</span>
+                  </label>
+                  <input
+                    type="password"
+                    value={ghToken}
+                    onChange={(e) => setGhToken(e.target.value)}
+                    placeholder="ghp_xxxxxxxxxxxxxxxxxxxx"
+                    className="form-input"
+                  />
+                </div>
+              </>
+            )}
+
+            {type === "slack" && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">{t("srcs.sl.tokenType")}</label>
+                  <div className="mt-1 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSlackTokenType("bot")}
+                      className={`flex-1 rounded-lg border px-3 py-2 text-2sm font-medium transition-colors ${
+                        slackTokenType === "bot"
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border bg-muted/30 text-muted-foreground hover:bg-muted/50"
+                      }`}
+                    >
+                      {t("srcs.sl.botToken")}
+                      <span className="ml-1 text-2xs opacity-60">xoxb-</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSlackTokenType("user")}
+                      className={`flex-1 rounded-lg border px-3 py-2 text-2sm font-medium transition-colors ${
+                        slackTokenType === "user"
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border bg-muted/30 text-muted-foreground hover:bg-muted/50"
+                      }`}
+                    >
+                      {t("srcs.sl.userToken")}
+                      <span className="ml-1 text-2xs opacity-60">xoxp-</span>
+                    </button>
+                  </div>
+                  <p className="mt-1 text-2xs text-muted-foreground">
+                    {slackTokenType === "bot" ? t("srcs.sl.botHint") : t("srcs.sl.userHint")}
+                  </p>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                    {slackTokenType === "bot" ? t("srcs.sl.botOauth") : t("srcs.sl.userOauth")}
+                    <span className="ml-1 text-destructive">*</span>
+                  </label>
+                  <input
+                    type="password"
+                    value={slackToken}
+                    onChange={(e) => setSlackToken(e.target.value)}
+                    placeholder={slackTokenType === "bot" ? "xoxb-..." : "xoxp-..."}
+                    className="form-input"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                    {t("srcs.sl.channels")}
+                    <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.sl.commaSep")}</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={slackChannels}
+                    onChange={(e) => setSlackChannels(e.target.value)}
+                    placeholder="C01234567, C89012345"
+                    className="form-input"
+                  />
+                  <p className="mt-1 text-2xs text-muted-foreground">{t("srcs.sl.channelHint")}</p>
+                </div>
+              </>
+            )}
+
+            {type === "wiki" && (
+              <div>
+                <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                  {t("srcs.wiki.urls")}
+                  <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.onePerLine")}</span>
+                </label>
+                <textarea
+                  value={wikiUrls}
+                  onChange={(e) => setWikiUrls(e.target.value)}
+                  placeholder={"https://wiki.example.com/space/page\nhttps://docs.example.com"}
+                  rows={4}
+                  className="form-input resize-y font-mono text-2xs"
+                />
+              </div>
+            )}
+
+            {type === "custom" && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                    {t("srcs.custom.urls")}
+                    <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.onePerLine")}</span>
+                  </label>
+                  <textarea
+                    value={customUrls}
+                    onChange={(e) => setCustomUrls(e.target.value)}
+                    placeholder={"https://docs.example.com/guide\nhttps://example.com/faq"}
+                    rows={4}
+                    className="form-input resize-y font-mono text-2xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                    {t("srcs.custom.upload")}
+                    <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.custom.uploadHint")}</span>
+                  </label>
+                  <div
+                    className={`relative flex flex-col items-center justify-center rounded-lg border-2 border-dashed px-4 py-8 transition-colors ${
+                      uploading ? "border-primary/50 bg-primary/5" : "border-border hover:border-primary/40 hover:bg-secondary/30"
+                    }`}
+                    onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                    onDrop={(e) => { e.preventDefault(); e.stopPropagation(); handleFileUpload(e.dataTransfer.files); }}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      accept=".md,.txt,.pdf,.csv,.json,.html,.doc,.docx,.rst,.yaml,.yml,.xml,.tsx,.ts,.jsx,.js,.py,.go,.rs,.java,.rb,.c,.cpp,.h"
+                      className="hidden"
+                      onChange={(e) => handleFileUpload(e.target.files)}
+                    />
+                    {uploading ? (
+                      <div className="flex items-center gap-2 text-2sm text-primary">
+                        <svg className="h-5 w-5 animate-spin" fill="none" viewBox="0 0 24 24">
+                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                        </svg>
+                        {t("srcs.custom.uploading")}
+                      </div>
+                    ) : (
+                      <>
+                        <svg className="mb-2 h-10 w-10 text-muted-foreground/30" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" />
+                        </svg>
+                        <p className="text-2sm text-muted-foreground">
+                          {t("srcs.custom.dropPre")}<span className="font-medium text-primary">{t("srcs.custom.browse")}</span>
+                        </p>
+                        <p className="mt-1 text-2xs text-muted-foreground/60">{t("srcs.custom.supports")}</p>
+                      </>
+                    )}
+                  </div>
+                  {uploadedFiles.length > 0 && (
+                    <ul className="mt-3 space-y-1.5">
+                      {uploadedFiles.map((f) => (
+                        <li key={f.id} className="flex items-center justify-between rounded-lg bg-secondary/50 px-3 py-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <svg className="h-4 w-4 shrink-0 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+                            </svg>
+                            <span className="truncate text-2sm text-foreground">{f.name}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); setUploadedFiles((prev) => prev.filter((x) => x.id !== f.id)); }}
+                            className="ms-2 shrink-0 text-muted-foreground hover:text-destructive"
+                          >
+                            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
+                            </svg>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                {!customUrls.trim() && uploadedFiles.length === 0 && (
+                  <p className="text-2xs text-amber-600 dark:text-amber-400">{t("srcs.custom.provideOne")}</p>
+                )}
+              </>
+            )}
+
+            {/* Test connection */}
+            <div className="flex items-center gap-3 border-t border-border pt-5">
+              <button
+                onClick={handleTestConnection}
+                disabled={!isValid() || testing}
+                className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-2sm font-medium text-foreground hover:bg-secondary disabled:opacity-50"
+              >
+                {testing ? (
+                  <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                  </svg>
+                ) : (
+                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M9.348 14.652a3.75 3.75 0 0 1 0-5.304m5.304 0a3.75 3.75 0 0 1 0 5.304m-7.425 2.121a6.75 6.75 0 0 1 0-9.546m9.546 0a6.75 6.75 0 0 1 0 9.546M5.106 18.894c-3.808-3.807-3.808-9.98 0-13.788m13.788 0c3.808 3.808 3.808 9.981 0 13.788M12 12h.008v.008H12V12Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
+                  </svg>
+                )}
+                {testing ? t("srcs.testing") : t("srcs.testConnection")}
+              </button>
+              {testResult && (
+                <span className={`text-2sm font-medium ${testResult.ok ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
+                  {testResult.ok ? t("srcs.test.ok") : testResult.error || t("srcs.test.fail")}
+                </span>
+              )}
+            </div>
+
+            {testResult && !testResult.ok && testResult.error && (
+              <div className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-2sm text-red-800 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
+                {testResult.error}
+              </div>
+            )}
+
+            {testResult && testResult.ok && (testResult.team || testResult.repos || testResult.channels) && (
+              <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-2sm text-emerald-800 dark:border-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-300">
+                {testResult.team && <p className="text-2xs">{t("srcs.test.workspace", { team: testResult.team, bot: testResult.bot_user ?? "" })}</p>}
+                {testResult.channels && testResult.channels.length > 0 && (
+                  <ul className="mt-1 space-y-0.5 text-2xs">
+                    {testResult.channels.map((ch) => (
+                      <li key={ch.channel} className="flex items-center gap-1.5">
+                        <span className={`inline-block h-1.5 w-1.5 rounded-full ${ch.ok ? "bg-emerald-500" : "bg-red-500"}`} />
+                        {ch.channel}: {ch.ok ? t("srcs.test.accessible") : ch.error}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {testResult.repos && testResult.repos.length > 0 && (
+                  <ul className="mt-1 space-y-0.5 text-2xs">
+                    {testResult.repos.map((r) => (
+                      <li key={r.repo} className="flex items-center gap-1.5">
+                        <span className={`inline-block h-1.5 w-1.5 rounded-full ${r.ok ? "bg-emerald-500" : "bg-red-500"}`} />
+                        {r.repo}: {r.ok ? t("srcs.test.accessible") : r.error}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Section 4: Sync Schedule */}
+        <section className="rounded-xl border border-border bg-card">
+          <div className="border-b border-border px-6 py-4">
+            <h2 className="text-sm font-semibold text-card-foreground">{t("srca.schedule")}</h2>
+            <p className="mt-0.5 text-2xs text-muted-foreground">{t("srca.scheduleSub")}</p>
+          </div>
+          <div className="px-6 py-5">
+            <select value={schedule} onChange={(e) => setSchedule(e.target.value)} className="form-input">
+              <option value="Every 15 min">{t("srcs.sched.m15")}</option>
+              <option value="Every 30 min">{t("srcs.sched.m30")}</option>
+              <option value="Every 1 hour">{t("srcs.sched.h1")}</option>
+              <option value="Every 6 hours">{t("srcs.sched.h6")}</option>
+              <option value="Every 24 hours">{t("srcs.sched.daily")}</option>
+              <option value="Manual">{t("srcs.sched.manual")}</option>
+            </select>
+            <p className="mt-2 text-2xs text-muted-foreground">{t("srcs.sched.hint")}</p>
+          </div>
+        </section>
+
+        {/* Footer actions */}
+        <div className="flex items-center justify-between pb-8">
+          <button
+            onClick={() => router.push("/sources")}
+            className="rounded-lg border border-border px-5 py-2.5 text-2sm font-medium text-foreground hover:bg-secondary"
+          >
+            {t("common.cancel")}
+          </button>
+          <button
+            onClick={handleSubmit}
+            disabled={!isValid() || saving}
+            className="inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-2sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+          >
+            {saving && (
+              <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+              </svg>
+            )}
+            {t("srcs.createSource")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TypeCard({
+  selected,
+  onClick,
+  icon,
+  title,
+  desc,
+}: {
+  selected: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  title: string;
+  desc: string;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`flex flex-col items-center gap-2 rounded-lg border p-4 text-center transition-colors ${
+        selected
+          ? "border-primary bg-primary/10 text-primary"
+          : "border-border bg-card text-muted-foreground hover:border-muted-foreground/30 hover:bg-secondary/50"
+      }`}
+    >
+      {icon}
+      <span className="text-2sm font-medium">{title}</span>
+      <span className="text-2xs opacity-70">{desc}</span>
+    </button>
+  );
+}
+
+function GitHubIcon() {
+  return (
+    <svg className="h-6 w-6" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z" />
+    </svg>
+  );
+}
+
+function SlackIcon() {
+  return (
+    <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 0 1 .865-.501 48.172 48.172 0 0 0 3.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" />
+    </svg>
+  );
+}
+
+function CustomIcon() {
+  return (
+    <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+    </svg>
+  );
+}
+
+function WikiIcon() {
+  return (
+    <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.042A8.967 8.967 0 0 0 6 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 0 1 6 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 0 1 6-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0 0 18 18a8.967 8.967 0 0 0-6 2.292m0-14.25v14.25" />
+    </svg>
+  );
+}
