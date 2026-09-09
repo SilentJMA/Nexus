@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.connectors.github import GitHubConnector
@@ -213,21 +214,64 @@ class SyncScheduler:
                 if embedding_cls is None:
                     return
 
-                doc_count = 0
+                seen_refs: set[str] = set()
+                inserted = 0
+                updated = 0
+                skipped = 0
+
                 async for raw_doc in connector.fetch(source.watermark):
                     rows = await connector.transform(raw_doc)
                     for row in rows:
-                        embeddings = await embed_provider.embed([row.content])
-                        record = embedding_cls(
-                            source_id=row.source_id,
-                            source_ref=row.source_ref,
-                            content=row.content,
-                            raw_summary=row.raw_summary,
-                            embedding=embeddings[0],
-                            metadata_=row.metadata,
+                        content_hash = hashlib.sha256(row.content.encode()).hexdigest()
+                        seen_refs.add(row.source_ref)
+
+                        existing = (
+                            await db.execute(
+                                select(embedding_cls)
+                                .where(
+                                    embedding_cls.source_id == source_id,
+                                    embedding_cls.source_ref == row.source_ref,
+                                )
+                            )
+                        ).scalar_one_or_none()
+
+                        if existing is not None:
+                            if existing.content_hash == content_hash:
+                                skipped += 1
+                                continue
+                            embeddings = await embed_provider.embed([row.content])
+                            existing.content = row.content
+                            existing.content_hash = content_hash
+                            existing.raw_summary = row.raw_summary
+                            existing.embedding = embeddings[0]
+                            existing.metadata_ = row.metadata
+                            updated += 1
+                        else:
+                            embeddings = await embed_provider.embed([row.content])
+                            record = embedding_cls(
+                                source_id=row.source_id,
+                                source_ref=row.source_ref,
+                                content_hash=content_hash,
+                                content=row.content,
+                                raw_summary=row.raw_summary,
+                                embedding=embeddings[0],
+                                metadata_=row.metadata,
+                            )
+                            db.add(record)
+                            inserted += 1
+
+                if seen_refs:
+                    stale = await db.execute(
+                        delete(embedding_cls)
+                        .where(
+                            embedding_cls.source_id == source_id,
+                            embedding_cls.source_ref.notin_(seen_refs),
                         )
-                        db.add(record)
-                    doc_count += len(rows)
+                        .returning(embedding_cls.id)
+                    )
+                    stale_count = len(stale.all())
+                else:
+                    stale_count = 0
 
                 await db.execute(
                     update(DataSource)
@@ -240,7 +284,10 @@ class SyncScheduler:
                 )
                 await db.commit()
                 await self._mark_status(db, source_id, SyncStatus.idle)
-                logger.info("Synced %d chunks for source %s", doc_count, source_id)
+                logger.info(
+                    "Synced source %s: %d inserted, %d updated, %d unchanged, %d stale removed",
+                    source_id, inserted, updated, skipped, stale_count,
+                )
 
                 # The corpus behind every project linked to this source just changed:
                 # invalidate cached answers for those projects (wayfinder ticket 007).

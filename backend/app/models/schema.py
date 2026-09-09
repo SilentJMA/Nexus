@@ -163,6 +163,7 @@ def _embedding_table(tablename: str) -> type:
         id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
         source_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("data_sources.id"), nullable=False)
         source_ref: Mapped[str] = mapped_column(Text, nullable=False)
+        content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
         embedding: Mapped[list[float]] = mapped_column(Vector(_get_embedding_dim()))
         content: Mapped[str] = mapped_column(Text, nullable=False)
         raw_summary: Mapped[str] = mapped_column(Text, default="")
