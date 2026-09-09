@@ -656,4 +656,21 @@ export const en: Record<string, string> = {
   "st.subtitlePre": "Instance-wide configuration is written to ",
   "st.subtitlePost": " and applied immediately. Notification preferences are per user.",
   "query.failedAnswer": "Failed to get answer",
+
+  // ---- Query UI: search steps ----
+  "query.step.planning": "Planning",
+  "query.step.searching": "Searching",
+  "query.step.reading": "Reading",
+  "query.step.reranking": "Reranking",
+  "query.step.synthesizing": "Synthesizing",
+  "query.step.cached": "Cached",
+
+  // ---- Query UI: sources & related ----
+  "query.sources": "Sources ({n})",
+  "query.relatedQuestions": "Related questions",
+
+  // ---- Query UI: edit & delete ----
+  "query.editQuestion": "Edit question",
+  "query.editSubmit": "Submit",
+  "query.deleteQA": "Delete",
 };

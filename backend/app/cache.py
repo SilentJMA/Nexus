@@ -345,19 +345,22 @@ async def store_answer(
     query: str,
     answer: str,
     citations: list[dict],
+    related: list[str] | None = None,
     ttl: int = ANSWER_TTL_SECONDS,
     max_entries: int = 32,
 ) -> None:
     import time as _time
 
     entry_id = hashlib.sha256(f"{scope_key}\x00{' '.join(query.split()).lower()}".encode()).hexdigest()[:16]
-    entry = {
+    entry: dict = {
         "query": query,
         "embedding": [round(x, 4) for x in vec],
         "answer": answer,
         "citations": citations,
         "created": _time.time(),
     }
+    if related:
+        entry["related"] = related
     entries = await _load_answers(scope_key)
     entries[entry_id] = entry
     # Evict oldest beyond the per-scope cap.

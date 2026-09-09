@@ -644,4 +644,16 @@ export const ar: Record<string, string> = {
   "st.subtitlePre": "تُكتب إعدادات النسخة بالكامل في ",
   "st.subtitlePost": " وتُطبَّق فورًا. تفضيلات الإشعارات خاصة بكل مستخدم.",
   "query.failedAnswer": "تعذّر الحصول على الإجابة",
+
+  "query.step.planning": "التخطيط",
+  "query.step.searching": "البحث",
+  "query.step.reading": "القراءة",
+  "query.step.reranking": "إعادة الترتيب",
+  "query.step.synthesizing": "التوليف",
+  "query.step.cached": "مخزّن مؤقتًا",
+  "query.sources": "المصادر ({n})",
+  "query.relatedQuestions": "أسئلة ذات صلة",
+  "query.editQuestion": "تعديل السؤال",
+  "query.editSubmit": "إرسال",
+  "query.deleteQA": "حذف",
 };

@@ -646,4 +646,16 @@ export const fr: Record<string, string> = {
   "st.subtitlePre": "La configuration de l'instance est écrite dans ",
   "st.subtitlePost": " et appliquée immédiatement. Les préférences de notification sont propres à chaque utilisateur.",
   "query.failedAnswer": "Échec de l'obtention de la réponse",
+
+  "query.step.planning": "Planification",
+  "query.step.searching": "Recherche",
+  "query.step.reading": "Lecture",
+  "query.step.reranking": "Reclassement",
+  "query.step.synthesizing": "Synthèse",
+  "query.step.cached": "En cache",
+  "query.sources": "Sources ({n})",
+  "query.relatedQuestions": "Questions associées",
+  "query.editQuestion": "Modifier la question",
+  "query.editSubmit": "Envoyer",
+  "query.deleteQA": "Supprimer",
 };

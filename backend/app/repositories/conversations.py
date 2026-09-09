@@ -18,7 +18,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.schema import Conversation, ConversationMessage
-from app.repositories.errors import ConversationNotFoundError
+from app.repositories.errors import ConversationNotFoundError, MessageNotFoundError
 
 
 @dataclass(frozen=True)
@@ -107,3 +107,71 @@ class ConversationsRepository:
         await self._db.delete(conv)
         await self._db.flush()
         return conv
+
+    async def delete_messages(
+        self,
+        conversation_id: UUID,
+        message_id: UUID,
+        user_id: UUID,
+        *,
+        from_point: bool = False,
+    ) -> int:
+        """Delete message(s) from a conversation.
+
+        ``from_point=False`` (mode=pair): delete the target message and, if it is
+        a user message, also delete the immediately following assistant message.
+
+        ``from_point=True`` (mode=from): delete the target message and every
+        message created after it — used by edit-and-rerun to truncate the tail.
+
+        Returns the number of messages deleted.
+        """
+        conv = await self.get_for_user(conversation_id, user_id)
+        if conv is None:
+            raise ConversationNotFoundError()
+
+        result = await self._db.execute(
+            select(ConversationMessage)
+            .where(
+                ConversationMessage.conversation_id == conv.id,
+                ConversationMessage.id == message_id,
+            )
+        )
+        target = result.scalar_one_or_none()
+        if target is None:
+            raise MessageNotFoundError()
+
+        if from_point:
+            result = await self._db.execute(
+                delete(ConversationMessage)
+                .where(
+                    ConversationMessage.conversation_id == conv.id,
+                    ConversationMessage.created_at >= target.created_at,
+                )
+                .returning(ConversationMessage.id)
+            )
+            deleted = len(result.all())
+        else:
+            ids_to_delete = [target.id]
+            if target.role == "user":
+                next_result = await self._db.execute(
+                    select(ConversationMessage)
+                    .where(
+                        ConversationMessage.conversation_id == conv.id,
+                        ConversationMessage.created_at > target.created_at,
+                    )
+                    .order_by(ConversationMessage.created_at)
+                    .limit(1)
+                )
+                next_msg = next_result.scalar_one_or_none()
+                if next_msg is not None and next_msg.role == "assistant":
+                    ids_to_delete.append(next_msg.id)
+            result = await self._db.execute(
+                delete(ConversationMessage)
+                .where(ConversationMessage.id.in_(ids_to_delete))
+                .returning(ConversationMessage.id)
+            )
+            deleted = len(result.all())
+
+        await self._db.flush()
+        return deleted

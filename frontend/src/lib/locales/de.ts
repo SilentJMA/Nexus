@@ -646,4 +646,16 @@ export const de: Record<string, string> = {
   "st.subtitlePre": "Die instanzweite Konfiguration wird in ",
   "st.subtitlePost": " geschrieben und sofort angewendet. Benachrichtigungseinstellungen gelten pro Benutzer.",
   "query.failedAnswer": "Antwort konnte nicht abgerufen werden",
+
+  "query.step.planning": "Planung",
+  "query.step.searching": "Suche",
+  "query.step.reading": "Lesen",
+  "query.step.reranking": "Neuordnung",
+  "query.step.synthesizing": "Synthese",
+  "query.step.cached": "Zwischengespeichert",
+  "query.sources": "Quellen ({n})",
+  "query.relatedQuestions": "Verwandte Fragen",
+  "query.editQuestion": "Frage bearbeiten",
+  "query.editSubmit": "Absenden",
+  "query.deleteQA": "Löschen",
 };

@@ -379,6 +379,9 @@ async def query(
                 except Exception:
                     logger.exception("Failed to record query audit entry")
                 yield _sse_event("token", {"text": hit["answer"]})
+                cached_related = hit.get("related") or []
+                if cached_related:
+                    yield _sse_event("related", {"questions": cached_related})
                 yield _sse_event("done", {"cached": True})
                 logger.info(
                     "synthesis timings: answer-cache hit similarity=%.4f total=%.2fs",
@@ -397,7 +400,7 @@ async def query(
 
         try:
             tools = body.tools
-            yield _sse_event("status", {"stage": "searching", "tools": tools or []})
+            yield _sse_event("status", {"stage": "searching", "detail": {"retriever_count": len(tools) if tools else 0}})
 
             search_filters = None
             if body.filters:
@@ -411,12 +414,16 @@ async def query(
                     metadata_filters=body.filters.metadata,
                 )
 
-            results = await pipeline.search(
+            search_result = await pipeline.search(
                 query=body.query,
                 project_ids=body.project_ids,
                 tools=tools,
                 filters=search_filters,
             )
+
+            yield _sse_event("status", {"stage": "reading", "detail": {"result_count": search_result.fused_count}})
+            if search_result.rerank_ran:
+                yield _sse_event("status", {"stage": "reranking"})
 
             evidence = [
                 {
@@ -426,7 +433,7 @@ async def query(
                     "source_name": r.source_name,
                     "score": r.score,
                 }
-                for r in results[: body.max_results]
+                for r in search_result.evidence[: body.max_results]
             ]
             yield _sse_event("evidence", {"items": evidence})
 
@@ -460,6 +467,7 @@ async def query(
                 user_content = (
                     f"Question: {body.query}\n\n(No matching documents were found in the selected projects.)"
                 )
+            user_content += RELATED_SUFFIX
             messages.append({"role": "user", "content": user_content})
 
             async for chunk in synthesizer.complete(messages):
@@ -468,6 +476,13 @@ async def query(
                 answer_parts.append(chunk)
                 yield _sse_event("token", {"text": chunk})
 
+            full_answer = "".join(answer_parts)
+            clean_answer, related = _extract_related(full_answer)
+            if clean_answer != full_answer:
+                answer_parts = [clean_answer]
+            if related:
+                yield _sse_event("related", {"questions": related})
+
             yield _sse_event("done", {})
 
             if ac_scope is not None and ac_vec is not None and evidence and answer_parts:
@@ -475,8 +490,9 @@ async def query(
                     await answer_cache.store_answer(
                         ac_scope, ac_vec,
                         query=body.query,
-                        answer="".join(answer_parts),
+                        answer=clean_answer,
                         citations=evidence,
+                        related=related,
                         ttl=ac_cfg.ttl_seconds,
                         max_entries=ac_cfg.max_entries_per_scope,
                     )
@@ -501,6 +517,31 @@ async def query(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+RELATED_SUFFIX = (
+    "\n\nAfter your answer, on a new line, write exactly `---RELATED---` followed by "
+    "3 related follow-up questions the user might ask, one per line, numbered. "
+    "These must be self-contained questions (not referencing 'the above' or 'this'). "
+    "If you cannot think of good follow-ups, omit the block entirely."
+)
+
+
+def _extract_related(text: str) -> tuple[str, list[str]]:
+    """Split answer text from the ---RELATED--- follow-up block."""
+    import re
+    marker = "---RELATED---"
+    idx = text.find(marker)
+    if idx == -1:
+        return text, []
+    answer = text[:idx].rstrip()
+    block = text[idx + len(marker):]
+    questions = [
+        re.sub(r"^\d+[\.\)]\s*", "", line.strip())
+        for line in block.strip().splitlines()
+        if line.strip() and re.match(r"^\d+[\.\)]", line.strip())
+    ]
+    return answer, questions[:3]
 
 
 def _sse_event(event: str, data: dict[str, Any]) -> str:
@@ -754,6 +795,22 @@ async def delete_conversation(
 ) -> None:
     db: AsyncSession = request.state.db
     await ConversationsRepository(db).delete(conversation_id, user.id)
+    await db.commit()
+
+
+@router.delete("/conversations/{conversation_id}/messages/{message_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+async def delete_message(
+    conversation_id: UUID,
+    message_id: UUID,
+    request: Request,
+    mode: str = "pair",
+    user: User = Depends(get_current_user),
+) -> None:
+    """Delete message(s). mode=pair deletes the Q+A pair; mode=from truncates from that point."""
+    db: AsyncSession = request.state.db
+    await ConversationsRepository(db).delete_messages(
+        conversation_id, message_id, user.id, from_point=(mode == "from"),
+    )
     await db.commit()
 
 

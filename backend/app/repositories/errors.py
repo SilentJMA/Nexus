@@ -78,6 +78,11 @@ class ConversationNotFoundError(NotFoundError):
         super().__init__(detail)
 
 
+class MessageNotFoundError(NotFoundError):
+    def __init__(self, detail: str = "Message not found") -> None:
+        super().__init__(detail)
+
+
 # --- Invitation invariants -------------------------------------------------
 
 

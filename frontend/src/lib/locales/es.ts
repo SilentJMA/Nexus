@@ -646,4 +646,16 @@ export const es: Record<string, string> = {
   "st.subtitlePre": "La configuración de la instancia se escribe en ",
   "st.subtitlePost": " y se aplica de inmediato. Las preferencias de notificación son por usuario.",
   "query.failedAnswer": "No se pudo obtener la respuesta",
+
+  "query.step.planning": "Planificando",
+  "query.step.searching": "Buscando",
+  "query.step.reading": "Leyendo",
+  "query.step.reranking": "Reordenando",
+  "query.step.synthesizing": "Sintetizando",
+  "query.step.cached": "En caché",
+  "query.sources": "Fuentes ({n})",
+  "query.relatedQuestions": "Preguntas relacionadas",
+  "query.editQuestion": "Editar pregunta",
+  "query.editSubmit": "Enviar",
+  "query.deleteQA": "Eliminar",
 };

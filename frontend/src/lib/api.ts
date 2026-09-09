@@ -716,6 +716,13 @@ export async function deleteConversation(id: string): Promise<void> {
   await request<void>(`/api/conversations/${id}`, { method: "DELETE", errorMessage: "Failed to delete conversation" });
 }
 
+export async function deleteMessages(conversationId: string, messageId: string, mode: "pair" | "from" = "pair"): Promise<void> {
+  await request<void>(`/api/conversations/${conversationId}/messages/${messageId}?mode=${mode}`, {
+    method: "DELETE",
+    errorMessage: "Failed to delete message",
+  });
+}
+
 export function queryKnowledgeBase(
   query: string,
   projectIds: string[],

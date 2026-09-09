@@ -49,6 +49,16 @@ class EvidenceRow:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass
+class SearchResult:
+    """Pipeline output with metadata for the UI step telemetry."""
+
+    evidence: list[EvidenceRow]
+    active_tools: list[str]
+    fused_count: int
+    rerank_ran: bool
+
+
 _SOURCE_TYPE_HALF_LIFE_KEY = {
     "slack": "slack_half_life_days",
     "code": "code_half_life_days",
@@ -137,7 +147,7 @@ class SearchPipeline:
         project_ids: list[str] | None = None,
         tools: list[str] | None = None,
         filters: SearchFilters | None = None,
-    ) -> list[EvidenceRow]:
+    ) -> SearchResult:
         available_retrievers = {
             "vector": self._vector_search,
             "fulltext": self._fulltext_search,
@@ -186,15 +196,19 @@ class SearchPipeline:
         fused = self._rrf_fusion(all_results)
         self._apply_age_decay(fused)
         fused = self._enforce_source_diversity(fused)
+        fused_count = len(fused)
 
+        rerank_ran = False
         rerank_n = self._config.rerank_top_n
         if self._config.rerank_enabled and len(fused) >= MIN_RESULTS_FOR_RERANK:
+            rerank_ran = True
             top = fused[:rerank_n]
             rest = fused[rerank_n:]
             try:
                 top = await asyncio.wait_for(self._rerank(query, top), timeout=self._config.rerank_timeout_s)
             except Exception as exc:
                 logger.warning("Rerank skipped (%s); keeping fusion order", exc)
+                rerank_ran = False
             fused = top + rest
 
         t_rerank = time.perf_counter()
@@ -211,7 +225,12 @@ class SearchPipeline:
             cs["rerank_hit"], cs["rerank_hit"] + cs["rerank_miss"],
         )
 
-        return fused
+        return SearchResult(
+            evidence=fused,
+            active_tools=active,
+            fused_count=fused_count,
+            rerank_ran=rerank_ran,
+        )
 
     async def _available_source_types(self, project_ids: list[str]) -> set[str]:
         result = await self._db.execute(
