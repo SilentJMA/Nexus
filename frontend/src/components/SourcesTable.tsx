@@ -5,6 +5,15 @@ import type { Source } from "@/lib/api";
 import { sourceTypeMeta } from "@/lib/sourceType";
 import { useI18n } from "@/lib/i18n";
 
+const SCHEDULE_KEYS: Record<string, string> = {
+  "Every 15 min": "srcs.sched.m15",
+  "Every 30 min": "srcs.sched.m30",
+  "Every 1 hour": "srcs.sched.h1",
+  "Every 6 hours": "srcs.sched.h6",
+  "Every 24 hours": "srcs.sched.daily",
+  "Manual": "srcs.sched.manual",
+};
+
 interface SourcesTableProps {
   sources: Source[];
   onEdit?: (source: Source) => void;
@@ -250,7 +259,7 @@ export default function SourcesTable({ sources, onEdit, onDelete, onSync, status
                           {source.name}
                         </span>
                         <span className="text-2xs text-muted-foreground">
-                          {typeInfo.label} · {source.schedule}
+                          {typeInfo.label} · {SCHEDULE_KEYS[source.schedule] ? t(SCHEDULE_KEYS[source.schedule]) : source.schedule}
                         </span>
                       </div>
                     </div>
