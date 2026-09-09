@@ -71,6 +71,71 @@ curl -fsS http://localhost:8000/health    # -> {"status":"ok"}
   manual `make migrate` in Docker.
 - Full production guide: [DEPLOYMENT.md](DEPLOYMENT.md).
 
+### Automated Agent Setup
+
+AI agents can bootstrap and configure Nexus end-to-end without human intervention.
+The entire setup is non-interactive by design.
+
+**Full automated setup script:**
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+# 1. Bootstrap the stack (idempotent, non-interactive)
+cd cerebras-knowledge
+./setup.sh --seed
+
+# 2. Wait for backend health
+echo "Waiting for backend..."
+until curl -fsS http://localhost:8000/health >/dev/null 2>&1; do sleep 2; done
+echo "Backend healthy."
+
+# 3. Configure LLM providers (edit config.yaml programmatically)
+# Example: set OpenAI for embeddings and Anthropic for synthesis
+# The agent should edit config.yaml with the user's API keys, then:
+docker compose restart backend
+
+# 4. Wait for restart
+sleep 5
+until curl -fsS http://localhost:8000/health >/dev/null 2>&1; do sleep 2; done
+
+# 5. Verify
+curl -s http://localhost:8000/health
+curl -s http://localhost:3000 -o /dev/null -w "Frontend: HTTP %{http_code}\n"
+echo "Nexus is ready at http://localhost:3000"
+```
+
+**API-driven source management (after setup):**
+
+```bash
+# Create a source via API
+curl -X POST http://localhost:8000/api/sources \
+  -H "DK-API-Key: dk_..." \
+  -H "Content-Type: application/json" \
+  -d '{"name": "My Docs", "type": "custom", "config": {"urls": ["https://docs.example.com"]}}'
+
+# Trigger sync
+curl -X POST http://localhost:8000/api/sources/{id}/sync \
+  -H "DK-API-Key: dk_..."
+
+# Query the knowledge base
+curl -N -X POST http://localhost:8000/api/query \
+  -H "DK-API-Key: dk_..." \
+  -H "Content-Type: application/json" \
+  -d '{"query": "How does authentication work?", "project_ids": []}'
+```
+
+**Key facts for agents:**
+- `setup.sh` auto-generates secrets — never create them manually
+- Never commit `.env` or `config.yaml` — they are gitignored
+- Provider API keys go in `.env`, routing config in `config.yaml`
+- The backend runs 4 uvicorn workers by default (`UVICORN_WORKERS` env var)
+- Database pool: 40 connections + 60 overflow per worker, with `pool_pre_ping`
+- All dependencies (crawl4ai, trafilatura, etc.) are pre-packaged in Docker images
+- Migrations run automatically on boot — never run `make migrate` in Docker
+- Admin account is auto-bootstrapped on first boot
+
 ## Frontend Structure
 
 ### Pages (all in `frontend/src/app/`)
@@ -79,8 +144,9 @@ curl -fsS http://localhost:8000/health    # -> {"status":"ok"}
 |-------|------|-------------|
 | `/` | `page.tsx` | Dashboard — stats cards, recent queries, source health |
 | `/query` | `query/page.tsx` | Knowledge Base — search bar, SSE streaming answers, citations |
-| `/sources` | `sources/page.tsx` | Data sources table with type badges, status, sync schedules |
-| `/projects` | `projects/page.tsx` | Project card grid with member/source counts |
+| `/sources` | `sources/page.tsx` | Data sources — project-grouped table with bulk sync/delete, inline error expansion, status badges |
+| `/sources/add` | `sources/add/page.tsx` | Full add-source page — sectioned cards (basic info, type selection, connector config, sync schedule), breadcrumb nav |
+| `/projects` | `projects/page.tsx` | Project list view with member/source counts and bulk actions |
 | `/settings` | `settings/page.tsx` | 6-tab settings (General, LLM Providers, Search, Auth, Notifications, Language) |
 | `/profile` | `profile/page.tsx` | 3-tab profile (Info, API Keys, Activity). Supports `?tab=api-keys` deep link |
 | `/admin` | `admin/page.tsx` | Members & roles — user CRUD + email invitations (invite/resend/revoke, pending panel) |
@@ -93,18 +159,20 @@ curl -fsS http://localhost:8000/health    # -> {"status":"ok"}
 | `Sidebar.tsx` | Collapsible nav sidebar (280px → 80px) with hover-expand, dark mode toggle |
 | `Header.tsx` | Fixed header — search, ProjectSelector, notifications, user dropdown |
 | `StatsCard.tsx` | Dashboard metric card with icon, value, change indicator |
-| `SourcesTable.tsx` | Data table for sources — type badges, status dots, doc counts |
+| `SourcesTable.tsx` | Data table for sources — project grouping, bulk sync/delete, inline error expansion, type badges, status dots |
 | `SearchBar.tsx` | Query input for the Knowledge Base page |
 | `AnswerPanel.tsx` | Streaming answer display with token-by-token rendering |
 | `CitationPanel.tsx` | Evidence panel showing source citations |
 | `ProjectSelector.tsx` | Dropdown to switch active project context |
+| `UpdateBanner.tsx` | Dismissible admin banner for new version notifications (polls GitHub Releases API) |
 
 ### Type System (`frontend/src/lib/api.ts`)
 
 - `Source` — `status: "healthy" | "warning" | "error"`, `documentCount` (NOT "ok"/"syncing", NOT "embeddings")
 - `Project` — `memberCount`, `sourceCount`
 - Mock data: `MOCK_SOURCES`, `MOCK_PROJECTS`, `MOCK_RECENT_QUERIES`, `MOCK_STATS`
-- API functions: `fetchProjects()`, `queryKnowledgeBase()` (SSE stream)
+- `VersionInfo` — `currentVersion`, `latestVersion`, `updateAvailable`, `releaseName`, `releaseUrl`
+- API functions: `fetchProjects()`, `queryKnowledgeBase()` (SSE stream), `checkVersion()`
 
 ### Internationalization (`frontend/src/lib/i18n.tsx` + `frontend/src/lib/locales/`)
 
@@ -166,6 +234,7 @@ invariants unit-testable without HTTP (`backend/tests/test_*_repository.py`).
 | `/api/invitations/{id}` | DELETE | Admin | Revoke (status → revoked) |
 | `/api/invitations/lookup/{token}` | GET | No | PUBLIC — invite details for the accept page |
 | `/api/invitations/accept` | POST | No | PUBLIC — `{token, name?}` provisions the user |
+| `/api/version` | GET | Admin | Version check — polls GitHub Releases API (1h cache), returns current/latest version and update availability |
 
 ### Auth (`backend/app/api/auth.py`)
 
@@ -183,38 +252,43 @@ Enums: `SourceType` (slack/code/wiki/custom), `UserRole` (admin/member/viewer), 
 ### Configuration (`backend/app/config.py`)
 
 - Loads from `config.yaml` with `${VAR:-default}` environment variable substitution
-- Pydantic models: `Settings` → `ProvidersConfig`, `AuthConfig`, `DatabaseConfig`, `ServerConfig`
+- Pydantic models: `Settings` → `ProvidersConfig`, `AuthConfig`, `DatabaseConfig` (pool_size=40, max_overflow=60, pool_pre_ping=True), `ServerConfig`, `SearchConfig` (incl. `AnswerCacheConfig`: enabled=True, similarity_threshold=0.95)
 - `DK_CONFIG_PATH` env var controls config file location (default: `../config.yaml`)
 
 ### Provider System (`backend/app/providers/`)
 
 | File | Provider | Embed | Complete | Rerank |
 |------|----------|-------|----------|--------|
-| `anthropic.py` | Anthropic Claude | Stub (zeros) | Streaming Messages API | Stub (original order) |
-| `openai_provider.py` | OpenAI | Embeddings API | Streaming Chat Completions | Stub (original order) |
-| `ollama.py` | Ollama (local) | `/api/embeddings` | Streaming `/api/chat` | Stub (original order) |
+| `anthropic.py` | Anthropic Claude | NotImplementedError | Streaming Messages API | LLM rerank |
+| `openai_provider.py` | OpenAI | Embeddings API | Streaming Chat Completions | LLM rerank |
+| `ollama.py` | Ollama (local) | `/api/embeddings` | Streaming `/api/chat` | LLM rerank |
 
-All use `httpx.AsyncClient` with streaming. Reranking is stubbed across all providers.
+All use `httpx.AsyncClient` with streaming and connection pooling (`max_connections=200`, `max_keepalive_connections=50`). Reranking uses LLM-based scoring via `app/providers/rerank.py`.
 
 ## What's Implemented vs Stubbed
 
 ### Implemented
-- Full database schema with migrations (12 tables, HNSW + GIN indexes)
+- Full database schema with migrations (15 tables, HNSW + GIN indexes, content-hash dedup)
 - FastAPI app with lifespan, middleware, CORS
-- Provider abstraction with 3 providers (Anthropic, OpenAI, Ollama)
-- Search pipeline structure with RRF fusion
-- SSE streaming query endpoint
+- Provider abstraction with 3 providers (Anthropic, OpenAI, Ollama), connection-pooled httpx clients
+- Search pipeline with RRF fusion, IDF-boosted fulltext, age decay, context expansion
+- SSE streaming query endpoint with client disconnect detection
 - API key auth (SHA-256 hash + lookup)
-- Complete frontend with 9 pages + 8 components
-- Dark mode, collapsible sidebar, responsive layout
+- Complete frontend with 10 pages + 9 components
+- Dark mode, collapsible sidebar, responsive layout, i18n (5 languages incl. RTL Arabic)
 
 ### Also Implemented
 - Persisted chat (`conversations`, `conversation_messages`), history-aware follow-ups, rename/delete, multi-project search
 - Search: source-type-aware planning, cached query embedding, concurrent retrievers, bounded LLM rerank (`rerank_enabled` / `rerank_timeout_s`)
 - Settings UI persisting `app`/`server`/`providers`/`search`/`auth` to `config.yaml` with hot reload; `POST /api/settings/test-provider`
 - Users: `/api/me` + JSONB `preferences`; derived notifications with read tracking; analytics from `audit_log` `query` rows
-- `SyncScheduler`: interval polling, on-demand sync, orphan reset on start-up, stale-sync watchdog (`app.stale_sync_timeout_minutes`, uses `data_sources.sync_started_at`)
+- `SyncScheduler`: interval polling, on-demand sync, orphan reset on start-up, stale-sync watchdog, content-hash dedup (skip unchanged, update changed, clean stale)
 - Hourly retention purge of audit/query logs; MCP server with 7 tools
+- Production scaling: multi-worker uvicorn (4 default), DB pool (40+60), httpx limits (200/50), Redis pool (50), SSE disconnect detection
+- Update notifications: admin banner polling GitHub Releases API (1h cache)
+- Full add-source page (`/sources/add`) with sectioned card layout, connector-specific config
+- Sources table with project grouping, bulk sync/delete, inline error expansion
+- Semantic answer cache enabled by default (threshold 0.95, auto-invalidated on sync)
 
 ### Stubbed / TODO
 - OIDC JWT validation (`_validate_oidc_token` returns None — issuer/audience/JWKS are configurable but not verified)

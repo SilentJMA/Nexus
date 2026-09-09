@@ -11,8 +11,11 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across six parallel r
 - **Multi-Source Ingestion** — Built-in connectors for Slack (Socket Mode), GitHub, Confluence, Notion, and arbitrary URLs, plus a unified web ingestion pipeline that auto-routes to the best extraction engine (trafilatura for static HTML/feeds/sitemaps, crawl4ai for JS-heavy pages/PDFs/deep crawls)
 - **Conversational Chat** — Persisted conversation history with history-aware follow-ups, rename/delete, Markdown answers with clickable numbered citations, and search across one, several, or all projects at once
 - **Fast Retrieval** — Source-type-aware retriever planning (no LLM planning call), concurrent retrievers, and a bounded LLM rerank that falls back to fusion order — search phase typically < 1 s
-- **Caching & Cost Control** — A shared Redis + in-process cache layer for the paid query path: query embeddings and LLM rerank scores are cached across requests, the synthesis prompt is structured as a cacheable prefix for provider prompt caching (Anthropic `cache_control`, OpenAI/OpenRouter automatic), and an opt-in per-project semantic answer cache returns a stored answer for near-identical questions. Per-query token usage and cache hit-rates are logged and exposed on `/api/analytics`
-- **Self-service Settings** — Every config section (instance, providers, search, auth, server) editable in the UI and hot-reloaded, with live provider connection tests and an equivalent-YAML preview. The Search tab tunes the full pipeline including context shaping and the opt-in answer cache (threshold, TTL, per-project opt-in)
+- **Caching & Cost Control** — A shared Redis + in-process cache layer for the paid query path: query embeddings and LLM rerank scores are cached across requests, the synthesis prompt is structured as a cacheable prefix for provider prompt caching (Anthropic `cache_control`, OpenAI/OpenRouter automatic), and a semantic answer cache (enabled by default, similarity threshold 0.95) returns a stored answer for near-identical questions — automatically invalidated when a source finishes a sync. Per-query token usage and cache hit-rates are logged and exposed on `/api/analytics`
+- **Document Deduplication** — Content-hash-based deduplication prevents duplicate embeddings during sync. Each document is SHA-256 hashed; unchanged documents are skipped, updated documents are replaced in-place, and stale documents (removed from the source) are automatically cleaned up
+- **Production Scaling** — Multi-worker uvicorn (4 workers by default, configurable via `UVICORN_WORKERS`), database connection pooling (pool_size=40, max_overflow=60, pool_pre_ping), httpx connection limits on all LLM providers (200 max, 50 keepalive), Redis connection pooling (50 max), and SSE disconnect detection to free resources when clients drop
+- **Update Notifications** — Admins see a dismissible banner when a new version is available on GitHub, with a link to the release page. Polls the GitHub Releases API with a 1-hour cache
+- **Self-service Settings** — Every config section (instance, providers, search, auth, server) editable in the UI and hot-reloaded, with live provider connection tests and an equivalent-YAML preview. The Search tab tunes the full pipeline including context shaping and the answer cache (threshold, TTL, per-project opt-in)
 - **Operations Built In** — Derived notifications (sync failures, stale sources) with per-user preferences, analytics from the query log, retention purge, and a watchdog that resets syncs stuck in `running`
 - **Multilingual UI (i18n)** — The entire web interface ships in **English, French, Spanish, German, and Arabic**, chosen per user in Settings → Language (or the header switcher) and persisted in the browser. Arabic switches the whole app to right-to-left. A lightweight client-side dictionary with English fallback means untranslated strings degrade gracefully rather than break
 - **Three Interfaces** — Web UI, CLI, and MCP server for integration with Claude Code, Cursor, or any MCP-compatible client
@@ -39,7 +42,7 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across six parallel r
 | Frontend | Next.js 15, Tailwind CSS v4, Inter font, TypeScript, i18n (5 languages incl. RTL Arabic) |
 | Backend | Python 3.12, FastAPI, SQLAlchemy 2.0 (async), Alembic |
 | Database | PostgreSQL 17 + pgvector (HNSW indexes) |
-| Cache | Redis 7 — rate limiting + query-path cache (embeddings, rerank scores, semantic answers), with a bounded in-process fallback |
+| Cache | Redis 7 (50 max connections) — rate limiting + query-path cache (embeddings, rerank scores, semantic answers), with a bounded in-process fallback |
 | Search | 6 retriever strategies → RRF fusion → LLM reranking |
 | Auth | OIDC (Google, Okta, Azure AD) + API key authentication (SHA-256 hashed) |
 
@@ -78,6 +81,66 @@ explicitly set; there are no hardcoded defaults), and `docker compose restart ba
 You can also configure providers from **Settings → LLM Providers** in the UI.
 
 To load demo data: `./setup.sh --seed` or `make seed`.
+
+### AI Agent Setup (Automated)
+
+AI coding agents (Claude Code, Cursor, Aider, etc.) can bootstrap Nexus end-to-end without human intervention. The setup is designed to be fully non-interactive:
+
+```bash
+# 1. Clone and run setup (zero interaction required)
+git clone https://github.com/SilentJMA/DieKG.git
+cd DieKG/cerebras-knowledge
+./setup.sh --seed
+
+# 2. Wait for health
+until curl -fsS http://localhost:8000/health >/dev/null 2>&1; do sleep 2; done
+
+# 3. Configure LLM providers via config.yaml
+#    Edit config.yaml to set provider routing, then restart:
+docker compose restart backend
+
+# 4. Verify the stack
+curl -s http://localhost:8000/health          # {"status":"ok"}
+curl -s http://localhost:3000 -o /dev/null -w "%{http_code}"  # 200
+```
+
+**What the agent gets for free:**
+- `setup.sh` is fully idempotent — safe to re-run at any time
+- Secrets (`SESSION_SECRET`, `ENCRYPTION_KEY`) are auto-generated on first run
+- Database migrations run automatically on backend boot (no manual `make migrate`)
+- Admin account is bootstrapped automatically on first boot
+- Demo data is loaded with `--seed` (sources, projects, documents, analytics)
+- All dependencies (including crawl4ai, trafilatura) are packaged in the Docker images
+- The backend runs 4 uvicorn workers by default for production-grade concurrency
+
+**Agent configuration flow:**
+
+| Step | Command | What it does |
+|------|---------|--------------|
+| Bootstrap | `./setup.sh` | Creates config, generates secrets, builds images, starts stack |
+| Provider keys | Edit `.env` | Add `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY` |
+| Provider routing | Edit `config.yaml` | Set `providers.embed`, `providers.synthesize`, etc. |
+| Apply config | `docker compose restart backend` | Hot-reloads config on restart |
+| Health check | `curl http://localhost:8000/health` | Confirms backend is ready |
+| Seed data | `make seed` | Loads demo sources and projects (optional) |
+| Add sources | `POST /api/sources` | Create sources via API with `DK-API-Key` header |
+| Trigger sync | `POST /api/sources/{id}/sync` | Start ingestion for a source |
+
+**For MCP integration** (use Nexus as a tool from your agent):
+
+```json
+{
+  "mcpServers": {
+    "nexus": {
+      "command": "nexus",
+      "args": ["mcp"],
+      "env": { "DK_API_KEY": "dk_..." }
+    }
+  }
+}
+```
+
+See [AGENTS.md](AGENTS.md) for full agent instructions including codebase conventions, architecture details, and the complete API reference.
 
 For production hardening (public URLs, TLS/reverse proxy, backups, upgrades), see
 **[DEPLOYMENT.md](DEPLOYMENT.md)**.
@@ -153,10 +216,10 @@ search:
     wiki_half_life_days: 365    # Wiki pages stay relevant longer
     code_half_life_days: 180
     custom_half_life_days: 365
-  answer_cache:                  # opt-in semantic answer cache (default off)
-    enabled: false
-    project_ids: []              # only these projects are eligible
-    similarity_threshold: 0.97   # cosine similarity for a cache hit
+  answer_cache:                  # semantic answer cache (enabled by default)
+    enabled: true
+    project_ids: []              # empty = all projects eligible
+    similarity_threshold: 0.95   # cosine similarity for a cache hit
     ttl_seconds: 3600
     max_entries_per_scope: 32
 ```
@@ -164,8 +227,8 @@ search:
 The **answer cache** returns a stored answer for a near-identical first-turn query instead of
 re-running retrieval and synthesis. It is invalidated instantly when a project's source finishes a
 sync or its source links change, so a cached answer never outlives the corpus it was drawn from.
-Enable it per project only after checking answer quality — it trades staleness risk for latency and
-token savings, which is why it is off by default.
+Enabled by default with a 0.95 similarity threshold, which allows minor rephrasings to hit the
+cache while preserving answer quality. Disable per project if freshness matters more than latency.
 
 ### Instance & Operations (`config.yaml`)
 
@@ -181,6 +244,24 @@ app:
 
 All of the above — plus authentication and server settings — can be edited from **Settings** in the web UI (admins only); the UI writes `config.yaml` and hot-reloads the backend. See `config.example.yaml` for the fully commented reference.
 
+### Production Scaling
+
+The backend is configured for production concurrency out of the box:
+
+```yaml
+# Environment variables (override in .env or docker-compose.yml)
+UVICORN_WORKERS=4                # Number of uvicorn workers (default: 4)
+UVICORN_LIMIT_CONCURRENCY=500    # Max concurrent connections per worker
+
+# config.yaml
+database:
+  pool_size: 40          # Connections per worker (40 × 4 workers = 160 pool)
+  max_overflow: 60       # Burst capacity (60 × 4 = 240 additional)
+  pool_pre_ping: true    # Detect broken connections before use
+```
+
+All LLM provider HTTP clients use connection pooling (200 max connections, 50 keepalive), and Redis is pooled at 50 max connections. SSE streaming detects client disconnects and frees resources immediately.
+
 ### Environment Variables (`.env`)
 
 | Variable | Description |
@@ -189,10 +270,12 @@ All of the above — plus authentication and server settings — can be edited f
 | `OPENAI_API_KEY` | OpenAI API key for embeddings/reranking |
 | `OIDC_CLIENT_ID` | OAuth client ID for SSO |
 | `OIDC_CLIENT_SECRET` | OAuth client secret |
-| `SESSION_SECRET` | Session signing secret |
-| `ENCRYPTION_KEY` | Fernet key for encrypting source credentials |
+| `SESSION_SECRET` | Session signing secret (auto-generated by `setup.sh`) |
+| `ENCRYPTION_KEY` | Fernet key for encrypting source credentials (auto-generated) |
 | `SLACK_APP_TOKEN` | Slack app-level token (for Socket Mode) |
 | `SLACK_BOT_TOKEN` | Slack bot token |
+| `UVICORN_WORKERS` | Number of backend workers (default: 4) |
+| `UVICORN_LIMIT_CONCURRENCY` | Max concurrent connections per worker (default: 500) |
 
 ## MCP Server
 
@@ -289,7 +372,7 @@ async for doc in ingest_url("https://docs.example.com", config=config):
 
 ## Database Schema
 
-Nexus uses separate embedding tables per source type (`slack_embeddings`, `code_embeddings`, `wiki_embeddings`, `custom_embeddings`) with identical schemas, unified via a Postgres VIEW for cross-source queries. Each table uses pgvector with HNSW indexes for sub-linear similarity search.
+Nexus uses separate embedding tables per source type (`slack_embeddings`, `code_embeddings`, `wiki_embeddings`, `custom_embeddings`) with identical schemas, unified via a Postgres VIEW for cross-source queries. Each table uses pgvector with HNSW indexes for sub-linear similarity search. A `content_hash` column (SHA-256) on each embedding table enables content-based deduplication — unchanged documents are skipped during sync, and stale documents are automatically cleaned up.
 
 Key tables: `users` (with JSONB `preferences`), `projects`, `project_members`, `project_sources`, `data_sources`, `conversations`, `conversation_messages`, `api_keys`, `invitations`, `audit_log`, `term_stats` (for BM25/IDF scoring).
 
@@ -308,12 +391,12 @@ Key tables: `users` (with JSONB `preferences`), `projects`, `project_members`, `
 │   │   └── synthesis_prompt.py  # Cacheable synthesis system prompt (stable prefix)
 │   ├── alembic/            # Database migrations
 │   ├── scripts/            # bootstrap.py (first-run admin), seed_showcase_data.py
-│   ├── entrypoint.sh       # Runs migrations, bootstrap, then starts uvicorn
+│   ├── entrypoint.sh       # Runs migrations, bootstrap, then starts multi-worker uvicorn
 │   └── Dockerfile
 ├── frontend/
 │   ├── src/
-│   │   ├── app/            # Next.js pages (dashboard, sources, projects, query, profile, settings, admin, setup)
-│   │   ├── components/     # Sidebar, Header, StatsCard, SourcesTable, SearchBar
+│   │   ├── app/            # Next.js pages (dashboard, sources, sources/add, projects, query, profile, settings, admin, setup)
+│   │   ├── components/     # Sidebar, Header, StatsCard, SourcesTable, SearchBar, UpdateBanner
 │   │   └── lib/            # API client + types, i18n context (i18n.tsx) + locale dictionaries (locales/)
 │   └── Dockerfile
 ├── docker/
