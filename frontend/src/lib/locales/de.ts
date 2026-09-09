@@ -217,6 +217,8 @@ export const de: Record<string, string> = {
   "srca.configSub": "Geben Sie die Verbindungsdetails für diese Quelle an.",
   "srca.schedule": "Synchronisierungsplan",
   "srca.scheduleSub": "Wie oft soll diese Quelle synchronisiert werden.",
+  "upd.available": "Nexus {version} ist verfügbar",
+  "upd.viewRelease": "Version anzeigen",
   "projp.err.sync": "Quellen des Projekts konnten nicht synchronisiert werden",
   "projp.search": "Projekte suchen...",
   "projp.col.name": "Name",

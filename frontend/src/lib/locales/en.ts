@@ -266,6 +266,8 @@ export const en: Record<string, string> = {
   "srca.configSub": "Provide the connection details for this source.",
   "srca.schedule": "Sync Schedule",
   "srca.scheduleSub": "How often should this source be synchronized.",
+  "upd.available": "Nexus {version} is available",
+  "upd.viewRelease": "View release",
   "srcs.subtitle": "Connect and manage the integrations that feed your knowledge base.",
   "srcs.refresh": "Refresh",
   "srcs.tile.total": "Total",

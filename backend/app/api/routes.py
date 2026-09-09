@@ -182,6 +182,55 @@ async def health_check() -> dict[str, str]:
     return {"status": "ok"}
 
 
+NEXUS_VERSION = "0.1.0"
+GITHUB_REPO = "SilentJMA/DieKG"
+_update_cache: dict[str, Any] = {"data": None, "checked_at": 0.0}
+
+
+@router.get("/version")
+async def version_info(
+    request: Request,
+    user=Depends(require_role("admin")),
+) -> dict[str, Any]:
+    """Check current version and whether an update is available."""
+    import httpx
+
+    now = time.time()
+    cache_ttl = 3600  # re-check at most once per hour
+    if _update_cache["data"] and (now - _update_cache["checked_at"]) < cache_ttl:
+        return _update_cache["data"]
+
+    result: dict[str, Any] = {
+        "current_version": NEXUS_VERSION,
+        "latest_version": None,
+        "update_available": False,
+        "release_url": None,
+        "release_date": None,
+        "release_name": None,
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(
+                f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
+                headers={"Accept": "application/vnd.github.v3+json"},
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                latest = data.get("tag_name", "").lstrip("v")
+                result["latest_version"] = latest
+                result["update_available"] = latest != NEXUS_VERSION
+                result["release_url"] = data.get("html_url")
+                result["release_date"] = data.get("published_at")
+                result["release_name"] = data.get("name")
+    except Exception:
+        pass
+
+    _update_cache["data"] = result
+    _update_cache["checked_at"] = now
+    return result
+
+
 @router.get("/setup/status")
 async def setup_status(request: Request) -> dict[str, Any]:
     """Public endpoint: check if the system has been set up (users exist)."""

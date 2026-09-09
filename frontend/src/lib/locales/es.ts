@@ -217,6 +217,8 @@ export const es: Record<string, string> = {
   "srca.configSub": "Proporciona los detalles de conexión para esta fuente.",
   "srca.schedule": "Programación de sincronización",
   "srca.scheduleSub": "Con qué frecuencia debe sincronizarse esta fuente.",
+  "upd.available": "Nexus {version} está disponible",
+  "upd.viewRelease": "Ver versión",
   "projp.err.sync": "No se pudieron sincronizar las fuentes del proyecto",
   "projp.search": "Buscar proyectos...",
   "projp.col.name": "Nombre",

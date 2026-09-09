@@ -777,3 +777,20 @@ export function queryKnowledgeBase(
 
   return stream;
 }
+
+export interface VersionInfo {
+  current_version: string;
+  latest_version: string | null;
+  update_available: boolean;
+  release_url: string | null;
+  release_date: string | null;
+  release_name: string | null;
+}
+
+export async function checkVersion(): Promise<VersionInfo | null> {
+  try {
+    return await request<VersionInfo>("/api/version", { errorMessage: "Version check failed" });
+  } catch {
+    return null;
+  }
+}

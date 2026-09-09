@@ -6,6 +6,7 @@ import { Inter } from "next/font/google";
 import "./globals.css";
 import Sidebar from "@/components/Sidebar";
 import Header from "@/components/Header";
+import UpdateBanner from "@/components/UpdateBanner";
 import { I18nProvider } from "@/lib/i18n";
 
 const inter = Inter({
@@ -123,7 +124,10 @@ export default function RootLayout({
               sidebarCollapsed={sidebarCollapsed}
               onMobileMenuToggle={toggleMobileMenu}
             />
-            <main className="px-4 pt-[86px] pb-8 lg:px-6">{children}</main>
+            <div className="pt-[72px]">
+              <UpdateBanner />
+            </div>
+            <main className="px-4 pt-3.5 pb-8 lg:px-6">{children}</main>
           </div>
         </I18nProvider>
       </body>

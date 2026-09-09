@@ -215,6 +215,8 @@ export const ar: Record<string, string> = {
   "srca.configSub": "قدّم تفاصيل الاتصال لهذا المصدر.",
   "srca.schedule": "جدول المزامنة",
   "srca.scheduleSub": "كم مرة يجب مزامنة هذا المصدر.",
+  "upd.available": "Nexus {version} متاح",
+  "upd.viewRelease": "عرض الإصدار",
   "projp.err.sync": "فشل مزامنة مصادر المشروع",
   "projp.search": "البحث عن مشاريع...",
   "projp.col.name": "الاسم",
