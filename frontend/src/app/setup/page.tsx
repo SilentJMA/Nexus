@@ -17,15 +17,37 @@ export default function SetupPage() {
   const [generatedKey, setGeneratedKey] = useState("");
   const [copied, setCopied] = useState(false);
   const [checking, setChecking] = useState(true);
+  const [backendDown, setBackendDown] = useState(false);
 
   useEffect(() => {
-    fetch(`${API_BASE}/api/setup/status`)
-      .then((r) => r.json())
-      .then((data) => {
-        setCanCreateAdmin(!data.has_api_keys);
-        setChecking(false);
-      })
-      .catch(() => setChecking(false));
+    let cancelled = false;
+    let attempts = 0;
+
+    function checkStatus() {
+      fetch(`${API_BASE}/api/setup/status`)
+        .then((r) => r.json())
+        .then((data) => {
+          if (cancelled) return;
+          setBackendDown(false);
+          setCanCreateAdmin(!data.has_api_keys);
+          setChecking(false);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          attempts++;
+          if (attempts <= 30) {
+            setBackendDown(true);
+            setChecking(true);
+            setTimeout(checkStatus, 2000);
+          } else {
+            setBackendDown(true);
+            setChecking(false);
+          }
+        });
+    }
+
+    checkStatus();
+    return () => { cancelled = true; };
   }, []);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -107,8 +129,32 @@ export default function SetupPage() {
 
   if (checking) {
     return (
-      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
-        <p style={{ color: "var(--text-secondary, #64748b)" }}>Connecting to backend...</p>
+      <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 8 }}>
+        <p style={{ color: "var(--text-secondary, #64748b)" }}>
+          {backendDown ? "Waiting for backend to start..." : "Connecting to backend..."}
+        </p>
+        {backendDown && (
+          <p style={{ color: "var(--text-secondary, #94a3b8)", fontSize: 13 }}>
+            The backend is still starting up. This usually takes 10–30 seconds.
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  if (backendDown) {
+    return (
+      <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12 }}>
+        <p style={{ color: "var(--text-primary, #0f172a)", fontWeight: 600 }}>Cannot reach the backend</p>
+        <p style={{ color: "var(--text-secondary, #64748b)", fontSize: 13 }}>
+          Make sure the backend is running on {API_BASE}
+        </p>
+        <button
+          onClick={() => { setChecking(true); setBackendDown(false); window.location.reload(); }}
+          style={{ marginTop: 8, padding: "8px 20px", fontSize: 14, fontWeight: 600, color: "#fff", background: "#4F46E5", border: "none", borderRadius: 8, cursor: "pointer" }}
+        >
+          Retry
+        </button>
       </div>
     );
   }

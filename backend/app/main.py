@@ -54,10 +54,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         db, registry, settings.search, session_factory=session_factory,
     )
 
-    # Create a default pipeline with a placeholder session for the /query route
-    # (the middleware below will inject the real per-request session)
-    app.state.search_pipeline = None
-
     # Background sync scheduler
     from datetime import timedelta
     scheduler = SyncScheduler(
@@ -137,7 +133,7 @@ def create_app() -> FastAPI:
         async with session_factory() as session:
             request.state.db = session
             # Inject a search pipeline scoped to this session
-            request.app.state.search_pipeline = request.app.state.search_pipeline_factory(session)
+            request.state.search_pipeline = request.app.state.search_pipeline_factory(session)
             response = await call_next(request)
         return response
 

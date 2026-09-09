@@ -292,7 +292,7 @@ async def query(
     await check_rate_limit(request, str(user.id))
     await check_token_budget(request, str(user.id), user.role.value if hasattr(user.role, 'value') else str(user.role))
 
-    pipeline = request.app.state.search_pipeline
+    pipeline = request.state.search_pipeline
     db: AsyncSession = request.state.db
 
     conversation: Conversation | None = None
