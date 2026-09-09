@@ -31,11 +31,13 @@ export default function SourcesPage() {
   const [statusFilter, setStatusFilter] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: "info" | "success" | "error" } | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
 
   const loadSources = useCallback(async () => {
     setLoading(true);
-    const data = await fetchSources();
+    const [data, projs] = await Promise.all([fetchSources(), fetchProjects()]);
     setSources(data);
+    setProjects(projs);
     setLoading(false);
   }, []);
 
@@ -111,6 +113,30 @@ export default function SourcesPage() {
       setSources((prev) => prev.filter((s) => s.id !== deleteTarget.id));
       showToast(t("srcs.toast.deleted", { name: deleteTarget.name }), "success");
       setDeleteTarget(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("srcs.err.delete"));
+    }
+  };
+
+  const handleBulkSync = async (ids: string[]) => {
+    showToast(t("srct.syncStarted", { n: ids.length }), "info");
+    try {
+      await Promise.all(ids.map((id) => syncSource(id)));
+      setSources((prev) =>
+        prev.map((s) => ids.includes(s.id) ? { ...s, status: "warning" as const } : s)
+      );
+      setTimeout(loadSources, 5000);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t("srcs.toast.syncFailed"), "error");
+    }
+  };
+
+  const handleBulkDelete = async (ids: string[]) => {
+    setError(null);
+    try {
+      await Promise.all(ids.map((id) => deleteSource(id)));
+      setSources((prev) => prev.filter((s) => !ids.includes(s.id)));
+      showToast(t("srcs.toast.deleted", { name: `${ids.length} sources` }), "success");
     } catch (err) {
       setError(err instanceof Error ? err.message : t("srcs.err.delete"));
     }
@@ -227,9 +253,12 @@ export default function SourcesPage() {
       ) : (
         <SourcesTable
           sources={sources}
+          projects={projects}
           onEdit={(source) => setEditTarget(source)}
           onDelete={(source) => setDeleteTarget(source)}
           onSync={handleSync}
+          onBulkSync={handleBulkSync}
+          onBulkDelete={handleBulkDelete}
           statusFilter={statusFilter}
           onStatusFilterChange={setStatusFilter}
         />

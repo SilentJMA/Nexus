@@ -16,9 +16,12 @@ const SCHEDULE_KEYS: Record<string, string> = {
 
 interface SourcesTableProps {
   sources: Source[];
+  projects?: { id: string; name: string }[];
   onEdit?: (source: Source) => void;
   onDelete?: (source: Source) => void;
   onSync?: (source: Source) => void;
+  onBulkSync?: (ids: string[]) => void;
+  onBulkDelete?: (ids: string[]) => void;
   /** Optional controlled status filter ("" = all). When provided with
    *  onStatusFilterChange, the table's status dropdown becomes controlled. */
   statusFilter?: string;
@@ -113,7 +116,7 @@ function ActionMenu({ source, onEdit, onDelete, onSync }: {
   );
 }
 
-export default function SourcesTable({ sources, onEdit, onDelete, onSync, statusFilter: statusFilterProp, onStatusFilterChange }: SourcesTableProps) {
+export default function SourcesTable({ sources, projects, onEdit, onDelete, onSync, onBulkSync, onBulkDelete, statusFilter: statusFilterProp, onStatusFilterChange }: SourcesTableProps) {
   const { t } = useI18n();
   const [search, setSearch] = useState("");
   const [statusFilterInternal, setStatusFilterInternal] = useState<string>("");
@@ -123,6 +126,27 @@ export default function SourcesTable({ sources, onEdit, onDelete, onSync, status
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [groupByProject, setGroupByProject] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
+  const [expandedErrors, setExpandedErrors] = useState<Set<string>>(new Set());
+
+  const projectMap = new Map((projects || []).map((p) => [p.id, p.name]));
+
+  const toggleGroup = (key: string) => {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  };
+
+  const toggleError = (id: string) => {
+    setExpandedErrors((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -188,6 +212,42 @@ export default function SourcesTable({ sources, onEdit, onDelete, onSync, status
           </p>
         </div>
         <div className="flex items-center gap-2.5">
+          {selected.size > 0 && (
+            <>
+              {onBulkSync && (
+                <button
+                  onClick={() => onBulkSync([...selected])}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-2sm font-medium text-foreground hover:bg-secondary"
+                >
+                  <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182" />
+                  </svg>
+                  {t("srct.bulkSync", { n: selected.size })}
+                </button>
+              )}
+              {onBulkDelete && (
+                <button
+                  onClick={() => onBulkDelete([...selected])}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-destructive px-3 py-1.5 text-2sm font-medium text-destructive-foreground hover:opacity-90"
+                >
+                  {t("srct.bulkDelete", { n: selected.size })}
+                </button>
+              )}
+            </>
+          )}
+          {projects && projects.length > 0 && (
+            <button
+              onClick={() => setGroupByProject((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-2sm font-medium ${
+                groupByProject ? "border-primary bg-primary/10 text-primary" : "border-border text-foreground hover:bg-secondary"
+              }`}
+            >
+              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 7.125C2.25 6.504 2.754 6 3.375 6h6c.621 0 1.125.504 1.125 1.125v3.75c0 .621-.504 1.125-1.125 1.125h-6a1.125 1.125 0 0 1-1.125-1.125v-3.75ZM14.25 8.625c0-.621.504-1.125 1.125-1.125h5.25c.621 0 1.125.504 1.125 1.125v8.25c0 .621-.504 1.125-1.125 1.125h-5.25a1.125 1.125 0 0 1-1.125-1.125v-8.25ZM3.75 16.125c0-.621.504-1.125 1.125-1.125h5.25c.621 0 1.125.504 1.125 1.125v2.25c0 .621-.504 1.125-1.125 1.125h-5.25a1.125 1.125 0 0 1-1.125-1.125v-2.25Z" />
+              </svg>
+              {t("srct.groupByProject")}
+            </button>
+          )}
           <label className="relative">
             <svg className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
@@ -235,56 +295,73 @@ export default function SourcesTable({ sources, onEdit, onDelete, onSync, status
             </tr>
           </thead>
           <tbody>
-            {filtered.map((source) => {
-              const typeInfo = sourceTypeMeta(source.type);
-              const statusInfo = STATUS_CONFIG[source.status];
-
-              return (
-                <tr key={source.id} className="border-b border-border last:border-b-0 transition-colors hover:bg-muted/50">
-                  <td className="px-6 py-3.5 text-center">
-                    <input
-                      type="checkbox"
-                      checked={selected.has(source.id)}
-                      onChange={() => toggleOne(source.id)}
-                      className="h-4 w-4 rounded border-border text-primary focus:ring-primary"
-                    />
-                  </td>
-                  <td className="px-6 py-3.5">
-                    <div className="flex items-center gap-2.5">
-                      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${typeInfo.tint}`}>
-                        {typeInfo.icon("h-[18px] w-[18px]")}
-                      </span>
-                      <div className="flex flex-col">
-                        <span className="text-2sm font-medium text-card-foreground">
-                          {source.name}
-                        </span>
-                        <span className="text-2xs text-muted-foreground">
-                          {typeInfo.label} · {SCHEDULE_KEYS[source.schedule] ? t(SCHEDULE_KEYS[source.schedule]) : source.schedule}
-                        </span>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-6 py-3.5 text-2sm text-card-foreground">
-                    {typeInfo.label}
-                  </td>
-                  <td className="px-6 py-3.5">
-                    <span className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-2xs font-medium ${statusInfo.color}`}>
-                      <span className={`h-1.5 w-1.5 rounded-full ${DOT_COLORS[source.status]}`} />
-                      {t(statusInfo.labelKey)}
-                    </span>
-                  </td>
-                  <td className="px-6 py-3.5 text-2sm text-card-foreground">
-                    {source.documentCount.toLocaleString()}
-                  </td>
-                  <td className="px-6 py-3.5 text-2sm text-muted-foreground">
-                    {source.lastSync}
-                  </td>
-                  <td className="px-6 py-3.5 text-center">
-                    <ActionMenu source={source} onEdit={onEdit} onDelete={onDelete} onSync={onSync} />
-                  </td>
-                </tr>
-              );
-            })}
+            {groupByProject ? (
+              (() => {
+                const groups = new Map<string, Source[]>();
+                for (const s of filtered) {
+                  const pid = s.projectIds?.[0] || "__none__";
+                  if (!groups.has(pid)) groups.set(pid, []);
+                  groups.get(pid)!.push(s);
+                }
+                const sortedKeys = [...groups.keys()].sort((a, b) => {
+                  if (a === "__none__") return 1;
+                  if (b === "__none__") return -1;
+                  return (projectMap.get(a) || "").localeCompare(projectMap.get(b) || "");
+                });
+                return sortedKeys.map((key) => {
+                  const groupSources = groups.get(key)!;
+                  const collapsed = collapsedGroups.has(key);
+                  const groupName = key === "__none__" ? t("srct.noProject") : (projectMap.get(key) || key);
+                  return (
+                    <SourceGroup key={key}>
+                      <tr
+                        className="cursor-pointer border-b border-border bg-secondary/50 hover:bg-secondary"
+                        onClick={() => toggleGroup(key)}
+                      >
+                        <td colSpan={7} className="px-6 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <svg className={`h-3.5 w-3.5 text-muted-foreground transition-transform ${collapsed ? "" : "rotate-90"}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                              <path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
+                            </svg>
+                            <span className="text-2sm font-semibold text-card-foreground">{groupName}</span>
+                            <span className="text-2xs text-muted-foreground">({groupSources.length})</span>
+                          </div>
+                        </td>
+                      </tr>
+                      {!collapsed && groupSources.map((source) => (
+                        <SourceRow
+                          key={source.id}
+                          source={source}
+                          selected={selected.has(source.id)}
+                          onToggle={() => toggleOne(source.id)}
+                          onEdit={onEdit}
+                          onDelete={onDelete}
+                          onSync={onSync}
+                          errorExpanded={expandedErrors.has(source.id)}
+                          onToggleError={() => toggleError(source.id)}
+                          t={t}
+                        />
+                      ))}
+                    </SourceGroup>
+                  );
+                });
+              })()
+            ) : (
+              filtered.map((source) => (
+                <SourceRow
+                  key={source.id}
+                  source={source}
+                  selected={selected.has(source.id)}
+                  onToggle={() => toggleOne(source.id)}
+                  onEdit={onEdit}
+                  onDelete={onDelete}
+                  onSync={onSync}
+                  errorExpanded={expandedErrors.has(source.id)}
+                  onToggleError={() => toggleError(source.id)}
+                  t={t}
+                />
+              ))
+            )}
             {filtered.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-5 py-12 text-center text-2sm text-muted-foreground">
@@ -296,5 +373,104 @@ export default function SourcesTable({ sources, onEdit, onDelete, onSync, status
         </table>
       </div>
     </div>
+  );
+}
+
+function SourceGroup({ children }: { children: React.ReactNode }) {
+  return <>{children}</>;
+}
+
+function SourceRow({
+  source,
+  selected,
+  onToggle,
+  onEdit,
+  onDelete,
+  onSync,
+  errorExpanded,
+  onToggleError,
+  t,
+}: {
+  source: Source;
+  selected: boolean;
+  onToggle: () => void;
+  onEdit?: (source: Source) => void;
+  onDelete?: (source: Source) => void;
+  onSync?: (source: Source) => void;
+  errorExpanded: boolean;
+  onToggleError: () => void;
+  t: (key: string, vars?: Record<string, any>) => string;
+}) {
+  const typeInfo = sourceTypeMeta(source.type);
+  const statusInfo = STATUS_CONFIG[source.status];
+
+  return (
+    <>
+      <tr className={`border-b border-border transition-colors ${selected ? "bg-primary/5" : "hover:bg-muted/50"}`}>
+        <td className="px-6 py-3.5 text-center">
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={onToggle}
+            className="h-4 w-4 rounded border-border text-primary focus:ring-primary"
+          />
+        </td>
+        <td className="px-6 py-3.5">
+          <div className="flex items-center gap-2.5">
+            <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${typeInfo.tint}`}>
+              {typeInfo.icon("h-[18px] w-[18px]")}
+            </span>
+            <div className="flex flex-col">
+              <span className="text-2sm font-medium text-card-foreground">
+                {source.name}
+              </span>
+              <span className="text-2xs text-muted-foreground">
+                {typeInfo.label} · {SCHEDULE_KEYS[source.schedule] ? t(SCHEDULE_KEYS[source.schedule]) : source.schedule}
+              </span>
+            </div>
+          </div>
+        </td>
+        <td className="px-6 py-3.5 text-2sm text-card-foreground">
+          {typeInfo.label}
+        </td>
+        <td className="px-6 py-3.5">
+          <button
+            onClick={source.status === "error" && source.lastError ? onToggleError : undefined}
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-2xs font-medium ${statusInfo.color} ${
+              source.status === "error" && source.lastError ? "cursor-pointer hover:opacity-80" : ""
+            }`}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${DOT_COLORS[source.status]}`} />
+            {t(statusInfo.labelKey)}
+            {source.status === "error" && source.lastError && (
+              <svg className={`h-3 w-3 transition-transform ${errorExpanded ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
+              </svg>
+            )}
+          </button>
+        </td>
+        <td className="px-6 py-3.5 text-2sm text-card-foreground">
+          {source.documentCount.toLocaleString()}
+        </td>
+        <td className="px-6 py-3.5 text-2sm text-muted-foreground">
+          {source.lastSync}
+        </td>
+        <td className="px-6 py-3.5 text-center">
+          <ActionMenu source={source} onEdit={onEdit} onDelete={onDelete} onSync={onSync} />
+        </td>
+      </tr>
+      {errorExpanded && source.lastError && (
+        <tr className="border-b border-border">
+          <td colSpan={7} className="bg-red-50 px-6 py-3 dark:bg-red-950/20">
+            <div className="flex items-start gap-2">
+              <svg className="mt-0.5 h-4 w-4 shrink-0 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 3.75h.008v.008H12v-.008Z" />
+              </svg>
+              <p className="text-2sm text-red-700 dark:text-red-400">{source.lastError}</p>
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
