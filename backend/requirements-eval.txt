@@ -1,0 +1,6 @@
+# Evaluation harness dependencies — install with:
+#   pip install -r requirements-eval.txt
+ragas>=0.2.0
+deepeval>=1.1.0
+datasets>=2.0.0
+pandas>=2.0.0

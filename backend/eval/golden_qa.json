@@ -1,0 +1,543 @@
+{
+  "version": "1.0",
+  "description": "Golden QA dataset for Nexus evaluation — 54 question/answer/context triples across all source types",
+  "entries": [
+    {
+      "id": "slack-001",
+      "question": "What was the decision on the database migration timeline?",
+      "ground_truth": "The team decided to run the database migration during the maintenance window on Saturday at 2 AM UTC, with a rollback plan if latency exceeds 500ms.",
+      "contexts": [
+        "#platform-eng — @sarah: We need to finalize the migration timeline. I'm proposing Saturday 2AM UTC during the maintenance window.\n@mike: Works for me. What's our rollback plan?\n@sarah: If p99 latency goes above 500ms post-migration, we revert immediately using the snapshot taken at migration start.\n@mike: Approved. Let's document this in the runbook."
+      ],
+      "source_type": "slack",
+      "metadata": {"difficulty": "easy", "reasoning": "direct_extraction"}
+    },
+    {
+      "id": "slack-002",
+      "question": "Who is responsible for the Q3 security audit?",
+      "ground_truth": "Maria Chen from the security team is leading the Q3 security audit, with support from DevOps for infrastructure scanning.",
+      "contexts": [
+        "#security — @director: Q3 audit assignments are out. @maria.chen will lead the security audit this quarter.\n@maria.chen: Thanks. I'll need support from DevOps for the infrastructure scanning portion.\n@devops-lead: We'll assign two engineers to help with the infra scans starting next sprint."
+      ],
+      "source_type": "slack",
+      "metadata": {"difficulty": "easy", "reasoning": "direct_extraction"}
+    },
+    {
+      "id": "slack-003",
+      "question": "What authentication method does the mobile app use?",
+      "ground_truth": "The mobile app uses OAuth 2.0 with PKCE flow for authentication, storing refresh tokens in the device keychain.",
+      "contexts": [
+        "#mobile-dev — @ios-lead: For the auth implementation, we're going with OAuth 2.0 + PKCE as discussed in the architecture review.\n@android-lead: Same here. Refresh tokens stored in the device keychain for both platforms.\n@security-review: PKCE is the right call for mobile. Make sure you're validating the state parameter on redirect."
+      ],
+      "source_type": "slack",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "slack-004",
+      "question": "What was the root cause of the payment processing outage last week?",
+      "ground_truth": "The outage was caused by a connection pool exhaustion in the payment gateway client, triggered by a retry storm after the gateway's TLS certificate expired.",
+      "contexts": [
+        "#incidents — @oncall: RCA for the payment outage: the root cause was connection pool exhaustion in our payment gateway client.\n@oncall: The trigger was a retry storm — the gateway's TLS cert expired at 14:32 UTC, our client started retrying failed connections, and within 3 minutes we'd exhausted all 200 pool connections.\n@platform-lead: Mitigations: circuit breaker added, cert expiry monitoring now alerts 30 days out."
+      ],
+      "source_type": "slack",
+      "metadata": {"difficulty": "medium", "reasoning": "multi_hop"}
+    },
+    {
+      "id": "slack-005",
+      "question": "What is the SLA for API response times?",
+      "ground_truth": "The API SLA targets p50 under 100ms, p95 under 300ms, and p99 under 1 second for all authenticated endpoints.",
+      "contexts": [
+        "#platform-eng — @cto: Updated API SLAs for this quarter: p50 < 100ms, p95 < 300ms, p99 < 1s. These apply to all authenticated endpoints.\n@backend-lead: That's tighter than last quarter. We'll need to optimize the user lookup path to hit p95.\n@cto: Agreed. The new caching layer should get us there."
+      ],
+      "source_type": "slack",
+      "metadata": {"difficulty": "easy", "reasoning": "direct_extraction"}
+    },
+    {
+      "id": "slack-006",
+      "question": "How are feature flags managed in the platform?",
+      "ground_truth": "Feature flags are managed through LaunchDarkly, with server-side evaluation for backend services and client-side streaming for the React frontend.",
+      "contexts": [
+        "#platform-eng — @devex-lead: Reminder: all feature flags go through LaunchDarkly. Server-side SDK for backend services, client-side streaming SDK for the React frontend.\n@new-hire: Do we have a naming convention?\n@devex-lead: Yes — kebab-case prefixed with the team name: e.g. payments-new-checkout-flow. Flags older than 90 days without activity get flagged for cleanup."
+      ],
+      "source_type": "slack",
+      "metadata": {"difficulty": "easy", "reasoning": "direct_extraction"}
+    },
+    {
+      "id": "slack-007",
+      "question": "What testing strategy does the platform team follow for microservices?",
+      "ground_truth": "The platform team follows a testing pyramid with unit tests at the base (80% coverage target), integration tests for service boundaries using testcontainers, and contract tests between services using Pact.",
+      "contexts": [
+        "#platform-eng — @qa-lead: Our testing strategy for microservices:\n1. Unit tests: 80% coverage target, mock external deps\n2. Integration tests: testcontainers for database and queue boundaries\n3. Contract tests: Pact for inter-service contracts\nE2E tests are deliberately minimal — they're flaky and slow. We rely on contract tests to catch integration issues early."
+      ],
+      "source_type": "slack",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "slack-008",
+      "question": "What happened with the Kubernetes cluster scaling issue?",
+      "ground_truth": "The Kubernetes HPA was misconfigured with a CPU threshold of 90%, causing pods to scale too late. It was fixed by lowering the threshold to 60% and adding memory-based scaling.",
+      "contexts": [
+        "#devops — @k8s-admin: Found the scaling issue. HPA was set to 90% CPU threshold — way too high. Pods were hitting OOM before scale-up kicked in.\n@k8s-admin: Fix: lowered CPU threshold to 60%, added memory-based scaling at 70%. Also increased min replicas from 2 to 3 for the API deployment.\n@sre-lead: Good catch. Let's add an alert for HPA saturation so we catch this earlier next time."
+      ],
+      "source_type": "slack",
+      "metadata": {"difficulty": "medium", "reasoning": "multi_hop"}
+    },
+    {
+      "id": "code-001",
+      "question": "How does the retry mechanism work in the HTTP client?",
+      "ground_truth": "The HTTP client uses exponential backoff with jitter, starting at 1 second and capping at 30 seconds. It retries on 429, 500, 502, 503, and 504 status codes, with a maximum of 3 attempts.",
+      "contexts": [
+        "# lib/http_client.py\nclass ResilientClient:\n    RETRY_STATUSES = {429, 500, 502, 503, 504}\n    MAX_RETRIES = 3\n    BASE_DELAY = 1.0\n    MAX_DELAY = 30.0\n\n    async def request(self, method, url, **kwargs):\n        for attempt in range(self.MAX_RETRIES + 1):\n            resp = await self._session.request(method, url, **kwargs)\n            if resp.status_code not in self.RETRY_STATUSES or attempt == self.MAX_RETRIES:\n                return resp\n            delay = min(self.BASE_DELAY * (2 ** attempt) + random.uniform(0, 1), self.MAX_DELAY)\n            await asyncio.sleep(delay)"
+      ],
+      "source_type": "code",
+      "metadata": {"difficulty": "easy", "reasoning": "direct_extraction"}
+    },
+    {
+      "id": "code-002",
+      "question": "What hashing algorithm is used for API key storage?",
+      "ground_truth": "API keys are hashed using SHA-256 before storage. The raw key is never persisted — only the hash and a display prefix are saved.",
+      "contexts": [
+        "# app/api/auth.py\ndef _hash_key(raw_key: str) -> str:\n    return hashlib.sha256(raw_key.encode()).hexdigest()\n\nasync def authenticate_api_key(key: str, db: AsyncSession) -> User | None:\n    key_hash = _hash_key(key)\n    result = await db.execute(\n        select(ApiKey).where(ApiKey.key_hash == key_hash)\n    )\n    api_key = result.scalar_one_or_none()\n    if api_key is None:\n        return None\n    api_key.last_used_at = datetime.now(timezone.utc)\n    return api_key.user"
+      ],
+      "source_type": "code",
+      "metadata": {"difficulty": "easy", "reasoning": "direct_extraction"}
+    },
+    {
+      "id": "code-003",
+      "question": "How does the search pipeline fuse results from multiple retrievers?",
+      "ground_truth": "The search pipeline uses Reciprocal Rank Fusion (RRF) with K=60 to combine results from up to 6 parallel retrievers. Each result's fused score is the sum of 1/(K + rank) across all retrievers that returned it.",
+      "contexts": [
+        "# app/search/pipeline.py\ndef _reciprocal_rank_fusion(ranked_lists: list[list[EvidenceRow]], k: int = 60) -> list[EvidenceRow]:\n    scores: dict[str, float] = {}\n    items: dict[str, EvidenceRow] = {}\n    for ranked in ranked_lists:\n        for rank, row in enumerate(ranked):\n            key = f\"{row.source_type}:{row.source_url}\"\n            scores[key] = scores.get(key, 0.0) + 1.0 / (k + rank + 1)\n            if key not in items or scores[key] > items[key].score:\n                items[key] = row\n    for key, row in items.items():\n        row.score = scores[key]\n    return sorted(items.values(), key=lambda r: r.score, reverse=True)"
+      ],
+      "source_type": "code",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "code-004",
+      "question": "How are database connections pooled in the application?",
+      "ground_truth": "The application uses SQLAlchemy's async connection pool with pool_size=40, max_overflow=60, and pool_pre_ping enabled to detect stale connections. This gives a maximum of 100 concurrent database connections.",
+      "contexts": [
+        "# app/main.py\nengine = create_async_engine(\n    settings.database.url,\n    pool_size=settings.database.pool_size,  # default: 40\n    max_overflow=settings.database.max_overflow,  # default: 60\n    pool_pre_ping=settings.database.pool_pre_ping,  # default: True\n    echo=False,\n)\n\n# app/config.py\nclass DatabaseConfig(BaseModel):\n    url: str = 'postgresql+asyncpg://...'\n    pool_size: int = 40\n    max_overflow: int = 60\n    pool_pre_ping: bool = True"
+      ],
+      "source_type": "code",
+      "metadata": {"difficulty": "easy", "reasoning": "direct_extraction"}
+    },
+    {
+      "id": "code-005",
+      "question": "What embedding dimensions does the system support?",
+      "ground_truth": "The system uses pgvector with HNSW indexes for embeddings. The dimension is configurable — when changed via settings, the system drops and recreates HNSW indexes, clears existing embeddings, and rebuilds the unified view across all 4 embedding tables.",
+      "contexts": [
+        "# app/api/routes.py\n_EMBEDDING_TABLES = ['slack_embeddings', 'code_embeddings', 'wiki_embeddings', 'custom_embeddings']\n\nasync def _resize_embedding_columns(engine, new_dim: int):\n    async with engine.begin() as conn:\n        await conn.execute(sql_text('DROP VIEW IF EXISTS embeddings_unified'))\n        for table in _EMBEDDING_TABLES:\n            await conn.execute(sql_text(f'DROP INDEX IF EXISTS ix_{table}_embedding_hnsw'))\n            await conn.execute(sql_text(f'DELETE FROM {table}'))\n            await conn.execute(sql_text(f'ALTER TABLE {table} ALTER COLUMN embedding TYPE vector({new_dim})'))\n            await conn.execute(sql_text(f'CREATE INDEX ix_{table}_embedding_hnsw ON {table} USING hnsw (embedding vector_cosine_ops)'))"
+      ],
+      "source_type": "code",
+      "metadata": {"difficulty": "hard", "reasoning": "multi_hop"}
+    },
+    {
+      "id": "code-006",
+      "question": "How does content deduplication work during sync?",
+      "ground_truth": "During sync, each document is SHA-256 hashed. Unchanged documents (matching hash) are skipped, documents with changed content are updated in-place, and documents no longer present in the source are deleted after sync completes.",
+      "contexts": [
+        "# app/sync/scheduler.py\nasync def _sync_source(self, source_id, ...):\n    existing = {row.source_ref: row.content_hash for row in current_rows}\n    new_refs = set()\n    for doc in await connector.fetch(watermark):\n        new_refs.add(doc.source_ref)\n        content_hash = hashlib.sha256(doc.content.encode()).hexdigest()\n        if existing.get(doc.source_ref) == content_hash:\n            continue  # unchanged\n        rows = await connector.transform(doc)\n        for row in rows:\n            row.content_hash = content_hash\n            await self._upsert_embedding(session, row)\n    stale = set(existing.keys()) - new_refs\n    if stale:\n        await self._delete_stale(session, source_id, stale)"
+      ],
+      "source_type": "code",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "code-007",
+      "question": "What is the chunking strategy for code files?",
+      "ground_truth": "Code files are split using language-aware chunking that respects function and class boundaries. For multi-chunk code files (except markdown, text, and rst), a file summary row is also created containing the first 500 characters of the file.",
+      "contexts": [
+        "# app/connectors/chunking.py\n_LANGUAGE_SPLITTERS = {\n    'python': [r'^class ', r'^def ', r'^async def '],\n    'javascript': [r'^class ', r'^function ', r'^const .* = '],\n    'typescript': [r'^class ', r'^function ', r'^export ', r'^const .* = '],\n}\n\ndef chunk_code(text: str, language: str, ...) -> list[str]:\n    patterns = _LANGUAGE_SPLITTERS.get(language)\n    if patterns:\n        return _split_on_patterns(text, patterns, size, overlap)\n    return chunk_text(text, size, overlap)\n\n# app/connectors/github.py — transform()\nif multi and language not in ('markdown', 'text', 'rst'):\n    rows.append(EmbeddingRow(source_ref=f'{doc.source_ref}#summary', content=f'[File summary: {path}]\\n{doc.content[:500]}', ...))"
+      ],
+      "source_type": "code",
+      "metadata": {"difficulty": "medium", "reasoning": "multi_hop"}
+    },
+    {
+      "id": "code-008",
+      "question": "How does the rate limiter work?",
+      "ground_truth": "The rate limiter uses a sliding window algorithm backed by Redis (with an in-memory fallback). It tracks requests per user with configurable limits and windows, and also enforces per-user token budgets for LLM usage.",
+      "contexts": [
+        "# app/api/ratelimit.py\nasync def check_rate_limit(request: Request, user_id: str) -> None:\n    cfg = request.app.state.settings.app\n    key = f'nexus:rate:{user_id}'\n    window = cfg.rate_limit_window_seconds\n    limit = cfg.rate_limit_max_requests\n    now = time.time()\n    # Sliding window: remove expired entries, add current, check count\n    pipe = redis.pipeline()\n    pipe.zremrangebyscore(key, 0, now - window)\n    pipe.zadd(key, {str(now): now})\n    pipe.zcard(key)\n    pipe.expire(key, window)\n    _, _, count, _ = await pipe.execute()\n    if count > limit:\n        raise HTTPException(429, 'Rate limit exceeded')"
+      ],
+      "source_type": "code",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "wiki-001",
+      "question": "What is the onboarding process for new engineers?",
+      "ground_truth": "New engineers go through a 2-week structured onboarding: Week 1 covers environment setup, codebase walkthrough, and a paired starter task. Week 2 focuses on a small independent feature with code review from a buddy.",
+      "contexts": [
+        "# Engineering Onboarding Guide\n\n## Week 1: Foundation\n- **Day 1-2**: Environment setup — clone repos, install tools, verify local dev environment runs end-to-end\n- **Day 3-4**: Codebase walkthrough with your onboarding buddy — architecture overview, key modules, deployment pipeline\n- **Day 5**: Paired starter task — fix a Good First Issue with your buddy pair-programming\n\n## Week 2: First Solo Work\n- Pick a small feature from the New Engineer backlog\n- Implement independently, with your buddy available for questions\n- Submit PR for code review — buddy reviews first, then one other team member\n- Ship to production by end of week"
+      ],
+      "source_type": "wiki",
+      "metadata": {"difficulty": "easy", "reasoning": "direct_extraction"}
+    },
+    {
+      "id": "wiki-002",
+      "question": "What is the incident response process?",
+      "ground_truth": "Incidents are classified as P1-P4. P1/P2 incidents require an immediate war room in the #incidents Slack channel, an incident commander, and a postmortem within 48 hours. P3/P4 are handled during business hours with a 5-day postmortem window.",
+      "contexts": [
+        "# Incident Response Playbook\n\n## Severity Classification\n- **P1**: Service down, data loss, or security breach — all hands\n- **P2**: Major feature broken, significant user impact — immediate response\n- **P3**: Minor feature broken, workaround available — next business day\n- **P4**: Cosmetic issue, no user impact — backlog\n\n## Response Process\n### P1/P2\n1. Declare in #incidents with severity tag\n2. Incident commander assigned within 5 minutes\n3. War room opened (Slack huddle + bridge line)\n4. Status updates every 15 minutes\n5. Postmortem document within 48 hours\n\n### P3/P4\n1. Log in #incidents with details\n2. Assign to appropriate team\n3. Fix during normal business hours\n4. Postmortem within 5 business days (P3 only)"
+      ],
+      "source_type": "wiki",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "wiki-003",
+      "question": "What are the coding standards for Python projects?",
+      "ground_truth": "Python projects follow PEP 8 with Black formatting (line length 100), type annotations required for all public functions, docstrings in Google style, and imports sorted by isort. Linting uses ruff with a strict configuration.",
+      "contexts": [
+        "# Python Coding Standards\n\n## Formatting\n- **Black** with `line-length = 100`\n- **isort** for import sorting (profile: black)\n- **ruff** for linting — strict config, no suppression without comment\n\n## Type Annotations\n- Required for all public functions and methods\n- Use `from __future__ import annotations` for forward references\n- Prefer built-in generics (`list[str]`) over `typing.List`\n\n## Documentation\n- Google-style docstrings for public APIs\n- One-line summary, then blank line, then details\n- Include Args, Returns, Raises sections where non-obvious\n\n## Testing\n- pytest with async support via pytest-asyncio\n- Naming: `test_<function>_<scenario>_<expected>`\n- Fixtures over setup/teardown"
+      ],
+      "source_type": "wiki",
+      "metadata": {"difficulty": "easy", "reasoning": "direct_extraction"}
+    },
+    {
+      "id": "wiki-004",
+      "question": "How are database migrations managed?",
+      "ground_truth": "Database migrations use Alembic with async support. Migrations are auto-generated from SQLAlchemy model changes, reviewed before applying, and run automatically in CI before deployment. Rollback scripts are required for all migrations.",
+      "contexts": [
+        "# Database Migration Guide\n\n## Tools\n- **Alembic** with async SQLAlchemy dialect\n- Auto-generation from model diff: `alembic revision --autogenerate -m \"description\"`\n\n## Workflow\n1. Modify SQLAlchemy models in `app/models/schema.py`\n2. Generate migration: `make migrate-new name=\"add user preferences\"`\n3. Review generated migration — auto-gen misses custom indexes, data migrations\n4. Test locally: `make migrate` then verify with `make db-shell`\n5. PR includes migration file — CI runs `alembic upgrade head` in test DB\n\n## Rules\n- Every migration must have a rollback (`downgrade()`) — no empty downgrades\n- Data migrations separate from schema migrations\n- No `DROP TABLE` or `DROP COLUMN` without a prior deprecation migration\n- Migrations run in a transaction — failure rolls back automatically"
+      ],
+      "source_type": "wiki",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "wiki-005",
+      "question": "What is the deployment pipeline?",
+      "ground_truth": "The deployment pipeline has 4 stages: lint/test in CI, build Docker images tagged by commit SHA, deploy to staging with automated smoke tests, and promote to production with a canary rollout (10% traffic for 15 minutes).",
+      "contexts": [
+        "# Deployment Pipeline\n\n## Stages\n\n### 1. CI (GitHub Actions)\n- Lint (ruff, eslint), type check (mypy, tsc), unit tests\n- Must pass before merge to main\n\n### 2. Build\n- Docker images built on merge to main\n- Tagged with commit SHA and `latest`\n- Pushed to ECR\n\n### 3. Staging\n- Auto-deploy on image push\n- Automated smoke tests: health check, auth flow, basic query\n- Manual QA window: 1 hour minimum\n\n### 4. Production\n- Canary deployment: 10% traffic for 15 minutes\n- Automated metrics check: error rate < 0.1%, latency < p95 baseline\n- Full rollout if canary passes\n- One-click rollback via ArgoCD"
+      ],
+      "source_type": "wiki",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "wiki-006",
+      "question": "What data retention policies apply to user data?",
+      "ground_truth": "User data retention follows GDPR requirements: query logs are retained for 90 days, audit logs for 365 days, and conversation history indefinitely unless the user deletes it. Users can request full data export or deletion through the admin panel.",
+      "contexts": [
+        "# Data Retention Policy\n\n## Retention Periods\n| Data Type | Retention | Configurable |\n|-----------|-----------|-------------|\n| Query logs (audit_log action=query) | 90 days | Yes (app.query_log_retention_days) |\n| Audit logs (other actions) | 365 days | Yes (app.audit_log_retention_days) |\n| Conversation history | Indefinite | User-deletable |\n| Embedding vectors | Until source removed | Automatic |\n| User accounts | Until admin-deleted | Manual |\n\n## GDPR Compliance\n- Right to access: admin can export user data via API\n- Right to erasure: admin can delete user and all associated data\n- Automated cleanup: hourly retention job purges expired logs"
+      ],
+      "source_type": "wiki",
+      "metadata": {"difficulty": "easy", "reasoning": "direct_extraction"}
+    },
+    {
+      "id": "wiki-007",
+      "question": "How are secrets managed in the infrastructure?",
+      "ground_truth": "Secrets are stored in AWS Secrets Manager, injected into containers as environment variables at deployment time. Local development uses a gitignored config.yaml file. API keys and tokens are never committed to the repository.",
+      "contexts": [
+        "# Secrets Management\n\n## Production\n- All secrets stored in **AWS Secrets Manager**\n- Injected as environment variables during container startup\n- Rotated quarterly; rotation triggers a rolling restart\n- Access audited via CloudTrail\n\n## Local Development\n- Secrets in `config.yaml` (gitignored) with `${ENV_VAR:-default}` substitution\n- `.env.example` documents required variables without values\n- Never commit actual secrets — pre-commit hook scans for common patterns\n\n## Key Types\n- LLM provider API keys (OpenAI, Anthropic)\n- Database credentials\n- OAuth client secrets\n- Connector tokens (Slack, GitHub)"
+      ],
+      "source_type": "wiki",
+      "metadata": {"difficulty": "easy", "reasoning": "direct_extraction"}
+    },
+    {
+      "id": "wiki-008",
+      "question": "What monitoring and alerting is in place?",
+      "ground_truth": "The platform uses Prometheus for metrics collection, Grafana for dashboards, and PagerDuty for alerting. Key alerts include API error rate above 1%, p99 latency above 2 seconds, and database connection pool saturation above 80%.",
+      "contexts": [
+        "# Monitoring & Alerting\n\n## Stack\n- **Prometheus**: metrics collection (pull model, 15s scrape interval)\n- **Grafana**: dashboards and visualization\n- **PagerDuty**: on-call alerting and escalation\n- **Loki**: log aggregation (via Grafana)\n\n## Critical Alerts (page immediately)\n- API error rate > 1% over 5 minutes\n- p99 latency > 2s over 5 minutes\n- DB connection pool > 80% saturated\n- Disk usage > 90%\n- Pod restart loop (> 3 restarts in 10 minutes)\n\n## Warning Alerts (Slack notification)\n- Error rate > 0.5%\n- Memory usage > 75%\n- Certificate expiry < 14 days\n- Sync failure for any source"
+      ],
+      "source_type": "wiki",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "custom-001",
+      "question": "What are the product requirements for the search feature?",
+      "ground_truth": "The search feature must support natural language queries, return results within 3 seconds, show source citations with clickable links, support filtering by source type and date range, and display a confidence indicator for each result.",
+      "contexts": [
+        "# PRD: Enterprise Knowledge Search\n\n## Requirements\n\n### Functional\n- FR-1: Natural language query input with auto-suggest\n- FR-2: Results returned within 3 seconds (p95)\n- FR-3: Each result shows source citation with clickable link to original\n- FR-4: Filter by source type (Slack, Code, Wiki, Document)\n- FR-5: Filter by date range\n- FR-6: Confidence indicator per result (based on retrieval score)\n- FR-7: Related follow-up questions suggested after answer\n\n### Non-Functional\n- NFR-1: Support 300+ concurrent users\n- NFR-2: Maintain answer quality as corpus grows (10K+ documents)\n- NFR-3: GDPR-compliant query logging with configurable retention"
+      ],
+      "source_type": "custom",
+      "metadata": {"difficulty": "easy", "reasoning": "direct_extraction"}
+    },
+    {
+      "id": "custom-002",
+      "question": "What is the architecture of the notification system?",
+      "ground_truth": "Notifications are derived at query time from source health status and recent audit log entries. They are not pushed — the frontend polls the /api/notifications endpoint which computes unread count based on the user's last-read timestamp stored in their preferences.",
+      "contexts": [
+        "# Notification System Architecture\n\n## Design Decision\nNotifications are **derived, not stored**. Rather than maintaining a separate notifications table, we compute notifications on each request from:\n1. Source health: any source in `error` or `warning` status\n2. Audit events: recent actions relevant to the user (source sync completed, config changes)\n\n## Read State\n- User preferences store `notifications_read_at` (ISO timestamp)\n- Any notification newer than this timestamp is \"unread\"\n- POST /api/notifications/read updates the timestamp\n\n## Filtering\n- Users can disable notification categories in Settings → Notifications\n- Preferences stored as `{notifications: {sync_errors: true, sync_complete: false, ...}}`"
+      ],
+      "source_type": "custom",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "custom-003",
+      "question": "What is the data model for projects and sources?",
+      "ground_truth": "Projects are organizational containers that group sources and members. A source can belong to multiple projects through a many-to-many relationship (project_sources table). Each project has members with roles (admin, member, viewer) via the project_members table.",
+      "contexts": [
+        "# Data Model: Projects & Sources\n\n## Entities\n- **Project**: organizational container for sources and members. Fields: id, name, description, created_at, updated_at\n- **DataSource**: a configured data connector. Fields: id, name, type (slack/code/wiki/custom), config (JSONB), sync_status, sync_schedule\n- **ProjectSource**: M:N join — `(project_id, source_id)`. A source can serve multiple projects.\n- **ProjectMember**: M:N join — `(project_id, user_id, role)`. Roles: admin (full control), member (query + view), viewer (query only).\n\n## Invariants\n- Creator automatically becomes project admin\n- Deleting a project cascades to project_sources and project_members (not to the source itself)\n- A source with no project associations is still queryable if no project filter is applied"
+      ],
+      "source_type": "custom",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "custom-004",
+      "question": "How does the semantic answer cache work?",
+      "ground_truth": "The answer cache stores previous query answers with their embedding vectors. On a new query, it embeds the question and checks cosine similarity against cached entries. A hit above 0.95 threshold returns the cached answer immediately, skipping the full search and synthesis pipeline.",
+      "contexts": [
+        "# Semantic Answer Cache\n\n## How It Works\n1. On query, embed the question text\n2. Look up cached answers for the same project scope\n3. Compute cosine similarity between query embedding and cached embeddings\n4. If similarity >= 0.95 (configurable), return cached answer + citations\n5. On cache miss, run full pipeline and store the result\n\n## Scope\n- Cache is scoped per project set — different project selections = different cache\n- Only first-turn queries (no conversation history) are eligible\n- Projects must opt-in via `search.answer_cache.project_ids`\n\n## Invalidation\n- Source sync bumps the project's generation counter\n- Cached entries from a prior generation are ignored\n- TTL-based expiry as a safety net (default: 24 hours)"
+      ],
+      "source_type": "custom",
+      "metadata": {"difficulty": "hard", "reasoning": "multi_hop"}
+    },
+    {
+      "id": "custom-005",
+      "question": "What LLM providers does the platform support?",
+      "ground_truth": "The platform supports three LLM providers: Anthropic (Claude) for synthesis and reranking, OpenAI for embeddings and synthesis, and Ollama for local/self-hosted models. Each capability (embed, synthesize, rerank, distill) can be independently routed to any provider.",
+      "contexts": [
+        "# LLM Provider Configuration\n\n## Supported Providers\n| Provider | Embed | Synthesize | Rerank | Distill |\n|----------|-------|------------|--------|---------|\n| Anthropic (Claude) | No | Yes (streaming) | Yes (LLM-based) | Yes |\n| OpenAI | Yes | Yes (streaming) | Yes (LLM-based) | Yes |\n| Ollama (local) | Yes | Yes (streaming) | Yes (LLM-based) | Yes |\n\n## Independent Routing\nEach capability is configured separately in Settings → LLM Providers:\n- `providers.embed`: which provider/model handles embeddings\n- `providers.synthesize`: which handles answer generation\n- `providers.rerank`: which handles result reranking\n- `providers.distill`: which handles Slack thread distillation\n\nExample: Use OpenAI text-embedding-3-small for embeddings, Claude for synthesis."
+      ],
+      "source_type": "custom",
+      "metadata": {"difficulty": "easy", "reasoning": "direct_extraction"}
+    },
+    {
+      "id": "custom-006",
+      "question": "What file formats are supported for document upload?",
+      "ground_truth": "The upload system supports markdown, plain text, PDF, CSV, JSON, HTML, reStructuredText, Word documents (docx), PowerPoint (pptx), Excel (xlsx), and image files (jpg, png, tiff, bmp, webp) with OCR processing.",
+      "contexts": [
+        "# Document Upload System\n\n## Supported Formats\n```python\nALLOWED_EXTENSIONS = {\n    '.md', '.txt', '.pdf', '.csv', '.json', '.html', '.rst',\n    '.docx', '.pptx', '.xlsx',\n    '.jpg', '.jpeg', '.png', '.tiff', '.bmp', '.webp',\n}\n```\n\n## Processing Pipeline\n1. File uploaded via multipart form to /api/uploads\n2. DocumentParser extracts text based on file type\n3. Text chunked using shared chunking module\n4. Chunks embedded via configured embed provider\n5. Embeddings stored in custom_embeddings table\n\n## Image Processing\n- Images are processed with OCR (Surya/Marker)\n- Extracted text is chunked and embedded like any other document"
+      ],
+      "source_type": "custom",
+      "metadata": {"difficulty": "easy", "reasoning": "direct_extraction"}
+    },
+    {
+      "id": "cross-001",
+      "question": "Why did the team switch from Elasticsearch to pgvector for search?",
+      "ground_truth": "The team chose pgvector over Elasticsearch to keep a single datastore (Postgres), reducing operational complexity. The hybrid search approach (pgvector for vector search + pg_trgm for fulltext) provides comparable quality without a second cluster to maintain.",
+      "contexts": [
+        "# ADR-0003: Vector Search Store\n\n## Decision\nUse pgvector extension in PostgreSQL for vector similarity search.\n\n## Context\nWe evaluated Elasticsearch, Pinecone, and pgvector for our embedding search needs.\n\n## Rationale\n- **Single store**: keeping everything in Postgres eliminates an entire cluster to provision, monitor, and back up\n- **Hybrid search**: pg_trgm GIN indexes give us BM25-comparable fulltext; combined with HNSW vector indexes, we get hybrid search without a second system\n- **Transactional consistency**: embeddings update in the same transaction as source metadata\n- **Trade-off**: Elasticsearch would be faster at scale (>10M vectors); we accept this ceiling for operational simplicity\n\n## Status: Accepted"
+      ],
+      "source_type": "wiki",
+      "metadata": {"difficulty": "hard", "reasoning": "multi_hop"}
+    },
+    {
+      "id": "cross-002",
+      "question": "How does the system handle concurrent sync operations?",
+      "ground_truth": "The sync scheduler tracks active syncs in memory and prevents the same source from being synced concurrently. If a sync runs longer than 120 minutes (configurable), it's flagged as stale and reset to error status. On backend restart, any running syncs are marked as interrupted.",
+      "contexts": [
+        "# app/sync/scheduler.py\nclass SyncScheduler:\n    def __init__(self, session_factory, registry, stale_sync_timeout):\n        self._active: dict[UUID, asyncio.Task] = {}\n        self._stale_timeout = stale_sync_timeout\n\n    async def _sync_source(self, source_id, ...):\n        if source_id in self._active:\n            logger.info('Sync already running for %s', source_id)\n            return\n        self._active[source_id] = asyncio.current_task()\n        try:\n            ...\n        finally:\n            self._active.pop(source_id, None)",
+        "# Startup watchdog\nasync def _reset_orphaned_syncs(self):\n    # Any source still marked 'running' at startup was interrupted\n    await session.execute(\n        update(DataSource).where(DataSource.sync_status == SyncStatus.running)\n        .values(sync_status=SyncStatus.error, last_error='Interrupted by backend restart')\n    )\n\n# Stale sync reaper (every poll cycle)\nasync def _reap_stale_syncs(self):\n    cutoff = datetime.now(timezone.utc) - self._stale_timeout\n    # Flag syncs running longer than timeout, unless task is still alive"
+      ],
+      "source_type": "code",
+      "metadata": {"difficulty": "hard", "reasoning": "multi_hop"}
+    },
+    {
+      "id": "cross-003",
+      "question": "What is the difference between project admins and system admins?",
+      "ground_truth": "System admins (UserRole.admin) can manage all users, settings, and sources. Project admins (ProjectMemberRole.admin) can only manage members and sources within their specific project. System admin is a user-level role; project admin is scoped to one project.",
+      "contexts": [
+        "# app/models/schema.py\nclass UserRole(str, enum.Enum):\n    admin = 'admin'     # System-wide admin\n    member = 'member'   # Regular user\n    viewer = 'viewer'   # Read-only user\n\nclass ProjectMemberRole(str, enum.Enum):\n    admin = 'admin'     # Project-level admin\n    member = 'member'   # Can query, view sources\n    viewer = 'viewer'   # Can query only",
+        "# Role Authorization\n## System Admin (UserRole.admin)\n- Manage all users (create, edit roles, delete)\n- Edit instance settings (providers, search, auth)\n- Access all projects and sources\n- Manage invitations\n\n## Project Admin (ProjectMemberRole.admin)\n- Add/remove members to their project\n- Add/remove sources to their project\n- Cannot access other projects or system settings"
+      ],
+      "source_type": "wiki",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "cross-004",
+      "question": "How are Slack threads distilled for better search?",
+      "ground_truth": "Long Slack threads are distilled using an LLM to produce a summary. The distilled summary is stored as raw_summary on the first chunk's embedding row, marked with a 'distilled' metadata flag. If distillation fails, the thread falls back to standard text chunking.",
+      "contexts": [
+        "# app/connectors/slack.py\nasync def transform(self, doc: RawDocument) -> list[EmbeddingRow]:\n    raw_summary = ''\n    is_thread = doc.metadata.get('type') == 'slack_thread'\n    if is_thread and self._distill:\n        try:\n            raw_summary = await self._distill_thread(doc.content)\n        except Exception:\n            logger.warning('Thread distillation failed for %s', doc.source_ref)\n    chunks = chunk_text(doc.content)\n    rows = chunks_to_rows(doc, chunks, self._source_id, raw_summary=raw_summary)\n    if raw_summary:\n        rows[0].metadata['distilled'] = True\n    return rows"
+      ],
+      "source_type": "code",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "cross-005",
+      "question": "What happens when a user deletes a source?",
+      "ground_truth": "Deleting a source cascades through the repository layer: all embedding rows across the 4 embedding tables are deleted, project_sources associations are removed, and the data_source row itself is deleted. The answer cache for affected projects is also invalidated.",
+      "contexts": [
+        "# app/repositories/sources.py\nasync def delete(self, source_id: UUID) -> DataSource:\n    source = await self._get_or_raise(source_id)\n    # Delete embeddings from all tables\n    for table in [SlackEmbedding, CodeEmbedding, WikiEmbedding, CustomEmbedding]:\n        await self._db.execute(delete(table).where(table.source_id == source_id))\n    # Remove project associations\n    await self._db.execute(delete(ProjectSource).where(ProjectSource.source_id == source_id))\n    await self._db.delete(source)\n    await self._db.flush()\n    return source",
+        "# Route handler (after repository call)\nawait answer_cache.bump_project_generation(affected_project_ids)"
+      ],
+      "source_type": "code",
+      "metadata": {"difficulty": "hard", "reasoning": "multi_hop"}
+    },
+    {
+      "id": "cross-006",
+      "question": "How does the frontend handle SSE streaming for query results?",
+      "ground_truth": "The frontend uses the EventSource-like pattern with fetch() to consume SSE events. It processes events sequentially: 'conversation' for the chat ID, 'status' for pipeline stage updates, 'evidence' for source citations, 'token' for streaming answer text, 'related' for follow-up questions, and 'done'/'error' for completion.",
+      "contexts": [
+        "# frontend/src/lib/api.ts — queryKnowledgeBase()\nexport async function queryKnowledgeBase(query, projectIds, conversationId, onEvent) {\n  const response = await fetch('/api/query', {\n    method: 'POST',\n    headers: {'Content-Type': 'application/json', 'DK-API-Key': getApiKey()},\n    body: JSON.stringify({query, project_ids: projectIds, conversation_id: conversationId}),\n  });\n  const reader = response.body.getReader();\n  const decoder = new TextDecoder();\n  // Parse SSE: event lines start with 'event:', data lines with 'data:'\n  // Events: conversation, status, evidence, token, related, done, error\n}",
+        "# frontend/src/app/query/page.tsx\n// Event handlers:\n// 'conversation' → set conversationId, update sidebar\n// 'status' → show pipeline stage (planning → searching → reading → synthesizing)\n// 'evidence' → populate source chips below answer\n// 'token' → append to streaming markdown answer\n// 'related' → show follow-up question chips\n// 'done' → finalize answer, enable input\n// 'error' → show error banner with retry"
+      ],
+      "source_type": "code",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "neg-001",
+      "question": "What is the company's revenue for Q3?",
+      "ground_truth": "The knowledge base does not contain financial revenue data. This information is not available in the indexed sources.",
+      "contexts": [],
+      "source_type": "none",
+      "metadata": {"difficulty": "easy", "reasoning": "unanswerable"}
+    },
+    {
+      "id": "neg-002",
+      "question": "What is the CEO's phone number?",
+      "ground_truth": "Personal contact information such as phone numbers is not stored in the knowledge base.",
+      "contexts": [],
+      "source_type": "none",
+      "metadata": {"difficulty": "easy", "reasoning": "unanswerable"}
+    },
+    {
+      "id": "neg-003",
+      "question": "How does the competitor's product handle authentication?",
+      "ground_truth": "The knowledge base contains information about Nexus's own authentication system, but does not have details about competitor product implementations.",
+      "contexts": [],
+      "source_type": "none",
+      "metadata": {"difficulty": "easy", "reasoning": "unanswerable"}
+    },
+    {
+      "id": "neg-004",
+      "question": "What is the weather forecast for next week?",
+      "ground_truth": "The knowledge base is an enterprise documentation system and does not contain weather information.",
+      "contexts": [],
+      "source_type": "none",
+      "metadata": {"difficulty": "easy", "reasoning": "unanswerable"}
+    },
+    {
+      "id": "multi-001",
+      "question": "What are all the ways a source sync can fail?",
+      "ground_truth": "A source sync can fail in several ways: connector configuration errors (invalid tokens, unreachable endpoints), content extraction failures, embedding provider errors (rate limits, timeouts), database write failures, stale sync timeout (running longer than 120 minutes), or backend restart interrupting an in-progress sync.",
+      "contexts": [
+        "# Sync Error Handling\n\n## Failure Modes\n1. **Connector errors**: invalid credentials, API rate limits, network timeouts\n2. **Extraction failures**: unparseable documents, encoding issues\n3. **Embedding errors**: provider rate limit, model not found, dimension mismatch\n4. **Database errors**: connection pool exhaustion, constraint violations\n5. **Stale timeout**: sync runs longer than `stale_sync_timeout_minutes` (default: 120)\n6. **Restart interruption**: backend restarts while sync is running → marked as error on startup",
+        "# app/sync/scheduler.py\ntry:\n    await self._mark_status(session, source_id, SyncStatus.running)\n    ...\nexcept Exception as exc:\n    await self._mark_status(session, source_id, SyncStatus.error, error=str(exc))\n    logger.exception('Sync failed for source %s', source_id)"
+      ],
+      "source_type": "wiki",
+      "metadata": {"difficulty": "hard", "reasoning": "multi_hop"}
+    },
+    {
+      "id": "multi-002",
+      "question": "What are the different search retrievers and when is each one used?",
+      "ground_truth": "The search pipeline has 6 retrievers: vector (all sources, semantic similarity), fulltext (all sources, IDF-boosted keyword match), code (code sources, code-aware search), thread_summary (Slack, searches distilled thread summaries), slack_fts (Slack, full-text on raw messages), and wiki_vector (wiki sources, vector search). The pipeline automatically selects retrievers based on which source types exist in the searched projects.",
+      "contexts": [
+        "# Search Pipeline Retrievers\n\n| Retriever | Source Types | Method | Use Case |\n|-----------|-------------|--------|----------|\n| vector | All | Cosine similarity on embeddings | Semantic meaning |\n| fulltext | All | pg_trgm GIN + IDF boost | Exact terms, acronyms |\n| code | code only | Code-aware vector search | Function/class lookups |\n| thread_summary | slack only | Vector on distilled summaries | Finding discussed decisions |\n| slack_fts | slack only | Full-text on raw messages | Finding specific messages |\n| wiki_vector | wiki only | Vector on wiki embeddings | Documentation search |\n\n## Auto-selection\nThe pipeline checks which source types exist in the queried projects and activates only relevant retrievers. If no tools are specified, all applicable retrievers run in parallel."
+      ],
+      "source_type": "wiki",
+      "metadata": {"difficulty": "hard", "reasoning": "synthesis"}
+    },
+    {
+      "id": "multi-003",
+      "question": "What happens step by step when a user asks a question in Nexus?",
+      "ground_truth": "When a user submits a query: (1) the route handler creates/retrieves a conversation, (2) the query orchestrator checks the answer cache for a semantic match, (3) if no cache hit, it embeds the query and runs parallel retrievers, (4) results are fused via RRF, optionally reranked, (5) evidence is shaped within token limits and sent to the synthesizer with the system prompt, (6) the LLM streams an answer with citations, (7) RELATED follow-up questions are extracted, (8) the answer is cached for future similar queries, and (9) the conversation and audit log are persisted.",
+      "contexts": [
+        "# Query Pipeline Architecture\n\n## Full Flow\n1. **Route handler** (`routes.py`): authenticate user, get/create conversation, load history\n2. **Answer cache check** (`orchestrator.py`): embed query, check cosine similarity against cached answers (threshold 0.95)\n3. **Search** (`pipeline.py`): embed query → run parallel retrievers → RRF fusion → optional LLM rerank\n4. **Evidence shaping** (`orchestrator.py`): number evidence, cap per-item and total chars\n5. **Synthesis** (`orchestrator.py`): system prompt + history + evidence → LLM streaming\n6. **RELATED extraction** (`orchestrator.py`): parse ---RELATED--- block from answer\n7. **Cache store**: save answer + embedding for future cache hits\n8. **Persistence**: save assistant message with citations, update conversation timestamp, write audit log"
+      ],
+      "source_type": "custom",
+      "metadata": {"difficulty": "hard", "reasoning": "multi_hop"}
+    },
+    {
+      "id": "edge-001",
+      "question": "What is FbAY?",
+      "ground_truth": "FbAY stands for 'Fulfilled by AboutYou'. It should not be expanded as 'Facebook Ad You' or any other fabrication — if the knowledge base doesn't define an abbreviation, it should be used as-is.",
+      "contexts": [
+        "#logistics — @ops-lead: The FbAY integration is live for all 10 country sub-channels.\n@warehouse: Great, the Fulfilled by AboutYou pipeline handles returns differently — make sure the reverse logistics flow is updated.\n@ops-lead: Already done. FbAY returns go through the separate returns portal."
+      ],
+      "source_type": "slack",
+      "metadata": {"difficulty": "hard", "reasoning": "abbreviation_grounding"}
+    },
+    {
+      "id": "edge-002",
+      "question": "How many projects can a user create?",
+      "ground_truth": "There is no hard limit on the number of projects a user can create. Any authenticated user can create projects, and the creator automatically becomes a project admin.",
+      "contexts": [
+        "# app/repositories/projects.py\nasync def create(self, name: str, description: str, creator_id: UUID) -> Project:\n    project = Project(name=name, description=description)\n    self._db.add(project)\n    await self._db.flush()\n    member = ProjectMember(project_id=project.id, user_id=creator_id, role=ProjectMemberRole.admin)\n    self._db.add(member)\n    await self._db.flush()\n    return project"
+      ],
+      "source_type": "code",
+      "metadata": {"difficulty": "medium", "reasoning": "absence_inference"}
+    },
+    {
+      "id": "wiki-009",
+      "question": "What is the API versioning strategy?",
+      "ground_truth": "The API uses URL-based versioning with the /api prefix. All endpoints are under /api/ without a version number currently. Breaking changes require a new version prefix (e.g., /api/v2/) while maintaining the old version for a deprecation period.",
+      "contexts": [
+        "# API Versioning Strategy\n\n## Current State\n- All endpoints live under `/api/` (implicit v1)\n- No formal version number in the URL yet\n\n## Future Breaking Changes\n1. Introduce `/api/v2/` for new schema\n2. Keep `/api/` (v1) running for 6 months\n3. Add `Sunset` header to v1 responses with deprecation date\n4. Document migration guide for each breaking change\n5. After sunset period, v1 returns 410 Gone with migration link"
+      ],
+      "source_type": "wiki",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "wiki-010",
+      "question": "What are the backup and disaster recovery procedures?",
+      "ground_truth": "Database backups run every 6 hours with 30-day retention. Point-in-time recovery is available via WAL archiving. Full disaster recovery involves restoring from the latest backup, replaying WAL logs, and resyncing all sources.",
+      "contexts": [
+        "# Backup & Disaster Recovery\n\n## Database Backups\n- **Frequency**: Every 6 hours (pg_dump + WAL archiving)\n- **Retention**: 30 days\n- **Storage**: S3 with server-side encryption\n- **Point-in-time recovery**: Enabled via continuous WAL archiving\n\n## Recovery Procedure\n1. Provision new Postgres instance from latest base backup\n2. Replay WAL logs to desired point in time\n3. Verify data integrity (row counts, recent queries)\n4. Update DNS / connection strings\n5. Trigger full resync of all sources to rebuild embeddings\n6. Verify search quality with eval harness"
+      ],
+      "source_type": "wiki",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "slack-009",
+      "question": "What was decided about the logging framework migration?",
+      "ground_truth": "The team decided to migrate from print-based logging to structlog with JSON output, to be rolled out service by service starting with the API gateway. The migration must be backward-compatible with existing log aggregation pipelines.",
+      "contexts": [
+        "#platform-eng — @observability-lead: Proposal: migrate to structlog with JSON output. Benefits: structured fields, correlation IDs, better Loki integration.\n@backend-lead: Agreed, but we need to roll it out incrementally — service by service. Start with the API gateway.\n@observability-lead: Makes sense. I'll make sure the JSON output is backward-compatible with our existing Loki queries.\n@cto: Approved. Keep the existing log format as a fallback config option during the migration."
+      ],
+      "source_type": "slack",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "slack-010",
+      "question": "What are the guidelines for Slack channel naming?",
+      "ground_truth": "Slack channels follow a naming convention: team channels use the team name (e.g., #platform-eng), project channels use proj- prefix (e.g., #proj-nexus), incident channels use inc- prefix with date, and cross-team channels use x- prefix.",
+      "contexts": [
+        "#meta — @admin: Reminder on channel naming conventions:\n- Team channels: team name (#platform-eng, #design, #security)\n- Project channels: `proj-` prefix (#proj-nexus, #proj-mobile-v2)\n- Incident channels: `inc-` prefix + date (#inc-2026-09-05-api-outage)\n- Cross-team: `x-` prefix (#x-frontend-backend, #x-design-eng)\n- Temporary: `tmp-` prefix, auto-archived after 30 days\nPlease don't create channels outside this convention without checking with me first."
+      ],
+      "source_type": "slack",
+      "metadata": {"difficulty": "easy", "reasoning": "direct_extraction"}
+    },
+    {
+      "id": "code-009",
+      "question": "How does the provider registry select which LLM to use?",
+      "ground_truth": "The ProviderRegistry reads the providers config to map each capability (embed, synthesize, rerank, distill) to a specific provider and model. It lazily initializes provider instances on first use and returns the configured provider for each capability via methods like get_embed_provider() and get_synthesize_provider().",
+      "contexts": [
+        "# app/providers/registry.py\nclass ProviderRegistry:\n    def __init__(self, config: ProvidersConfig):\n        self._config = config\n        self._providers: dict[str, LLMProvider] = {}\n\n    def get_embed_provider(self) -> LLMProvider:\n        return self._get_or_create('embed')\n\n    def get_synthesize_provider(self) -> LLMProvider:\n        return self._get_or_create('synthesize')\n\n    def _get_or_create(self, capability: str) -> LLMProvider:\n        if capability not in self._providers:\n            cfg = getattr(self._config, capability)\n            self._providers[capability] = self._create_provider(cfg.provider, cfg)\n        return self._providers[capability]"
+      ],
+      "source_type": "code",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "code-010",
+      "question": "How does the system prevent the last admin from being deleted?",
+      "ground_truth": "The UsersRepository.delete() method checks if the target user is the last admin by counting remaining admin users. If they are the last admin, it raises a LastAdminError, preventing the deletion. The same guard applies to role demotion.",
+      "contexts": [
+        "# app/repositories/users.py\nasync def delete(self, user_id: UUID, *, acting_user_id: UUID) -> User:\n    if user_id == acting_user_id:\n        raise SelfDeleteError()\n    user = await self._get_or_raise(user_id)\n    if user.role == UserRole.admin:\n        admin_count = await self._count_admins()\n        if admin_count <= 1:\n            raise LastAdminError()\n    await self._db.delete(user)\n    await self._db.flush()\n    return user"
+      ],
+      "source_type": "code",
+      "metadata": {"difficulty": "easy", "reasoning": "direct_extraction"}
+    },
+    {
+      "id": "custom-007",
+      "question": "What is the invitation flow for adding new team members?",
+      "ground_truth": "Admins create invitations specifying email, optional name, and role. The system generates a unique token with a 7-day TTL, optionally restricted to allowed email domains. The invitee receives a link to the /invite/[token] page where they accept and their account is provisioned.",
+      "contexts": [
+        "# Invitation System\n\n## Flow\n1. Admin creates invite via POST /api/invitations: `{email, name?, role}`\n2. System generates a unique token (7-day TTL by default)\n3. Domain allowlist enforced if `auth.invite_allowed_domains` is set\n4. Duplicate pending invites are refreshed (new token, extended expiry)\n5. Admin shares the invite link: `/invite/{token}`\n6. Invitee opens the link → `/invite/[token]` page shows invite details\n7. Invitee accepts → POST /api/invitations/accept provisions their user account\n8. Admin can resend (new token) or revoke (status → revoked) pending invites"
+      ],
+      "source_type": "custom",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "custom-008",
+      "question": "How does the web ingestion pipeline decide which extraction engine to use?",
+      "ground_truth": "The web pipeline auto-routes URLs based on content type: trafilatura handles static HTML pages, RSS/Atom feeds, and sitemaps. crawl4ai (headless browser) handles JavaScript-heavy pages, PDFs, and deep crawls. The routing is configurable via the CrawlConfig dataclass.",
+      "contexts": [
+        "# Web Ingestion Pipeline\n\n## Auto-routing Logic (web_pipeline.py)\nThe pipeline inspects the URL and optional CrawlConfig to choose:\n\n### Trafilatura (default)\n- Static HTML pages\n- RSS/Atom feed URLs\n- Sitemap URLs (auto-discovers and crawls linked pages)\n- Fast, lightweight, respects robots.txt\n\n### crawl4ai (headless browser)\n- URLs flagged as JS-heavy in CrawlConfig\n- PDF URLs (extracts text via pdfplumber after download)\n- Deep crawls (follow links within the same domain)\n- Slower but handles dynamic content\n\n## Configuration\nCrawlConfig(url, use_browser=False, max_depth=1, follow_links=False)\nSet use_browser=True to force crawl4ai for specific URLs."
+      ],
+      "source_type": "custom",
+      "metadata": {"difficulty": "medium", "reasoning": "synthesis"}
+    },
+    {
+      "id": "cross-007",
+      "question": "What safeguards prevent data corruption when multiple syncs run simultaneously?",
+      "ground_truth": "The scheduler tracks active syncs in a dictionary keyed by source ID and skips any source that's already syncing. Content-hash deduplication ensures idempotent upserts. The (source_id, source_ref) unique constraint on embedding tables prevents duplicate rows, and chunk-indexed source_refs (with #chunk-N suffix) prevent different chunks from colliding.",
+      "contexts": [
+        "# Sync Safety Mechanisms\n\n## Concurrent Sync Prevention\n- `scheduler._active: dict[UUID, Task]` tracks running syncs\n- A sync request for an already-active source is silently skipped\n\n## Content-Hash Dedup\n- SHA-256 hash of each document's content\n- Unchanged documents (same hash) are skipped entirely\n- Changed documents are upserted in-place\n\n## Embedding Row Uniqueness\n- Unique constraint: `(source_id, source_ref)` per embedding table\n- Multi-chunk documents use indexed refs: `source_ref#chunk-0`, `source_ref#chunk-1`\n- Code files also get a `source_ref#summary` row\n- This prevents collision between chunks of different documents"
+      ],
+      "source_type": "custom",
+      "metadata": {"difficulty": "hard", "reasoning": "multi_hop"}
+    }
+  ]
+}
