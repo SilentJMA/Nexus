@@ -55,6 +55,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         db, registry, settings.search, session_factory=session_factory,
     )
 
+    from app.query import QueryOrchestrator
+    app.state.query_orchestrator = QueryOrchestrator(registry, settings)
+
     # Background sync scheduler
     from datetime import timedelta
     scheduler = SyncScheduler(

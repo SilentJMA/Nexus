@@ -13,14 +13,16 @@ if TYPE_CHECKING:
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from pathlib import Path
 
+from app.query.orchestrator import HISTORY_TURNS
 from app import cache as answer_cache
 from app.api.auth import get_current_user, require_role, _hash_key
+from app.repositories.api_keys import ApiKeysRepository
 from app.repositories.errors import (
+    ApiKeyNotFoundError,
     InvalidInvitationError,
     SourceNotFoundError,
     SyncInProgressError,
@@ -33,12 +35,45 @@ from app.repositories.invitations import (
 )
 from app import notifications as notify
 from app.repositories.analytics import AnalyticsRepository
+from app.repositories.audit import AuditRepository
 from app.repositories.conversations import ConversationsRepository
 from app.repositories.projects import ProjectsRepository, ProjectWithCounts
 from app.repositories.sources import SourcesRepository, SourceWithDetails
 from app.repositories.users import UsersRepository
 from app.settings_store import SettingsResponse, SettingsStore, SettingsUpdateRequest
 from app.api.ratelimit import check_rate_limit, check_token_budget, track_token_usage, get_usage_stats
+from app.api.schemas import (
+    ApiKeyCreateRequest,
+    ApiKeyCreateResponse,
+    ApiKeyResponse,
+    AuditLogResponse,
+    ConversationDetail,
+    ConversationMessageResponse,
+    ConversationRenameRequest,
+    ConversationSummary,
+    DashboardStatsResponse,
+    InviteAcceptRequest,
+    InviteCreateRequest,
+    InviteItem,
+    InviteResponse,
+    MeResponse,
+    MeUpdateRequest,
+    ProjectCreateRequest,
+    ProjectResponse,
+    ProjectSourceRequest,
+    ProjectUpdateRequest,
+    ProviderModelsRequest,
+    ProviderTestRequest,
+    QueryFilters,
+    QueryRequest,
+    SourceCreateRequest,
+    SourceResponse,
+    SourceUpdateRequest,
+    TestConnectionRequest,
+    UserCreateRequest,
+    UserResponse,
+    UserUpdateRequest,
+)
 from app.models.schema import (
     ApiKey,
     AuditLog,
@@ -73,104 +108,6 @@ def _source_response(details: SourceWithDetails) -> SourceResponse:
         document_count=details.document_count,
         project_ids=details.project_ids,
     )
-
-
-# ---------------------------------------------------------------------------
-# Request / response models
-# ---------------------------------------------------------------------------
-
-class QueryFilters(BaseModel):
-    source_types: list[str] | None = None
-    source_ids: list[str] | None = None
-    date_after: str | None = None
-    date_before: str | None = None
-    metadata: dict[str, Any] | None = None
-
-
-class QueryRequest(BaseModel):
-    query: str
-    project_ids: list[str] = Field(default_factory=list)
-    conversation_id: str | None = None
-    tools: list[str] | None = None
-    max_results: int = Field(default=10, ge=1, le=50)
-    filters: QueryFilters | None = None
-
-
-class ConversationSummary(BaseModel):
-    id: str
-    title: str
-    project_ids: list[str]
-    message_count: int
-    created_at: str
-    updated_at: str
-
-
-class ConversationMessageResponse(BaseModel):
-    id: str
-    role: str
-    content: str
-    citations: list[dict[str, Any]]
-    created_at: str
-
-
-class ConversationDetail(ConversationSummary):
-    messages: list[ConversationMessageResponse]
-
-
-class SourceCreateRequest(BaseModel):
-    name: str
-    type: SourceType
-    config: dict[str, Any] = Field(default_factory=dict)
-    sync_schedule: str | None = None
-
-
-class SourceUpdateRequest(BaseModel):
-    name: str | None = None
-    config: dict[str, Any] | None = None
-    sync_schedule: str | None = None
-
-
-class ProjectCreateRequest(BaseModel):
-    name: str
-    description: str = ""
-
-
-class ProjectUpdateRequest(BaseModel):
-    name: str | None = None
-    description: str | None = None
-
-
-class SourceResponse(BaseModel):
-    id: str
-    name: str
-    type: str
-    config: dict[str, Any] = Field(default_factory=dict)
-    sync_status: str
-    sync_schedule: str | None
-    last_sync_at: str | None
-    last_error: str | None
-    document_count: int
-    project_ids: list[str] = Field(default_factory=list)
-
-    model_config = {"from_attributes": True}
-
-
-class ProjectResponse(BaseModel):
-    id: str
-    name: str
-    description: str
-    created_at: str
-    member_count: int
-    source_count: int
-
-    model_config = {"from_attributes": True}
-
-
-class DashboardStatsResponse(BaseModel):
-    total_sources: int
-    total_documents: int
-    total_projects: int
-    source_health: list[dict[str, Any]]
 
 
 # ---------------------------------------------------------------------------
@@ -337,51 +274,62 @@ async def query(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> StreamingResponse:
-    """Execute the planner + executor + synthesis pipeline, streaming results via SSE."""
+    """Execute the search + synthesis pipeline, streaming results via SSE."""
     await check_rate_limit(request, str(user.id))
     await check_token_budget(request, str(user.id), user.role.value if hasattr(user.role, 'value') else str(user.role))
 
-    pipeline = request.state.search_pipeline
     db: AsyncSession = request.state.db
+    conversations_repo = ConversationsRepository(db)
 
-    conversation: Conversation | None = None
-    if body.conversation_id:
-        result = await db.execute(
-            select(Conversation).where(
-                Conversation.id == UUID(body.conversation_id),
-                Conversation.user_id == user.id,
-            )
-        )
-        conversation = result.scalar_one_or_none()
-    if conversation is None:
-        conversation = Conversation(
-            user_id=user.id,
-            title=body.query.strip()[:80] or "New conversation",
-            project_ids=body.project_ids,
-        )
-        db.add(conversation)
-        await db.flush()
-
-    history_result = await db.execute(
-        select(ConversationMessage)
-        .where(ConversationMessage.conversation_id == conversation.id)
-        .order_by(ConversationMessage.created_at.desc())
-        .limit(HISTORY_TURNS * 2)
+    conversation = await conversations_repo.get_or_create(
+        user_id=user.id,
+        conversation_id=body.conversation_id,
+        title=body.query.strip()[:80] or "New conversation",
+        project_ids=body.project_ids,
     )
-    history = list(reversed(history_result.scalars().all()))
 
-    db.add(ConversationMessage(conversation_id=conversation.id, role="user", content=body.query))
+    history_rows = await conversations_repo.recent_messages(
+        conversation.id, limit=HISTORY_TURNS * 2
+    )
+    history = [{"role": m.role, "content": m.content} for m in history_rows]
+
+    await conversations_repo.add_message(conversation.id, "user", body.query)
     await db.commit()
-    conversation_id = str(conversation.id)
 
-    async def _persist(answer_text: str, citations: list[dict[str, Any]]) -> None:
+    conversation_id = str(conversation.id)
+    orchestrator = request.app.state.query_orchestrator
+    pipeline = request.state.search_pipeline
+
+    async def _stream():
+        yield _sse_event("conversation", {"id": conversation_id, "title": conversation.title})
+
+        answer_parts: list[str] = []
+        evidence: list[dict[str, Any]] = []
+
+        async for evt in orchestrator.query(
+            text=body.query,
+            project_ids=body.project_ids,
+            pipeline=pipeline,
+            history=history,
+            tools=body.tools,
+            max_results=body.max_results,
+            filters=body.filters,
+            is_disconnected=request.is_disconnected,
+        ):
+            yield evt.encode()
+            if evt.event == "token":
+                answer_parts.append(evt.data.get("text", ""))
+            elif evt.event == "evidence":
+                evidence = evt.data.get("items", [])
+
         try:
-            db.add(ConversationMessage(
-                conversation_id=conversation.id,
-                role="assistant",
-                content=answer_text,
-                citations=citations,
-            ))
+            await _record_audit(
+                db, user.id, "query", f"conversations/{conversation_id}",
+                {"query": body.query, "project_ids": body.project_ids, "results": len(evidence)},
+            )
+            await conversations_repo.add_message(
+                conversation.id, "assistant", "".join(answer_parts), citations=evidence
+            )
             await db.execute(
                 update(Conversation)
                 .where(Conversation.id == conversation.id)
@@ -389,180 +337,7 @@ async def query(
             )
             await db.commit()
         except Exception:
-            logger.exception("Failed to persist assistant message")
-
-    async def _stream():
-        t_request = time.perf_counter()
-        yield _sse_event("conversation", {"id": conversation_id, "title": conversation.title})
-
-        # Opt-in semantic answer cache (wayfinder ticket 007): only first-turn queries
-        # whose every project is opted in are eligible; follow-ups depend on history.
-        ac_cfg = request.app.state.settings.search.answer_cache
-        ac_scope: str | None = None
-        ac_vec: list[float] | None = None
-        if (
-            ac_cfg.enabled
-            and not history
-            and body.project_ids
-            and all(p in ac_cfg.project_ids for p in body.project_ids)
-        ):
-            try:
-                registry = request.app.state.provider_registry
-                ac_vec = await pipeline.embed_query(body.query)
-                ac_scope = await answer_cache.answer_scope_key(registry.embed_model_id(), body.project_ids)
-                hit = await answer_cache.find_answer(ac_scope, ac_vec, ac_cfg.similarity_threshold)
-            except Exception:
-                logger.debug("answer cache lookup failed", exc_info=True)
-                hit = None
-            if hit is not None:
-                cached_evidence = hit.get("citations") or []
-                yield _sse_event("status", {"stage": "cached", "similarity": round(hit["similarity"], 4)})
-                yield _sse_event("evidence", {"items": cached_evidence})
-                try:
-                    await _record_audit(
-                        db, user.id, "query", f"conversations/{conversation_id}",
-                        {"query": body.query, "project_ids": body.project_ids,
-                         "results": len(cached_evidence), "cached": True},
-                    )
-                    await db.commit()
-                except Exception:
-                    logger.exception("Failed to record query audit entry")
-                yield _sse_event("token", {"text": hit["answer"]})
-                cached_related = hit.get("related") or []
-                if cached_related:
-                    yield _sse_event("related", {"questions": cached_related})
-                yield _sse_event("done", {"cached": True})
-                logger.info(
-                    "synthesis timings: answer-cache hit similarity=%.4f total=%.2fs",
-                    hit["similarity"], time.perf_counter() - t_request,
-                )
-                await _persist(hit["answer"], cached_evidence)
-                return
-
-        yield _sse_event("status", {"stage": "planning"})
-
-        answer_parts: list[str] = []
-        t_synth = time.perf_counter()
-        t_first: float | None = None
-        evidence_chars = 0
-        evidence: list[dict[str, Any]] = []
-
-        try:
-            tools = body.tools
-            yield _sse_event("status", {"stage": "searching", "detail": {"retriever_count": len(tools) if tools else 0}})
-
-            search_filters = None
-            if body.filters:
-                from datetime import datetime as _dt
-                from app.search.pipeline import SearchFilters
-                search_filters = SearchFilters(
-                    source_types=body.filters.source_types,
-                    source_ids=body.filters.source_ids,
-                    date_after=_dt.fromisoformat(body.filters.date_after) if body.filters.date_after else None,
-                    date_before=_dt.fromisoformat(body.filters.date_before) if body.filters.date_before else None,
-                    metadata_filters=body.filters.metadata,
-                )
-
-            search_result = await pipeline.search(
-                query=body.query,
-                project_ids=body.project_ids,
-                tools=tools,
-                filters=search_filters,
-            )
-
-            yield _sse_event("status", {"stage": "reading", "detail": {"result_count": search_result.fused_count}})
-            if search_result.rerank_ran:
-                yield _sse_event("status", {"stage": "reranking"})
-
-            evidence = [
-                {
-                    "content": r.content,
-                    "source_url": r.source_url,
-                    "source_type": r.source_type,
-                    "source_name": r.source_name,
-                    "score": r.score,
-                }
-                for r in search_result.evidence[: body.max_results]
-            ]
-            yield _sse_event("evidence", {"items": evidence})
-
-            try:
-                await _record_audit(
-                    db, user.id, "query", f"conversations/{conversation_id}",
-                    {"query": body.query, "project_ids": body.project_ids, "results": len(evidence)},
-                )
-                await db.commit()
-            except Exception:
-                logger.exception("Failed to record query audit entry")
-
-            yield _sse_event("status", {"stage": "synthesizing"})
-
-            synthesizer = request.app.state.provider_registry.get_synthesize_provider()
-            search_cfg = request.app.state.settings.search
-
-            messages: list[dict[str, str]] = [{"role": "system", "content": SYNTHESIS_PROMPT}]
-            for m in history:
-                messages.append({"role": m.role, "content": m.content})
-
-            if evidence:
-                numbered = _shape_evidence(
-                    evidence,
-                    per_item=search_cfg.synthesis_max_chars_per_item,
-                    total=search_cfg.synthesis_max_total_chars,
-                )
-                evidence_chars = len(numbered)
-                user_content = f"Evidence:\n{numbered}\n\nQuestion: {body.query}"
-            else:
-                user_content = (
-                    f"Question: {body.query}\n\n(No matching documents were found in the selected projects.)"
-                )
-            user_content += RELATED_SUFFIX
-            messages.append({"role": "user", "content": user_content})
-
-            async for chunk in synthesizer.complete(messages):
-                if await request.is_disconnected():
-                    logger.info("Client disconnected during synthesis for conversation %s", conversation_id)
-                    break
-                if t_first is None:
-                    t_first = time.perf_counter()
-                answer_parts.append(chunk)
-                yield _sse_event("token", {"text": chunk})
-
-            full_answer = "".join(answer_parts)
-            clean_answer, related = _extract_related(full_answer)
-            if clean_answer != full_answer:
-                answer_parts = [clean_answer]
-            if related:
-                yield _sse_event("related", {"questions": related})
-
-            yield _sse_event("done", {})
-
-            if ac_scope is not None and ac_vec is not None and evidence and answer_parts:
-                try:
-                    await answer_cache.store_answer(
-                        ac_scope, ac_vec,
-                        query=body.query,
-                        answer=clean_answer,
-                        citations=evidence,
-                        related=related,
-                        ttl=ac_cfg.ttl_seconds,
-                        max_entries=ac_cfg.max_entries_per_scope,
-                    )
-                except Exception:
-                    logger.debug("answer cache store failed", exc_info=True)
-        except Exception as exc:
-            yield _sse_event("error", _classify_query_error(exc))
-        finally:
-            t_done = time.perf_counter()
-            logger.info(
-                "synthesis timings: ttft=%.2fs stream=%.2fs total=%.2fs evidence_items=%d evidence_chars=%d answer_chars=%d",
-                (t_first - t_synth) if t_first else -1.0,
-                t_done - t_synth,
-                t_done - t_request,
-                len(evidence), evidence_chars, sum(len(p) for p in answer_parts),
-            )
-
-        await _persist("".join(answer_parts), evidence)
+            logger.exception("Failed to persist query results")
 
     return StreamingResponse(
         _stream(),
@@ -571,97 +346,11 @@ async def query(
     )
 
 
-RELATED_SUFFIX = (
-    "\n\nAfter your answer, on a new line, write exactly `---RELATED---` followed by "
-    "3 related follow-up questions the user might ask, one per line, numbered. "
-    "These must be self-contained questions (not referencing 'the above' or 'this'). "
-    "If you cannot think of good follow-ups, omit the block entirely."
-)
-
-
-def _extract_related(text: str) -> tuple[str, list[str]]:
-    """Split answer text from the ---RELATED--- follow-up block."""
-    import re
-    match = re.search(r'\n*-{0,3}RELATED-{2,3}\s*\n', text, re.IGNORECASE)
-    if not match:
-        return text, []
-    answer = text[:match.start()].rstrip()
-    block = text[match.end():]
-    questions = [
-        re.sub(r"^\d+[\.\)]\s*", "", line.strip())
-        for line in block.strip().splitlines()
-        if line.strip() and re.match(r"^\d+[\.\)]", line.strip())
-    ]
-    return answer, questions[:3]
-
-
 def _sse_event(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
-def _classify_query_error(exc: Exception) -> dict[str, Any]:
-    msg = str(exc).lower()
-    detail = str(exc)
-    if isinstance(exc, (ConnectionError, OSError)) or any(
-        k in msg for k in ("connection refused", "connection attempt", "connect call failed", "no route to host", "name or service not known")
-    ):
-        return {"code": "provider_connection", "message": detail}
-    if "timeout" in msg or "timed out" in msg:
-        return {"code": "provider_timeout", "message": detail}
-    if any(k in msg for k in ("401", "unauthorized", "invalid api key", "authentication")):
-        return {"code": "provider_auth", "message": detail}
-    if any(k in msg for k in ("rate limit", "429", "too many requests")):
-        return {"code": "provider_rate_limit", "message": detail}
-    if any(k in msg for k in ("model not found", "does not exist", "model_not_found", "no models loaded", "model is not loaded")):
-        return {"code": "provider_model", "message": detail}
-    if any(k in msg for k in ("400 bad request", "422 unprocessable", "invalid request")):
-        return {"code": "provider_connection", "message": detail}
-    if "no provider configured" in msg or "no synthesize provider" in msg or "no embed" in msg:
-        return {"code": "no_provider", "message": detail}
-    return {"code": "unknown", "message": detail}
-
-
-def _clip(text_: str, limit: int) -> str:
-    """Cut ``text_`` to at most ``limit`` chars, preferring a whitespace boundary."""
-    if limit <= 0:
-        return ""
-    if len(text_) <= limit:
-        return text_
-    cut = text_.rfind(" ", int(limit * 0.6), limit)
-    if cut == -1:
-        cut = limit
-    return text_[:cut].rstrip() + " …"
-
-
-def _shape_evidence(evidence: list[dict[str, Any]], *, per_item: int, total: int) -> str:
-    """Render the numbered evidence block sent to the synthesizer within a size budget.
-
-    Each item is capped at ``per_item`` chars and the whole block at ``total`` chars.
-    Numbering matches the ``evidence`` list so citations stay valid; items that do not
-    fit are listed by header only so the model knows they exist but has no text for
-    them (and therefore cannot cite them for content).
-    """
-    parts: list[str] = []
-    used = 0
-    for i, e in enumerate(evidence):
-        header = f"[{i + 1}] {e['source_name']} — {e['source_url']}"
-        remaining = total - used - len(header) - 1
-        if remaining <= 0:
-            parts.append(f"{header}\n(omitted for length)")
-            continue
-        content = _clip(e["content"], min(per_item, remaining))
-        used += len(header) + 1 + len(content)
-        parts.append(f"{header}\n{content}")
-    return "\n\n".join(parts)
-
-
 logger = logging.getLogger(__name__)
-
-HISTORY_TURNS = 6
-
-# The synthesis system prompt lives in its own module: it is the cacheable stable
-# prefix of every synthesis request and must stay query-independent.
-from app.synthesis_prompt import SYNTHESIS_PROMPT  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -713,10 +402,6 @@ async def get_conversation(
     )
 
 
-class ConversationRenameRequest(BaseModel):
-    title: str = Field(min_length=1, max_length=256)
-
-
 @router.patch("/conversations/{conversation_id}")
 async def rename_conversation(
     conversation_id: UUID,
@@ -735,20 +420,6 @@ async def rename_conversation(
 # ---------------------------------------------------------------------------
 # Current user
 # ---------------------------------------------------------------------------
-
-class MeResponse(BaseModel):
-    id: str
-    email: str
-    name: str
-    role: str
-    created_at: str
-    preferences: dict[str, Any]
-
-
-class MeUpdateRequest(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=256)
-    preferences: dict[str, Any] | None = None
-
 
 def _me_response(user: User) -> MeResponse:
     return MeResponse(
@@ -806,14 +477,7 @@ async def list_notifications(
     read_at = datetime.fromisoformat(read_at_raw) if read_at_raw else None
 
     sources = (await db.execute(select(DataSource))).scalars().all()
-    audit_rows = (
-        await db.execute(
-            select(AuditLog)
-            .where(AuditLog.user_id == user.id, AuditLog.action != "query")
-            .order_by(AuditLog.created_at.desc())
-            .limit(10)
-        )
-    ).scalars().all()
+    audit_rows = await AuditRepository(db).recent_for_user(user.id, limit=10)
 
     items, unread = notify.derive(
         sources=list(sources),
@@ -925,11 +589,6 @@ async def sync_source(
     import asyncio
     asyncio.create_task(scheduler._sync_source(source.id, source.type.value))
     return {"status": "started"}
-
-
-class TestConnectionRequest(BaseModel):
-    type: str
-    config: dict[str, Any] = Field(default_factory=dict)
 
 
 @router.post("/sources/test-connection")
@@ -1105,10 +764,6 @@ async def update_project(
     return _project_response(await repo.get_with_counts(project_id))
 
 
-class ProjectSourceRequest(BaseModel):
-    source_ids: list[str]
-
-
 @router.get("/projects/{project_id}/sources")
 async def list_project_sources(
     project_id: UUID,
@@ -1177,16 +832,6 @@ async def delete_project(
 # Audit Log & Recent Queries
 # ---------------------------------------------------------------------------
 
-class AuditLogResponse(BaseModel):
-    id: str
-    action: str
-    resource: str
-    details: dict[str, Any]
-    created_at: str
-
-    model_config = {"from_attributes": True}
-
-
 @router.get("/queries/recent")
 async def recent_queries(
     request: Request,
@@ -1194,13 +839,7 @@ async def recent_queries(
     limit: int = 10,
 ) -> list[AuditLogResponse]:
     db: AsyncSession = request.state.db
-    result = await db.execute(
-        select(AuditLog)
-        .where(AuditLog.action == "query")
-        .order_by(AuditLog.created_at.desc())
-        .limit(limit)
-    )
-    rows = result.scalars().all()
+    rows = await AuditRepository(db).recent_queries(limit)
     return [
         AuditLogResponse(
             id=str(r.id),
@@ -1221,13 +860,7 @@ async def list_audit_log(
     offset: int = 0,
 ) -> list[AuditLogResponse]:
     db: AsyncSession = request.state.db
-    result = await db.execute(
-        select(AuditLog)
-        .order_by(AuditLog.created_at.desc())
-        .limit(limit)
-        .offset(offset)
-    )
-    rows = result.scalars().all()
+    rows = await AuditRepository(db).list_all(limit, offset)
     return [
         AuditLogResponse(
             id=str(r.id),
@@ -1248,44 +881,13 @@ async def _record_audit(
     details: dict[str, Any] | None = None,
     ip_address: str | None = None,
 ) -> None:
-    """Insert an audit log entry."""
-    entry = AuditLog(
-        user_id=user_id,
-        action=action,
-        resource=resource,
-        details=details or {},
-        ip_address=ip_address,
-    )
-    db.add(entry)
-    await db.flush()
+    """Insert an audit log entry (thin wrapper over AuditRepository)."""
+    await AuditRepository(db).record(user_id, action, resource, details, ip_address)
 
 
 # ---------------------------------------------------------------------------
 # API Keys
 # ---------------------------------------------------------------------------
-
-class ApiKeyResponse(BaseModel):
-    id: str
-    name: str
-    key_prefix: str
-    created_at: str
-    last_used_at: str | None
-
-    model_config = {"from_attributes": True}
-
-
-class ApiKeyCreateRequest(BaseModel):
-    name: str
-    project_id: str | None = None
-
-
-class ApiKeyCreateResponse(BaseModel):
-    id: str
-    name: str
-    key: str
-    key_prefix: str
-    created_at: str
-
 
 @router.get("/keys")
 async def list_api_keys(
@@ -1293,10 +895,7 @@ async def list_api_keys(
     user: User = Depends(get_current_user),
 ) -> list[ApiKeyResponse]:
     db: AsyncSession = request.state.db
-    result = await db.execute(
-        select(ApiKey).where(ApiKey.user_id == user.id).order_by(ApiKey.created_at.desc())
-    )
-    keys = result.scalars().all()
+    keys = await ApiKeysRepository(db).list_for_user(user.id)
     return [
         ApiKeyResponse(
             id=str(k.id),
@@ -1327,14 +926,13 @@ async def create_api_key(
     key_hash = _hash_key(raw_key)
     prefix = raw_key[:8] + "..."
 
-    api_key = ApiKey(
+    api_key = await ApiKeysRepository(db).create(
         user_id=user.id,
         name=body.name,
         key_hash=key_hash,
         key_prefix=prefix,
         project_id=UUID(body.project_id) if body.project_id else None,
     )
-    db.add(api_key)
     await _record_audit(db, user.id, "create_key", f"api_keys/{api_key.id}", {"name": body.name})
     await db.commit()
     await db.refresh(api_key)
@@ -1355,15 +953,11 @@ async def revoke_api_key(
     user: User = Depends(get_current_user),
 ) -> None:
     db: AsyncSession = request.state.db
-    result = await db.execute(
-        select(ApiKey).where(ApiKey.id == key_id, ApiKey.user_id == user.id)
-    )
-    api_key = result.scalar_one_or_none()
-    if api_key is None:
+    try:
+        api_key = await ApiKeysRepository(db).delete(key_id, user.id)
+    except ApiKeyNotFoundError:
         raise HTTPException(status_code=404, detail="API key not found")
-
     await _record_audit(db, user.id, "revoke_key", f"api_keys/{key_id}", {"name": api_key.name})
-    await db.delete(api_key)
     await db.commit()
 
 
@@ -1466,14 +1060,6 @@ async def update_settings(
     return await get_settings(request, user)
 
 
-class ProviderTestRequest(BaseModel):
-    capability: str = Field(pattern="^(embed|distill|rerank|synthesize)$")
-    provider: str
-    model: str
-    api_key: str = ""
-    base_url: str = ""
-
-
 @router.post("/settings/test-provider")
 async def test_provider(
     body: ProviderTestRequest,
@@ -1548,12 +1134,6 @@ async def test_provider(
                 pass
 
 
-class ProviderModelsRequest(BaseModel):
-    provider: str
-    api_key: str = ""
-    base_url: str = ""
-
-
 @router.post("/settings/provider-models")
 async def list_provider_models(
     body: ProviderModelsRequest,
@@ -1610,27 +1190,6 @@ async def list_provider_models(
 # ---------------------------------------------------------------------------
 # User management (admin)
 # ---------------------------------------------------------------------------
-
-class UserResponse(BaseModel):
-    id: str
-    email: str
-    name: str
-    role: str
-    created_at: str
-    api_key_count: int
-    last_active_at: str | None
-
-
-class UserCreateRequest(BaseModel):
-    email: str = Field(min_length=3, max_length=320)
-    name: str = Field(min_length=1, max_length=256)
-    role: str = Field(default="member", pattern="^(admin|member|viewer)$")
-
-
-class UserUpdateRequest(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=256)
-    role: str | None = Field(default=None, pattern="^(admin|member|viewer)$")
-
 
 def _user_response(user: User, api_key_count: int, last_active_at: Any) -> UserResponse:
     return UserResponse(
@@ -1704,34 +1263,6 @@ async def delete_user(
 # ---------------------------------------------------------------------------
 
 _INVITE_TTL_DAYS = 7
-
-
-class InviteItem(BaseModel):
-    email: str = Field(min_length=3, max_length=320)
-    name: str = Field(default="", max_length=256)
-    role: str = Field(default="member", pattern="^(admin|member|viewer)$")
-
-
-class InviteCreateRequest(BaseModel):
-    invites: list[InviteItem] = Field(min_length=1, max_length=25)
-
-
-class InviteResponse(BaseModel):
-    id: str
-    email: str
-    name: str
-    role: str
-    status: str
-    token: str
-    invited_by_name: str
-    created_at: str
-    expires_at: str | None
-    accepted_at: str | None
-
-
-class InviteAcceptRequest(BaseModel):
-    token: str = Field(min_length=8, max_length=128)
-    name: str = Field(default="", max_length=256)
 
 
 def _invite_to_response(inv: Invitation, invited_by_name: str) -> InviteResponse:

@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import get_current_user
 from app.config import load_settings
-from app.connectors.custom import CHUNK_OVERLAP, CHUNK_SIZE, _chunk_text
+from app.connectors.chunking import chunk_text as _chunk_text, CHUNK_SIZE, CHUNK_OVERLAP
 from app.ingest.document_parser import DocumentParser
 from app.models.schema import CustomEmbedding, DataSource, SourceType, SyncStatus, User
 

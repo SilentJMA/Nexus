@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
+from typing import Any
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -84,6 +85,56 @@ class ConversationsRepository:
             .order_by(ConversationMessage.created_at)
         )
         return ConversationWithMessages(conversation=conv, messages=list(result.scalars().all()))
+
+    async def get_or_create(
+        self,
+        user_id: UUID,
+        conversation_id: str | None,
+        *,
+        title: str,
+        project_ids: list[str] | None = None,
+    ) -> Conversation:
+        conv: Conversation | None = None
+        if conversation_id:
+            conv = await self.get_for_user(UUID(conversation_id), user_id)
+        if conv is None:
+            conv = Conversation(
+                user_id=user_id,
+                title=title,
+                project_ids=project_ids,
+            )
+            self._db.add(conv)
+            await self._db.flush()
+        return conv
+
+    async def recent_messages(
+        self, conversation_id: UUID, *, limit: int = 12
+    ) -> list[ConversationMessage]:
+        result = await self._db.execute(
+            select(ConversationMessage)
+            .where(ConversationMessage.conversation_id == conversation_id)
+            .order_by(ConversationMessage.created_at.desc())
+            .limit(limit)
+        )
+        return list(reversed(result.scalars().all()))
+
+    async def add_message(
+        self,
+        conversation_id: UUID,
+        role: str,
+        content: str,
+        *,
+        citations: list[dict[str, Any]] | None = None,
+    ) -> ConversationMessage:
+        msg = ConversationMessage(
+            conversation_id=conversation_id,
+            role=role,
+            content=content,
+            citations=citations,
+        )
+        self._db.add(msg)
+        await self._db.flush()
+        return msg
 
     # --- mutations ---------------------------------------------------------
 

@@ -10,11 +10,9 @@ from uuid import UUID
 import httpx
 
 from app.connectors.base import EmbeddingRow, RawDocument
+from app.connectors.chunking import chunk_text, chunks_to_rows
 
 logger = logging.getLogger(__name__)
-
-CHUNK_SIZE = 1500
-CHUNK_OVERLAP = 200
 
 
 DISTILL_PROMPT = """Extract from this Slack thread:
@@ -192,22 +190,10 @@ class SlackConnector:
             except Exception:
                 logger.warning("Thread distillation failed for %s", doc.source_ref)
 
-        chunks = _chunk_text(doc.content, CHUNK_SIZE, CHUNK_OVERLAP)
-        rows = []
-        for i, chunk in enumerate(chunks):
-            ref = f"{doc.source_ref}#chunk-{i}" if len(chunks) > 1 else doc.source_ref
-            rows.append(EmbeddingRow(
-                source_id=self._source_id,
-                source_ref=ref,
-                content=chunk,
-                raw_summary=raw_summary if i == 0 else f"{doc.source_ref} (chunk {i + 1}/{len(chunks)})",
-                metadata={
-                    **doc.metadata,
-                    "chunk_index": i,
-                    "total_chunks": len(chunks),
-                    "distilled": bool(raw_summary) and i == 0,
-                },
-            ))
+        chunks = chunk_text(doc.content)
+        rows = chunks_to_rows(doc, chunks, self._source_id, raw_summary=raw_summary)
+        if raw_summary:
+            rows[0].metadata["distilled"] = True
         return rows
 
     async def _distill_thread(self, thread_text: str) -> str:
@@ -230,19 +216,3 @@ class SlackConnector:
             await self._client.aclose()
 
 
-def _chunk_text(text: str, size: int, overlap: int) -> list[str]:
-    if len(text) <= size:
-        return [text]
-    chunks: list[str] = []
-    start = 0
-    while start < len(text):
-        end = start + size
-        if end < len(text):
-            for sep in ["\n\n", "\n", ". ", " "]:
-                boundary = text.rfind(sep, start + size // 2, end)
-                if boundary != -1:
-                    end = boundary + len(sep)
-                    break
-        chunks.append(text[start:end])
-        start = end - overlap
-    return chunks

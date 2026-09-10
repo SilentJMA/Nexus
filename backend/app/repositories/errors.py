@@ -111,3 +111,11 @@ class InvitationInactiveError(DomainError):
 class InvitationExpiredError(DomainError):
     def __init__(self, detail: str = "This invitation has expired") -> None:
         super().__init__(detail)
+
+
+# --- API key invariants ----------------------------------------------------
+
+
+class ApiKeyNotFoundError(NotFoundError):
+    def __init__(self, detail: str = "API key not found") -> None:
+        super().__init__(detail)

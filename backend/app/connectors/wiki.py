@@ -11,12 +11,10 @@ from uuid import UUID
 import httpx
 
 from app.connectors.base import EmbeddingRow, RawDocument
+from app.connectors.chunking import chunk_text, chunks_to_rows
 from app.connectors.web_pipeline import CrawlConfig, ingest_url
 
 logger = logging.getLogger(__name__)
-
-CHUNK_SIZE = 1500
-CHUNK_OVERLAP = 200
 
 
 class WikiConnector:
@@ -256,22 +254,8 @@ class WikiConnector:
     # ------------------------------------------------------------------
 
     async def transform(self, doc: RawDocument) -> list[EmbeddingRow]:
-        chunks = _chunk_text(doc.content, CHUNK_SIZE, CHUNK_OVERLAP)
-        rows = []
-        for i, chunk in enumerate(chunks):
-            ref = f"{doc.source_ref}#chunk-{i}" if len(chunks) > 1 else doc.source_ref
-            rows.append(EmbeddingRow(
-                source_id=self._source_id,
-                source_ref=ref,
-                content=chunk,
-                raw_summary="",
-                metadata={
-                    **doc.metadata,
-                    "chunk_index": i,
-                    "total_chunks": len(chunks),
-                },
-            ))
-        return rows
+        chunks = chunk_text(doc.content)
+        return chunks_to_rows(doc, chunks, self._source_id)
 
     def get_watermark(self) -> dict[str, Any]:
         return {"since": datetime.now(timezone.utc).isoformat()}
@@ -293,23 +277,6 @@ def _strip_html(html: str) -> str:
     return text.strip()
 
 
-def _chunk_text(text: str, size: int, overlap: int) -> list[str]:
-    if len(text) <= size:
-        return [text]
-
-    chunks: list[str] = []
-    start = 0
-    while start < len(text):
-        end = start + size
-        if end < len(text):
-            for sep in ["\n\n", "\n", ". ", " "]:
-                boundary = text.rfind(sep, start + size // 2, end)
-                if boundary != -1:
-                    end = boundary + len(sep)
-                    break
-        chunks.append(text[start:end])
-        start = end - overlap
-    return chunks
 
 
 def _extract_notion_title(page: dict) -> str:
