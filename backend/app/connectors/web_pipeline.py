@@ -26,6 +26,7 @@ from app.connectors.base import RawDocument
 logger = logging.getLogger(__name__)
 
 MAX_CONTENT_SIZE = 500_000
+_MIN_CONTENT_LENGTH = 200
 
 
 class Strategy(str, Enum):
@@ -88,6 +89,33 @@ async def detect_strategy(url: str) -> Strategy:
     return Strategy.TRAFILATURA
 
 
+async def _resolve_frameset_from_url(url: str) -> str | None:
+    """Detect frameset wrappers from URL structure alone, before fetching.
+
+    Catches patterns like ``index.html?page.html`` or ``frameset.html?topic=page.html``
+    where the query string names the real content page.
+    """
+    parsed = urlparse(url)
+    query = parsed.query
+
+    # Pattern: index.html?some_page.html (bare filename as query string)
+    if query and re.match(r'^[\w\-]+\.html?$', query):
+        base = parsed.path.rsplit("/", 1)[0] if "/" in parsed.path else ""
+        return f"{parsed.scheme}://{parsed.netloc}{base}/{query}"
+
+    # Pattern: ?topic=some_page.html (query param pointing to an HTML file)
+    if query and "=" in query:
+        from urllib.parse import parse_qs
+        params = parse_qs(query)
+        for val_list in params.values():
+            for val in val_list:
+                if re.match(r'^[\w\-]+\.html?$', val):
+                    base = parsed.path.rsplit("/", 1)[0] if "/" in parsed.path else ""
+                    return f"{parsed.scheme}://{parsed.netloc}{base}/{val}"
+
+    return None
+
+
 async def _resolve_frameset(url: str, html: str) -> str | None:
     """If the HTML is a frameset/iframe wrapper, return the content frame URL."""
     parsed = urlparse(url)
@@ -123,6 +151,12 @@ async def _extract_with_trafilatura(url: str) -> RawDocument | None:
         return None
 
     try:
+        # Resolve frameset/iframe wrappers before extraction
+        resolved_url = await _resolve_frameset_from_url(url)
+        if resolved_url and resolved_url != url:
+            logger.info("Resolved frameset %s → %s", url, resolved_url)
+            url = resolved_url
+
         downloaded = await asyncio.to_thread(
             trafilatura.fetch_url, url
         )
@@ -140,12 +174,12 @@ async def _extract_with_trafilatura(url: str) -> RawDocument | None:
             include_images=False,
             favor_recall=True,
         )
-        if not result or len(result.strip()) < 50:
+        if not result or len(result.strip()) < _MIN_CONTENT_LENGTH:
             frame_url = await _resolve_frameset(url, downloaded)
             if frame_url and frame_url != url:
                 logger.info("Detected frameset at %s, trying frame content: %s", url, frame_url)
                 return await _extract_with_trafilatura(frame_url)
-            logger.warning("trafilatura: insufficient content from %s", url)
+            logger.warning("trafilatura: insufficient content from %s (%d chars)", url, len(result.strip()) if result else 0)
             return None
 
         metadata = await asyncio.to_thread(
