@@ -209,11 +209,12 @@ class GitHubConnector:
             chunks = _chunk_text(doc.content, CHUNK_SIZE, CHUNK_OVERLAP)
 
         rows = []
-        if len(chunks) > 1 and language not in ("markdown", "text", "rst"):
+        multi = len(chunks) > 1
+        if multi and language not in ("markdown", "text", "rst"):
             summary_lines = doc.content[:500]
             rows.append(EmbeddingRow(
                 source_id=self._source_id,
-                source_ref=doc.source_ref,
+                source_ref=f"{doc.source_ref}#summary" if multi else doc.source_ref,
                 content=f"[File summary: {path}]\n{summary_lines}",
                 raw_summary=f"{path} (file summary)",
                 metadata={
@@ -225,9 +226,10 @@ class GitHubConnector:
             ))
 
         for i, chunk in enumerate(chunks):
+            ref = f"{doc.source_ref}#chunk-{i}" if multi else doc.source_ref
             rows.append(EmbeddingRow(
                 source_id=self._source_id,
-                source_ref=doc.source_ref,
+                source_ref=ref,
                 content=chunk,
                 raw_summary=f"{path} (chunk {i + 1}/{len(chunks)})",
                 metadata={

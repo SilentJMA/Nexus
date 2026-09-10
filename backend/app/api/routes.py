@@ -582,12 +582,11 @@ RELATED_SUFFIX = (
 def _extract_related(text: str) -> tuple[str, list[str]]:
     """Split answer text from the ---RELATED--- follow-up block."""
     import re
-    marker = "---RELATED---"
-    idx = text.find(marker)
-    if idx == -1:
+    match = re.search(r'\n*-{0,3}RELATED-{2,3}\s*\n', text, re.IGNORECASE)
+    if not match:
         return text, []
-    answer = text[:idx].rstrip()
-    block = text[idx + len(marker):]
+    answer = text[:match.start()].rstrip()
+    block = text[match.end():]
     questions = [
         re.sub(r"^\d+[\.\)]\s*", "", line.strip())
         for line in block.strip().splitlines()

@@ -259,9 +259,10 @@ class WikiConnector:
         chunks = _chunk_text(doc.content, CHUNK_SIZE, CHUNK_OVERLAP)
         rows = []
         for i, chunk in enumerate(chunks):
+            ref = f"{doc.source_ref}#chunk-{i}" if len(chunks) > 1 else doc.source_ref
             rows.append(EmbeddingRow(
                 source_id=self._source_id,
-                source_ref=doc.source_ref,
+                source_ref=ref,
                 content=chunk,
                 raw_summary="",
                 metadata={

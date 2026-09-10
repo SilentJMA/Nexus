@@ -175,22 +175,27 @@ function SourcesChipRow({ citations }: { citations: Citation[] }) {
   const { t } = useI18n();
   if (citations.length === 0) return null;
 
-  const unique = useMemo(() => {
-    const seen = new Set<string>();
-    return citations.filter((c) => {
-      const key = c.source_name + c.url;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+  const grouped = useMemo(() => {
+    const map = new Map<string, { citation: Citation; count: number }>();
+    for (const c of citations) {
+      const baseUrl = (c.url || "").replace(/#chunk-\d+$/, "").replace(/#summary$/, "");
+      const key = c.source_name + baseUrl;
+      const existing = map.get(key);
+      if (existing) {
+        existing.count++;
+      } else {
+        map.set(key, { citation: { ...c, url: baseUrl }, count: 1 });
+      }
+    }
+    return Array.from(map.values());
   }, [citations]);
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="text-2xs font-medium text-muted-foreground">
-        {t("query.sources", { n: unique.length })}
+        {t("query.sources", { n: grouped.length })}
       </span>
-      {unique.slice(0, 8).map((c, i) => {
+      {grouped.slice(0, 8).map(({ citation: c, count }, i) => {
         const meta = sourceTypeMeta(c.source_type);
         return (
           <a
@@ -205,11 +210,20 @@ function SourcesChipRow({ citations }: { citations: Citation[] }) {
           </a>
         );
       })}
-      {unique.length > 8 && (
-        <span className="text-2xs text-muted-foreground">+{unique.length - 8}</span>
+      {grouped.length > 8 && (
+        <span className="text-2xs text-muted-foreground">+{grouped.length - 8}</span>
       )}
     </div>
   );
+}
+
+// ---------------------------------------------------------------------------
+// Strip RELATED block from streamed content (catches LLM format variations)
+// ---------------------------------------------------------------------------
+
+function stripRelatedBlock(text: string): string {
+  const idx = text.search(/\n*-{0,3}RELATED-{2,3}\s*/i);
+  return idx !== -1 ? text.slice(0, idx).trimEnd() : text;
 }
 
 // ---------------------------------------------------------------------------
@@ -451,7 +465,7 @@ function AnswerTurn({
           ) : assistantMsg.content ? (
             <div className="relative">
               <div className="prose-nexus text-sm leading-relaxed">
-                <MarkdownMessage content={assistantMsg.content} citations={assistantMsg.citations} />
+                <MarkdownMessage content={stripRelatedBlock(assistantMsg.content)} citations={assistantMsg.citations} />
                 {isStreaming && (
                   <span className="ms-0.5 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-primary align-middle" />
                 )}
@@ -619,9 +633,7 @@ function QueryContent() {
           onStatus: (stage, detail) => patch((m) => ({ ...m, status: stage, statusDetail: detail })),
           onError: (message, code) => patch((m) => ({ ...m, error: message, errorCode: code })),
           onRelated: (questions) => patch((m) => {
-            const marker = "---RELATED---";
-            const idx = m.content.indexOf(marker);
-            const clean = idx !== -1 ? m.content.slice(0, idx).trimEnd() : m.content;
+            const clean = stripRelatedBlock(m.content);
             return { ...m, content: clean, related: questions };
           }),
         });
