@@ -147,8 +147,15 @@ def compute_offline_scores(entries: list[dict[str, Any]]) -> dict[str, Any]:
 
 async def run_online_eval(
     entries: list[dict[str, Any]],
+    *,
+    graph_enabled: bool | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, float]]:
-    """Run full online evaluation with the Nexus pipeline."""
+    """Run full online evaluation with the Nexus pipeline.
+
+    ``graph_enabled`` overrides ``settings.graph.enabled`` at pipeline
+    construction time — use it to A/B the graph retriever without editing
+    config.yaml. ``None`` means "use whatever the config says".
+    """
     os.environ.setdefault(
         "DK_CONFIG_PATH",
         str(Path(__file__).parent.parent.parent / "config.yaml"),
@@ -169,8 +176,14 @@ async def run_online_eval(
 
     results: list[dict[str, Any]] = []
 
+    graph_flag = settings.graph.enabled if graph_enabled is None else graph_enabled
+
     async with session_factory() as db:
-        pipeline = SearchPipeline(db, registry, settings.search, session_factory=session_factory)
+        pipeline = SearchPipeline(
+            db, registry, settings.search,
+            session_factory=session_factory,
+            graph_enabled=graph_flag,
+        )
 
         for i, entry in enumerate(entries):
             if entry["source_type"] == "none":
@@ -213,6 +226,17 @@ def main() -> None:
     parser.add_argument("--source-type", help="Filter by source type")
     parser.add_argument("--output", "-o", help="Output JSON file path")
     parser.add_argument("--dry-run", action="store_true", help="Validate dataset only")
+    parser.add_argument(
+        "--graph",
+        choices=("on", "off", "auto"),
+        default="auto",
+        help="Override graph retriever: on/off, or 'auto' to use config",
+    )
+    parser.add_argument(
+        "--compare-graph",
+        action="store_true",
+        help="Run the dataset twice (graph off, then on) and report both RAGAS score sets",
+    )
     parser.add_argument("--verbose", "-v", action="store_true")
     args = parser.parse_args()
 
@@ -232,19 +256,46 @@ def main() -> None:
             Path(args.output).write_text(json.dumps(output, indent=2))
         return
 
-    t0 = time.perf_counter()
-    results, scores = asyncio.run(run_online_eval(entries))
-    elapsed = time.perf_counter() - t0
+    graph_override: bool | None
+    if args.graph == "on":
+        graph_override = True
+    elif args.graph == "off":
+        graph_override = False
+    else:
+        graph_override = None
 
-    output = {
-        "mode": "online",
-        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "elapsed_seconds": round(elapsed, 2),
-        "entries_evaluated": len(results),
-        "entries_failed": sum(1 for r in results if r["answer"] == "[ERROR]"),
-        "ragas_scores": scores,
-        "dataset_stats": compute_offline_scores(entries),
-    }
+    t0 = time.perf_counter()
+    if args.compare_graph:
+        logger.info("Running with graph OFF (baseline)...")
+        r_off, s_off = asyncio.run(run_online_eval(entries, graph_enabled=False))
+        logger.info("Running with graph ON...")
+        r_on, s_on = asyncio.run(run_online_eval(entries, graph_enabled=True))
+        elapsed = time.perf_counter() - t0
+        output = {
+            "mode": "online_compare_graph",
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "elapsed_seconds": round(elapsed, 2),
+            "entries_evaluated": len(r_on),
+            "baseline": {"ragas_scores": s_off, "entries_failed": sum(1 for r in r_off if r["answer"] == "[ERROR]")},
+            "with_graph": {"ragas_scores": s_on, "entries_failed": sum(1 for r in r_on if r["answer"] == "[ERROR]")},
+            "delta": {k: round(s_on.get(k, 0) - s_off.get(k, 0), 4) for k in s_off},
+            "dataset_stats": compute_offline_scores(entries),
+        }
+    else:
+        results, scores = asyncio.run(
+            run_online_eval(entries, graph_enabled=graph_override)
+        )
+        elapsed = time.perf_counter() - t0
+        output = {
+            "mode": "online",
+            "graph_enabled": graph_override,
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "elapsed_seconds": round(elapsed, 2),
+            "entries_evaluated": len(results),
+            "entries_failed": sum(1 for r in results if r["answer"] == "[ERROR]"),
+            "ragas_scores": scores,
+            "dataset_stats": compute_offline_scores(entries),
+        }
 
     print(json.dumps(output, indent=2))
     if args.output:
