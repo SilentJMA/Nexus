@@ -83,6 +83,37 @@ You can also configure providers from **Settings → LLM Providers** in the UI.
 
 To load demo data: `./setup.sh --seed` or `make seed`.
 
+### Local (Apple Silicon, no cloud keys)
+
+Running Nexus fully on-device — great for a work laptop, an M-series MacBook, or anywhere you'd rather not send prompts to a hosted API:
+
+```bash
+brew install --cask ollama   # if you don't have it yet
+open -a Ollama               # start the daemon (menu-bar icon)
+
+./setup.sh --local           # or: make local
+./dev.sh                     # start backend + frontend natively
+```
+
+`setup.sh --local` does the Apple-Silicon-friendly variant of the container quickstart:
+
+- Starts **only** Postgres + Redis in Docker (containers are great for stateful infra, wasteful for a dev loop). Backend and frontend run natively on the host — hot-reload works and there's no container memory overhead.
+- Copies `config.local.example.yaml` → `config.yaml`. All four LLM capabilities point at local Ollama with sensible defaults for 36 GB of RAM:
+  - `nomic-embed-text` for embeddings (768-dim; the config sets `embedding_dim: 768` so pgvector matches)
+  - `llama3.2:3b` for distill + rerank (small, low-latency)
+  - `qwen2.5:7b-instruct` for synthesis (the biggest lever on answer quality — swap for a larger model if you have headroom)
+- Detects Ollama and offers to pull those three models the first time.
+- Creates `backend/.venv`, installs Python deps, installs frontend `node_modules`, and runs Alembic migrations against the local Postgres.
+- Prints the next steps — nothing else to configure before the first query.
+
+After `./dev.sh` prints the backend/frontend URLs, open `http://localhost:3000`, click **Create Admin Account**, save the API key, and start adding sources. No cloud API keys required.
+
+**Tuning for M3 Max / 36 GB.** The defaults are conservative. If you have headroom:
+
+- Switch `providers.synthesize.model` to `qwen2.5:14b-instruct` or `llama3.1:8b-instruct-q6_K` for better answers (still runs at reasonable latency on M3 Max).
+- Turn on graph-augmented retrieval — `graph.enabled: true` in `config.yaml`. It runs the LLM extractor over every synced chunk, which is heavy locally, but the answer quality lift is measurable via `python -m eval.runner --compare-graph`.
+- The default `database.pool_size: 5` and single uvicorn worker are right-sized for one user; leave them alone unless you're stress-testing.
+
 ### AI Agent Setup (Automated)
 
 AI coding agents (Claude Code, Cursor, Aider, etc.) can bootstrap Nexus end-to-end without human intervention. The setup is designed to be fully non-interactive:

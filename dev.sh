@@ -3,9 +3,23 @@
 #   Backend : FastAPI/uvicorn on :8000 (uses backend/.venv if present)
 #   Frontend: Next.js dev server on :3000
 # Ctrl+C stops BOTH, including the uvicorn reloader and the Next child.
-# Requires a running Postgres (see `make up` or a local instance).
+# Requires a running Postgres (see `make up`, `./setup.sh --local`, or a local
+# instance).
 set -uo pipefail
 cd "$(dirname "$0")"
+
+# Load .env so DATABASE_URL / SESSION_SECRET / ENCRYPTION_KEY reach the app
+# without needing a shell export. Existing env vars still win.
+if [ -f .env ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . ./.env
+  set +a
+fi
+
+# Point the backend at the repo-root config.yaml so it doesn't fall back to
+# defaults when started from a subshell.
+export DK_CONFIG_PATH="${DK_CONFIG_PATH:-$(pwd)/config.yaml}"
 
 BACKEND_PORT="${BACKEND_PORT:-8000}"
 FRONTEND_PORT="${FRONTEND_PORT:-3000}"

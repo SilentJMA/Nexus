@@ -207,6 +207,15 @@ The `depends_on` + healthcheck configuration ensures services start in order:
 > **One-command bootstrap:** `./setup.sh` scaffolds `.env`/`config.yaml`,
 > generates `SESSION_SECRET` + `ENCRYPTION_KEY`, builds, starts, and waits for
 > health. It is idempotent and non-interactive. See `DEPLOYMENT.md`.
+>
+> **Local mode (Apple Silicon, no cloud keys):** `./setup.sh --local` — or
+> `make local` — runs only Postgres and Redis in Docker; the backend and
+> frontend run natively via `./dev.sh`, and all four LLM capabilities are
+> pointed at a local Ollama with sensible defaults for 36 GB of RAM. Uses
+> `config.local.example.yaml` (`embedding_dim: 768`, `nomic-embed-text` for
+> embeddings, `llama3.2:3b` for distill/rerank, `qwen2.5:7b-instruct` for
+> synthesis). Pulls the three models the first time it detects Ollama on
+> `$PATH`. Nothing else needs configuring before the first query.
 
 ### Named Volumes
 

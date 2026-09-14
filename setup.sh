@@ -5,9 +5,11 @@
 # Brings a fresh clone from zero to a running stack. Idempotent and
 # non-interactive by design, so a human or an agent can run it unattended:
 #
-#   ./setup.sh                 # create config, generate secrets, build & start
+#   ./setup.sh                 # containerised stack (Postgres, Redis, backend, frontend)
+#   ./setup.sh --local         # Apple-Silicon-friendly mode: Postgres+Redis in Docker,
+#                              # backend/frontend run natively, all LLMs via local Ollama
 #   ./setup.sh --seed          # ...and load showcase demo data
-#   ./setup.sh --no-build      # start without rebuilding images
+#   ./setup.sh --no-build      # start without rebuilding images (ignored with --local)
 #   ./setup.sh --help
 #
 # Re-running is safe: existing config and secrets are preserved, and
@@ -18,13 +20,15 @@ cd "$(dirname "$0")"
 
 SEED=0
 BUILD=1
+LOCAL=0
 
 for arg in "$@"; do
   case "$arg" in
     --seed) SEED=1 ;;
     --no-build) BUILD=0 ;;
+    --local) LOCAL=1 ;;
     -h|--help)
-      sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) echo "Unknown option: $arg (try --help)" >&2; exit 1 ;;
@@ -87,8 +91,13 @@ else
 fi
 
 if [ ! -f config.yaml ]; then
-  cp config.example.yaml config.yaml
-  log "Created config.yaml from config.example.yaml"
+  if [ "$LOCAL" -eq 1 ]; then
+    cp config.local.example.yaml config.yaml
+    log "Created config.yaml from config.local.example.yaml (Ollama, embedding_dim=768)"
+  else
+    cp config.example.yaml config.yaml
+    log "Created config.yaml from config.example.yaml"
+  fi
 else
   log "config.yaml already exists; leaving it untouched"
 fi
@@ -112,7 +121,89 @@ else
   log "ENCRYPTION_KEY already set"
 fi
 
-# --- 3. Build & start ------------------------------------------------------
+BACKEND_PORT="$(env_value BACKEND_PORT)"; BACKEND_PORT="${BACKEND_PORT:-8000}"
+FRONTEND_PORT="$(env_value FRONTEND_PORT)"; FRONTEND_PORT="${FRONTEND_PORT:-3000}"
+
+if [ "$LOCAL" -eq 1 ]; then
+  # -------------------------------------------------------------------------
+  # LOCAL MODE: Apple-Silicon-friendly. Native backend/frontend + local Ollama.
+  # Only Postgres and Redis run in Docker; the app processes are meant to be
+  # driven by ./dev.sh so hot-reload and container rebuilds don't get in the way.
+  # -------------------------------------------------------------------------
+  log "Local mode: Postgres+Redis in Docker, backend/frontend native, Ollama for LLMs."
+
+  # Ollama preflight — warn but don't hard-fail; the user can install after.
+  if ! command -v ollama >/dev/null 2>&1; then
+    warn "Ollama not found on PATH. Install it from https://ollama.com/download or:"
+    warn "  brew install --cask ollama"
+    warn "Then run:  ollama pull nomic-embed-text && ollama pull llama3.2:3b && ollama pull qwen2.5:7b-instruct"
+  else
+    log "Ollama found — checking recommended models..."
+    for model in nomic-embed-text llama3.2:3b qwen2.5:7b-instruct; do
+      if ollama list 2>/dev/null | awk '{print $1}' | grep -qx "$model"; then
+        log "  ✓ $model already pulled"
+      else
+        log "  → pulling $model (this can take a while the first time)"
+        ollama pull "$model" || warn "  ollama pull $model failed — pull it later before syncing"
+      fi
+    done
+  fi
+
+  log "Starting Postgres + Redis (docker compose up postgres redis)..."
+  docker compose up -d postgres redis
+
+  log "Waiting for Postgres to be ready..."
+  for _ in $(seq 1 30); do
+    if docker compose exec -T postgres pg_isready -U "${POSTGRES_USER:-ck_user}" >/dev/null 2>&1; then break; fi
+    sleep 1
+  done
+
+  # Ensure a Python venv + deps exist for the native backend.
+  if [ ! -d backend/.venv ]; then
+    log "Creating backend Python venv..."
+    ( cd backend && python3 -m venv .venv && ./.venv/bin/pip install --upgrade pip >/dev/null && ./.venv/bin/pip install -r requirements.txt )
+  else
+    log "backend/.venv already present"
+  fi
+
+  # Install frontend deps if missing.
+  if [ ! -d frontend/node_modules ]; then
+    log "Installing frontend dependencies..."
+    ( cd frontend && npm install )
+  else
+    log "frontend/node_modules already present"
+  fi
+
+  # Run migrations against the local Postgres.
+  log "Running database migrations..."
+  ( cd backend && PYTHONPATH=$(pwd) ./.venv/bin/alembic upgrade head )
+
+  cat <<EOF
+
+  Nexus is set up for local development on Apple Silicon.
+
+    Postgres  ->  localhost:5432 (in Docker)
+    Redis     ->  localhost:6379 (in Docker)
+    Ollama    ->  http://localhost:11434 (native)
+
+  Next steps:
+    1. Make sure Ollama is running:            open -a Ollama
+    2. Start the app (hot-reload backend + frontend):
+                                               ./dev.sh
+    3. Open http://localhost:${FRONTEND_PORT} and click "Create Admin Account".
+    4. Copy and save the API key shown on screen — it will not be shown again.
+
+  The default local config uses:
+    - nomic-embed-text        (embeddings, 768-dim)
+    - llama3.2:3b             (distill + rerank)
+    - qwen2.5:7b-instruct     (synthesis)
+  All configured in ./config.yaml — edit any model to taste.
+
+EOF
+  exit 0
+fi
+
+# --- 3. Build & start (container mode) -------------------------------------
 if [ "$BUILD" -eq 1 ]; then
   log "Building images..."
   docker compose build
@@ -122,9 +213,6 @@ log "Starting services (Postgres, Redis, backend, frontend)..."
 docker compose up -d
 
 # --- 4. Wait for backend health -------------------------------------------
-BACKEND_PORT="$(env_value BACKEND_PORT)"; BACKEND_PORT="${BACKEND_PORT:-8000}"
-FRONTEND_PORT="$(env_value FRONTEND_PORT)"; FRONTEND_PORT="${FRONTEND_PORT:-3000}"
-
 log "Waiting for the backend to become healthy (migrations run on boot)..."
 ok=0
 for _ in $(seq 1 60); do

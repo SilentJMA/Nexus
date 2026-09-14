@@ -1,8 +1,14 @@
-.PHONY: quickstart seed up down build logs db-shell migrate backend frontend dev lint test clean
+.PHONY: quickstart local seed up down build logs db-shell migrate backend frontend dev lint test clean
 
 # One command from a fresh clone to a running, migrated, healthy stack.
 quickstart:
 	./setup.sh
+
+# Apple-Silicon-friendly local mode: Postgres+Redis in Docker, backend/frontend
+# native, all LLMs served by a local Ollama. Runs the same script with --local,
+# which also pulls the recommended models the first time.
+local:
+	./setup.sh --local
 
 # Load showcase demo data into the running stack (sources, projects, docs, analytics).
 seed:

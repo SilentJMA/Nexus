@@ -1,0 +1,97 @@
+# Nexus — fully-local configuration for an Apple Silicon MacBook.
+#
+# Everything runs on-device: Ollama for embed / distill / rerank / synthesize,
+# Postgres + Redis in Docker, backend and frontend on the host (fast native
+# builds, no container memory overhead).
+#
+# `./setup.sh --local` generates this file for you; you can also copy it
+# manually to config.yaml and edit.
+
+app:
+  name: Nexus
+  url: http://localhost:3000
+  default_project_id: ""
+  query_log_retention_days: 90
+  audit_log_retention_days: 365
+  stale_sync_timeout_minutes: 120
+
+# ---------------------------------------------------------------------------
+# LLM providers — everything on Ollama.
+# Tuned for M3 Max / 36 GB: nomic-embed-text (fast, 768-dim vectors),
+# llama3.2:3b for distill/rerank (small, latency-friendly),
+# qwen2.5:7b-instruct for synthesis (the biggest lever on answer quality).
+# Swap the synthesis model for something bigger (llama3.1:8b, qwen2.5:14b)
+# if you have the headroom — Nexus will happily use it.
+# ---------------------------------------------------------------------------
+providers:
+  embed:
+    provider: ollama
+    model: nomic-embed-text
+  distill:
+    provider: ollama
+    model: llama3.2:3b
+  rerank:
+    provider: ollama
+    model: llama3.2:3b
+  synthesize:
+    provider: ollama
+    model: qwen2.5:7b-instruct
+  embedding_dim: 768                # nomic-embed-text output size
+
+ollama:
+  base_url: http://localhost:11434  # host-native — not host.docker.internal
+
+# ---------------------------------------------------------------------------
+# Authentication — API keys only for local dev; no SSO.
+# ---------------------------------------------------------------------------
+auth:
+  default_role: admin               # single-user laptop — you are the admin
+  allow_api_keys: true
+  require_project_scope: false
+  session_secret: ${SESSION_SECRET}
+
+# ---------------------------------------------------------------------------
+# Database — right-sized for a single-user local instance.
+# ---------------------------------------------------------------------------
+database:
+  url: ${DATABASE_URL:-postgresql+asyncpg://ck_user:ck_password@localhost:5432/nexus}
+  pool_size: 5
+  max_overflow: 5
+
+# ---------------------------------------------------------------------------
+# Server — one worker is plenty locally (reload runs it single-process anyway).
+# ---------------------------------------------------------------------------
+server:
+  host: 0.0.0.0
+  port: 8000
+  log_level: info
+  cors_origins:
+    - http://localhost:3000
+
+# ---------------------------------------------------------------------------
+# Search — default weights work fine locally. Rerank stays on but its
+# timeout is a touch higher because local LLMs are slower than cloud ones.
+# ---------------------------------------------------------------------------
+search:
+  rrf_k: 60
+  rerank_enabled: true
+  rerank_top_n: 5
+  rerank_timeout_s: 8.0
+  max_results_per_source: 3
+  context_expansion_chunks: 2
+  age_decay:
+    slack_half_life_days: 90
+    wiki_half_life_days: 365
+    code_half_life_days: 180
+    custom_half_life_days: 365
+
+# ---------------------------------------------------------------------------
+# Graph-augmented retrieval — off by default. Turning it on runs the LLM
+# extractor over every synced chunk, which is heavy for a local model;
+# expect syncs to take proportionally longer with `enabled: true`.
+# ---------------------------------------------------------------------------
+graph:
+  enabled: false
+
+encryption:
+  key: ${ENCRYPTION_KEY}
