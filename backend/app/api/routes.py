@@ -1044,7 +1044,10 @@ async def update_settings(
         session_factory = request.app.state.session_factory
         request.app.state.search_pipeline_factory = lambda db: __import__(
             "app.search.pipeline", fromlist=["SearchPipeline"]
-        ).SearchPipeline(db, new_registry, new_settings.search, session_factory=session_factory)
+        ).SearchPipeline(
+            db, new_registry, new_settings.search, session_factory=session_factory,
+            graph_enabled=new_settings.graph.enabled,
+        )
         await old_registry.close()
 
     new_dim = new_settings.providers.embedding_dim

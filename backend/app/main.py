@@ -53,6 +53,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # to the factory so routes can create pipelines on demand
     app.state.search_pipeline_factory = lambda db: SearchPipeline(
         db, registry, settings.search, session_factory=session_factory,
+        graph_enabled=settings.graph.enabled,
     )
 
     from app.query import QueryOrchestrator

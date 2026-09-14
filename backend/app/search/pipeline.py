@@ -75,6 +75,7 @@ _RETRIEVER_SOURCE_TYPES: dict[str, str | None] = {
     "thread_summary": "slack",
     "slack_fts": "slack",
     "wiki_vector": "wiki",
+    "graph": None,
 }
 
 
@@ -135,11 +136,13 @@ class SearchPipeline:
         registry: ProviderRegistry,
         search_config: SearchConfig | None = None,
         session_factory: Callable[[], AsyncSession] | None = None,
+        graph_enabled: bool = False,
     ) -> None:
         self._db = db
         self._registry = registry
         self._config = search_config or SearchConfig()
         self._session_factory = session_factory
+        self._graph_enabled = graph_enabled
 
     async def search(
         self,
@@ -155,6 +158,7 @@ class SearchPipeline:
             "thread_summary": self._thread_summary_search,
             "slack_fts": self._slack_fts_search,
             "wiki_vector": self._wiki_vector_search,
+            "graph": self._graph_search,
         }
 
         t0 = time.perf_counter()
@@ -164,7 +168,7 @@ class SearchPipeline:
         # call (external, ~100-300ms on a cache miss) is independent of the source-type
         # lookup that drives planning, so overlap the two. If the caller pinned a tool
         # list without any vector retriever we skip embedding entirely.
-        vector_tools = ("vector", "code", "thread_summary", "wiki_vector")
+        vector_tools = ("vector", "code", "thread_summary", "wiki_vector", "graph")
         needs_embed = tools is None or not tools or any(n in vector_tools for n in tools)
         if needs_embed:
             source_types, _ = await asyncio.gather(
@@ -265,8 +269,7 @@ class SearchPipeline:
 
         return self._heuristic_plan(source_types)
 
-    @staticmethod
-    def _heuristic_plan(source_types: set[str]) -> list[str]:
+    def _heuristic_plan(self, source_types: set[str]) -> list[str]:
         """Pick retrievers based on which source types actually exist in scope."""
         tools = ["vector", "fulltext"]
         if "code" in source_types:
@@ -275,6 +278,8 @@ class SearchPipeline:
             tools.extend(["slack_fts", "thread_summary"])
         if "wiki" in source_types:
             tools.append("wiki_vector")
+        if self._graph_enabled:
+            tools.append("graph")
         return tools
 
     # ------------------------------------------------------------------
@@ -586,6 +591,167 @@ class SearchPipeline:
             )
             for row in rows
         ]
+
+    async def _graph_search(
+        self,
+        query: str,
+        project_ids: list[str],
+        db: AsyncSession,
+        filters: SearchFilters | None = None,
+    ) -> list[EvidenceRow]:
+        """Graph-augmented retrieval.
+
+        1. Seed: top-K entities by ``name_embedding`` similarity to the query,
+           scoped to the caller's projects.
+        2. Expand: 1-hop then 2-hop neighbours through live (``valid_to IS NULL``)
+           relations. Each hop dampens the seed score by ``HOP_DECAY``.
+        3. Evidence: for each relation touched, fetch the originating chunk
+           via ``embeddings_unified`` on (``source_id``, ``source_ref``).
+        4. Score: max seed-similarity × hop-decay across every path that
+           reached the chunk. A chunk cited by two paths keeps the higher score.
+
+        The retriever is a no-op when the entities table is empty, so RRF fusion
+        degrades gracefully when the graph hasn't been populated yet.
+        """
+        SEED_LIMIT = 8
+        HOP_DECAY = 0.7
+        MAX_HOPS = 2
+
+        query_embedding = await self._embed_query(query)
+        embedding_literal = "[" + ",".join(str(v) for v in query_embedding) + "]"
+
+        seed_rows = (
+            await db.execute(
+                text("""
+                    SELECT
+                        e.id AS entity_id,
+                        1 - (e.name_embedding <=> CAST(:embedding AS vector)) AS similarity
+                    FROM entities e
+                    JOIN data_sources ds ON ds.id = e.source_id
+                    LEFT JOIN project_sources ps ON ps.source_id = ds.id
+                    WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
+                    ORDER BY e.name_embedding <=> CAST(:embedding AS vector)
+                    LIMIT :seed_limit
+                """),
+                {
+                    "embedding": embedding_literal,
+                    "project_ids": project_ids,
+                    "no_filter": not project_ids,
+                    "seed_limit": SEED_LIMIT,
+                },
+            )
+        ).fetchall()
+
+        if not seed_rows:
+            return []
+
+        # entity_id -> best score reached so far (across hops)
+        frontier: dict[str, float] = {
+            str(row.entity_id): float(row.similarity) for row in seed_rows
+        }
+        # (source_id, source_ref) -> best score across all paths that hit it
+        evidence_scores: dict[tuple[str, str], float] = {}
+        visited: set[str] = set(frontier)
+
+        for hop in range(MAX_HOPS):
+            if not frontier:
+                break
+
+            rel_rows = (
+                await db.execute(
+                    text("""
+                        SELECT
+                            r.subject_id AS subject_id,
+                            r.object_id AS object_id,
+                            r.source_id AS source_id,
+                            r.source_ref AS source_ref,
+                            r.confidence AS confidence
+                        FROM relations r
+                        WHERE r.valid_to IS NULL
+                          AND (
+                            r.subject_id = ANY(CAST(:frontier AS uuid[]))
+                            OR r.object_id = ANY(CAST(:frontier AS uuid[]))
+                          )
+                    """),
+                    {"frontier": list(frontier.keys())},
+                )
+            ).fetchall()
+
+            next_frontier: dict[str, float] = {}
+            for rel in rel_rows:
+                subj, obj = str(rel.subject_id), str(rel.object_id)
+                confidence = float(rel.confidence or 1.0)
+                # An edge inherits the highest score of its two endpoints in
+                # the current frontier — the relation "carries" that reach.
+                edge_score = max(
+                    frontier.get(subj, 0.0), frontier.get(obj, 0.0)
+                ) * confidence
+
+                ev_key = (str(rel.source_id), rel.source_ref)
+                if edge_score > evidence_scores.get(ev_key, 0.0):
+                    evidence_scores[ev_key] = edge_score
+
+                # Push the other endpoint into the next frontier at decayed score.
+                for neighbour in (subj, obj):
+                    if neighbour in visited:
+                        continue
+                    decayed = edge_score * HOP_DECAY
+                    if decayed > next_frontier.get(neighbour, 0.0):
+                        next_frontier[neighbour] = decayed
+
+            visited.update(next_frontier)
+            frontier = next_frontier
+
+        if not evidence_scores:
+            return []
+
+        # Fetch content + source_type + name for the top-K evidence keys.
+        top_keys = sorted(
+            evidence_scores.items(), key=lambda kv: kv[1], reverse=True
+        )[:TOP_K]
+        source_ids = [k[0][0] for k in top_keys]
+        source_refs = [k[0][1] for k in top_keys]
+
+        content_rows = (
+            await db.execute(
+                text("""
+                    SELECT
+                        eu.source_id::text AS source_id,
+                        eu.source_ref AS source_ref,
+                        eu.source_type AS source_type,
+                        eu.content AS content,
+                        eu.metadata AS metadata,
+                        eu.created_at AS created_at,
+                        ds.name AS source_name
+                    FROM embeddings_unified eu
+                    JOIN data_sources ds ON ds.id = eu.source_id
+                    WHERE (eu.source_id, eu.source_ref) IN (
+                        SELECT UNNEST(CAST(:source_ids AS uuid[])),
+                               UNNEST(CAST(:source_refs AS text[]))
+                    )
+                """),
+                {"source_ids": source_ids, "source_refs": source_refs},
+            )
+        ).fetchall()
+
+        by_key = {(r.source_id, r.source_ref): r for r in content_rows}
+        evidence: list[EvidenceRow] = []
+        for (key, score) in top_keys:
+            row = by_key.get(key)
+            if row is None:
+                continue
+            evidence.append(
+                EvidenceRow(
+                    content=row.content,
+                    source_url=row.source_ref,
+                    source_type=row.source_type,
+                    source_name=row.source_name,
+                    score=score,
+                    recency=row.created_at.timestamp() if row.created_at else 0.0,
+                    metadata={**(row.metadata or {}), "retriever": "graph"},
+                )
+            )
+        return evidence
 
     # ------------------------------------------------------------------
     # Fusion
