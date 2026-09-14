@@ -642,13 +642,40 @@ class SearchPipeline:
             )
         ).fetchall()
 
-        if not seed_rows:
-            return []
-
         # entity_id -> best score reached so far (across hops)
         frontier: dict[str, float] = {
             str(row.entity_id): float(row.similarity) for row in seed_rows
         }
+
+        # Community boost: if a community summary strongly matches the query,
+        # seed every member entity into the frontier at the community score
+        # (dampened). This gives broad "what is X about" queries a way in even
+        # when no individual entity name matches directly.
+        community_rows = (
+            await db.execute(
+                text("""
+                    SELECT
+                        c.entity_ids,
+                        1 - (c.summary_embedding <=> CAST(:embedding AS vector)) AS similarity
+                    FROM communities c
+                    ORDER BY c.summary_embedding <=> CAST(:embedding AS vector)
+                    LIMIT 3
+                """),
+                {"embedding": embedding_literal},
+            )
+        ).fetchall()
+
+        for row in community_rows:
+            if float(row.similarity) < 0.4:
+                continue
+            score = float(row.similarity) * HOP_DECAY  # community-derived seed is weaker
+            for eid in (row.entity_ids or []):
+                key = str(eid)
+                if score > frontier.get(key, 0.0):
+                    frontier[key] = score
+
+        if not frontier:
+            return []
         # (source_id, source_ref) -> best score across all paths that hit it
         evidence_scores: dict[tuple[str, str], float] = {}
         visited: set[str] = set(frontier)

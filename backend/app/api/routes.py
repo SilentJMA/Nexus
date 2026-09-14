@@ -1423,3 +1423,62 @@ async def get_user_usage(
     return await get_usage_stats(request, str(user.id))
 
 
+# ---------------------------------------------------------------------------
+# Graph — entity/relation/community stats and community rebuild
+# ---------------------------------------------------------------------------
+
+@router.get("/graph/stats")
+async def graph_stats(
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Counts across the graph tables — useful for the Sources/Admin panels."""
+    db: AsyncSession = request.state.db
+    entities = (await db.execute(text("SELECT COUNT(*) FROM entities"))).scalar_one()
+    relations_live = (
+        await db.execute(text("SELECT COUNT(*) FROM relations WHERE valid_to IS NULL"))
+    ).scalar_one()
+    relations_total = (await db.execute(text("SELECT COUNT(*) FROM relations"))).scalar_one()
+    communities = (await db.execute(text("SELECT COUNT(*) FROM communities"))).scalar_one()
+    enabled = request.app.state.settings.graph.enabled
+    return {
+        "enabled": enabled,
+        "entities": int(entities),
+        "relations_live": int(relations_live),
+        "relations_superseded": int(relations_total) - int(relations_live),
+        "communities": int(communities),
+    }
+
+
+@router.post("/graph/communities/rebuild")
+async def rebuild_communities(
+    request: Request,
+    user=Depends(require_role("admin")),
+) -> dict[str, Any]:
+    """Detect communities over the current graph and refresh the communities table.
+
+    Full rebuild — the old rows are replaced. Runs synchronously (community
+    detection is fast; LLM summaries are the bottleneck).
+    """
+    from app.graph import CommunityBuilder
+
+    settings = request.app.state.settings
+    registry = request.app.state.provider_registry
+    db: AsyncSession = request.state.db
+
+    builder = CommunityBuilder(
+        db,
+        distill=registry.get_distill_provider(),
+        embed=registry.get_embed_provider(),
+        min_size=settings.graph.community_min_size,
+    )
+    stats = await builder.rebuild()
+    await db.commit()
+    return {
+        "entities": stats.entities,
+        "relations": stats.relations,
+        "communities": stats.communities,
+        "skipped_small": stats.skipped_small,
+    }
+
+
