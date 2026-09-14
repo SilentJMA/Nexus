@@ -342,6 +342,19 @@ async def query(
                 .values(updated_at=func.now())
             )
             await db.commit()
+
+            # Attribute this query's LLM usage to the calling user so the daily
+            # token budget check at request start (routes.py above) has real
+            # data to act on. Estimate from answer + evidence chars at ~4 chars
+            # per token — good enough for a soft budget. Ticket #127 will
+            # replace this with the exact totals from provider callbacks.
+            answer_chars = sum(len(part) for part in answer_parts)
+            evidence_chars = sum(len(item.get("content", "")) for item in evidence)
+            estimated_tokens = max(1, (answer_chars + evidence_chars) // 4)
+            try:
+                await track_token_usage(request, str(user.id), estimated_tokens)
+            except Exception:
+                logger.debug("track_token_usage failed", exc_info=True)
         except Exception:
             logger.exception("Failed to persist query results")
 

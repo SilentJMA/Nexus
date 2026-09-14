@@ -10,6 +10,8 @@ from uuid import UUID
 
 import httpx
 
+from app.net import RetryingTransport
+
 from app.connectors.base import EmbeddingRow, RawDocument
 from app.connectors.chunking import chunk_text, chunks_to_rows
 from app.connectors.web_pipeline import CrawlConfig, ingest_url
@@ -40,6 +42,7 @@ class WikiConnector:
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(60.0, connect=15.0),
             follow_redirects=True,
+            transport=RetryingTransport(),
         )
 
     async def fetch(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:

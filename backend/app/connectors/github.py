@@ -9,6 +9,8 @@ from uuid import UUID
 
 import httpx
 
+from app.net import RetryingTransport
+
 from app.connectors.base import EmbeddingRow, RawDocument
 from app.connectors.chunking import chunk_code, chunk_text, chunks_to_rows, is_code_language
 
@@ -59,6 +61,7 @@ class GitHubConnector:
             base_url="https://api.github.com",
             headers=headers,
             timeout=httpx.Timeout(30.0, connect=10.0),
+            transport=RetryingTransport(),
         )
 
     async def fetch(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:

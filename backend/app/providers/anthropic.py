@@ -7,6 +7,8 @@ from typing import Any, AsyncIterator
 
 import httpx
 
+from app.net import RetryingTransport
+
 
 class AnthropicProvider:
     """LLM provider backed by the Anthropic Messages API."""
@@ -26,6 +28,7 @@ class AnthropicProvider:
             headers=headers,
             timeout=httpx.Timeout(60.0, connect=10.0),
             limits=httpx.Limits(max_connections=200, max_keepalive_connections=50),
+            transport=RetryingTransport(),
         )
 
     async def embed(self, texts: list[str], **kwargs: Any) -> list[list[float]]:

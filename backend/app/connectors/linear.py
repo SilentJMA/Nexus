@@ -22,6 +22,8 @@ from uuid import UUID
 
 import httpx
 
+from app.net import RetryingTransport
+
 from app.connectors.base import EmbeddingRow, RawDocument
 from app.connectors.chunking import chunk_text, chunks_to_rows
 
@@ -73,7 +75,7 @@ class LinearConnector:
         self._api_key = api_key
         self._team_ids = [str(t) for t in config.get("team_ids", []) if t]
         self._tags = dict(config.get("tags") or {})
-        self._client = httpx.AsyncClient(timeout=30.0)
+        self._client = httpx.AsyncClient(timeout=30.0, transport=RetryingTransport())
 
     async def fetch(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:
         since = watermark.get("updated") if watermark else None

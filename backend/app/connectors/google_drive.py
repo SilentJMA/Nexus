@@ -27,6 +27,8 @@ from typing import Any, AsyncIterator
 from uuid import UUID
 
 import httpx
+
+from app.net import RetryingTransport
 from jose import jwt
 
 from app.connectors.base import EmbeddingRow, RawDocument
@@ -78,7 +80,7 @@ class GoogleDriveConnector:
             raise ValueError("google_drive connector requires at least one folder_id")
         self._max_file_size = int(config.get("max_file_size", 5_000_000))
         self._tags = dict(config.get("tags") or {})
-        self._client = httpx.AsyncClient(timeout=30.0)
+        self._client = httpx.AsyncClient(timeout=30.0, transport=RetryingTransport())
 
     async def fetch(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:
         since: datetime | None = None
