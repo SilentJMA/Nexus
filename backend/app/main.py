@@ -44,6 +44,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.session_factory = session_factory
     app.state.provider_registry = registry
 
+    # Load the secret vault from ENCRYPTION_KEY(S). Missing key -> None, and
+    # the app boots without encryption (a warning is logged). Sources created
+    # under that regime store plaintext; when a key is added later, the data
+    # migration path (or a fresh sync-with-write) upgrades them.
+    from app.secrets import load_vault_from_env, set_vault
+    set_vault(load_vault_from_env())
+
     # Shared sub-computation cache (query embeddings). Reuses the same Redis as
     # rate limiting when configured; falls back to a bounded in-process LRU.
     from app import cache as embed_cache

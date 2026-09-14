@@ -27,6 +27,7 @@ from app.models.schema import (
     SourceType,
     WikiEmbedding,
 )
+from app.secrets import encrypt_config, merge_config_for_update
 from app.repositories.errors import SourceNotFoundError
 
 # The four per-type embedding tables share an identical schema; a source's
@@ -121,8 +122,11 @@ class SourcesRepository:
         config: dict | None = None,
         sync_schedule: str | None = None,
     ) -> DataSource:
+        # Encrypt any secret fields before flushing. Unknown source types /
+        # non-secret keys pass through untouched.
+        sealed_config = encrypt_config(config or {}, type.value)
         source = DataSource(
-            name=name, type=type, config=config or {}, sync_schedule=sync_schedule
+            name=name, type=type, config=sealed_config, sync_schedule=sync_schedule
         )
         self._db.add(source)
         await self._db.flush()
@@ -143,7 +147,12 @@ class SourcesRepository:
         if name is not None:
             source.name = name
         if config is not None:
-            source.config = config
+            # An incoming config from the API may carry redaction sentinels
+            # ("***") for secrets the operator hasn't changed. Merge those
+            # against the stored (already encrypted) config so we don't
+            # overwrite a live secret with the sentinel string.
+            merged = merge_config_for_update(config, source.config or {}, source.type.value)
+            source.config = encrypt_config(merged, source.type.value)
         if sync_schedule is not None:
             source.sync_schedule = sync_schedule
         await self._db.flush()

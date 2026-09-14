@@ -95,12 +95,18 @@ router = APIRouter(prefix="/api")
 
 
 def _source_response(details: SourceWithDetails) -> SourceResponse:
+    from app.secrets import redact_config
+
     s = details.source
+    # Redact secret fields (Slack tokens, API keys, etc.) — the UI receives
+    # "***" for every credential the operator has configured. Encrypted
+    # markers are also redacted so the ciphered blob never reaches the wire.
+    safe_config = redact_config(s.config or {}, s.type.value)
     return SourceResponse(
         id=str(s.id),
         name=s.name,
         type=s.type.value,
-        config=s.config or {},
+        config=safe_config,
         sync_status=s.sync_status.value,
         sync_schedule=s.sync_schedule,
         last_sync_at=s.last_sync_at.isoformat() if s.last_sync_at else None,

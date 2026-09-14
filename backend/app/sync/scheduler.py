@@ -221,7 +221,10 @@ class SyncScheduler:
                 if source is None:
                     return
 
-                connector_cls = _resolve_connector_cls(source_type, source.config or {})
+                from app.secrets import decrypt_config
+
+                decrypted_config = decrypt_config(source.config or {}, source_type)
+                connector_cls = _resolve_connector_cls(source_type, decrypted_config)
                 if connector_cls is None:
                     logger.warning("No connector for source type: %s", source_type)
                     return
@@ -231,7 +234,7 @@ class SyncScheduler:
                     connector = connector_cls(source_id=source_id, distill_provider=distill)
                 else:
                     connector = connector_cls(source_id=source_id)
-                await connector.configure(source.config or {})
+                await connector.configure(decrypted_config)
 
                 embed_provider = self._registry.get_embed_provider()
                 embedding_cls = EMBEDDING_TABLE_MAP.get(source_type)
