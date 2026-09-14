@@ -15,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.connectors.github import GitHubConnector
 from app.connectors.custom import CustomConnector
 from app.connectors.google_drive import GoogleDriveConnector
+from app.connectors.jira import JiraConnector
+from app.connectors.linear import LinearConnector
 from app.connectors.slack import SlackConnector
 from app.connectors.wiki import WikiConnector
 from app.models.schema import (
@@ -56,10 +58,12 @@ CONNECTOR_MAP: dict[str, type] = {
 }
 
 # For source_type=custom, `config.provider` selects among several document
-# ingestors: default "url" -> CustomConnector, "google_drive" -> GoogleDriveConnector.
+# ingestors: default "url" -> CustomConnector, plus Google Drive / Jira / Linear.
 _CUSTOM_PROVIDER_MAP: dict[str, type] = {
     "url": CustomConnector,
     "google_drive": GoogleDriveConnector,
+    "jira": JiraConnector,
+    "linear": LinearConnector,
 }
 
 

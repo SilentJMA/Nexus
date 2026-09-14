@@ -42,7 +42,7 @@ export default function AddSourcePage() {
   const [wikiUrls, setWikiUrls] = useState("");
 
   // Custom config
-  const [customProvider, setCustomProvider] = useState<"url" | "google_drive">("url");
+  const [customProvider, setCustomProvider] = useState<"url" | "google_drive" | "jira" | "linear">("url");
   const [customUrls, setCustomUrls] = useState("");
   const [uploadedFiles, setUploadedFiles] = useState<{ name: string; id: string }[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -51,6 +51,16 @@ export default function AddSourcePage() {
   // Google Drive config
   const [gdriveServiceAccountJson, setGdriveServiceAccountJson] = useState("");
   const [gdriveFolderIds, setGdriveFolderIds] = useState("");
+
+  // Jira config
+  const [jiraBaseUrl, setJiraBaseUrl] = useState("");
+  const [jiraEmail, setJiraEmail] = useState("");
+  const [jiraToken, setJiraToken] = useState("");
+  const [jiraProjects, setJiraProjects] = useState("");
+
+  // Linear config
+  const [linearApiKey, setLinearApiKey] = useState("");
+  const [linearTeamIds, setLinearTeamIds] = useState("");
 
   // Test connection
   const [testing, setTesting] = useState(false);
@@ -107,6 +117,22 @@ export default function AddSourcePage() {
         folder_ids: gdriveFolderIds.split(/[\s,]+/).map((f) => f.trim()).filter(Boolean),
       };
     }
+    if (customProvider === "jira") {
+      return {
+        provider: "jira",
+        base_url: jiraBaseUrl.trim(),
+        email: jiraEmail.trim(),
+        api_token: jiraToken.trim(),
+        projects: jiraProjects.split(/[\s,]+/).map((p) => p.trim()).filter(Boolean),
+      } as Record<string, unknown>;
+    }
+    if (customProvider === "linear") {
+      return {
+        provider: "linear",
+        api_key: linearApiKey.trim(),
+        team_ids: linearTeamIds.split(/[\s,]+/).map((t) => t.trim()).filter(Boolean),
+      } as Record<string, unknown>;
+    }
     const urls = customUrls.split("\n").map((u) => u.trim()).filter(Boolean);
     const config: SourceConfig = { provider: "url", urls };
     if (uploadedFiles.length > 0) {
@@ -127,6 +153,12 @@ export default function AddSourcePage() {
       } catch {
         return false;
       }
+    }
+    if (type === "custom" && customProvider === "jira") {
+      if (!jiraBaseUrl.trim() || !jiraEmail.trim() || !jiraToken.trim()) return false;
+    }
+    if (type === "custom" && customProvider === "linear") {
+      if (!linearApiKey.trim()) return false;
     }
     if (type === "slack" && !slackToken.trim()) return false;
     if (type === "wiki" && !wikiUrls.trim()) return false;
@@ -408,29 +440,26 @@ export default function AddSourcePage() {
                   <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
                     {t("srcs.custom.provider")}
                   </label>
-                  <div className="mt-1 flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => { setCustomProvider("url"); setTestResult(null); }}
-                      className={`flex-1 rounded-lg border px-3 py-2 text-2sm font-medium transition-colors ${
-                        customProvider === "url"
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border bg-muted/30 text-muted-foreground hover:bg-muted/50"
-                      }`}
-                    >
-                      {t("srcs.custom.providerUrl")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setCustomProvider("google_drive"); setTestResult(null); }}
-                      className={`flex-1 rounded-lg border px-3 py-2 text-2sm font-medium transition-colors ${
-                        customProvider === "google_drive"
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border bg-muted/30 text-muted-foreground hover:bg-muted/50"
-                      }`}
-                    >
-                      {t("srcs.custom.providerGDrive")}
-                    </button>
+                  <div className="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {([
+                      { key: "url", label: t("srcs.custom.providerUrl") },
+                      { key: "google_drive", label: t("srcs.custom.providerGDrive") },
+                      { key: "jira", label: t("srcs.custom.providerJira") },
+                      { key: "linear", label: t("srcs.custom.providerLinear") },
+                    ] as const).map(({ key, label }) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => { setCustomProvider(key); setTestResult(null); }}
+                        className={`rounded-lg border px-3 py-2 text-2sm font-medium transition-colors ${
+                          customProvider === key
+                            ? "border-primary bg-primary/10 text-primary"
+                            : "border-border bg-muted/30 text-muted-foreground hover:bg-muted/50"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
@@ -463,6 +492,92 @@ export default function AddSourcePage() {
                         className="form-input resize-y font-mono text-2xs"
                       />
                       <p className="mt-1 text-2xs text-muted-foreground">{t("srcs.gdrive.foldersHint")}</p>
+                    </div>
+                  </>
+                )}
+
+                {customProvider === "jira" && (
+                  <>
+                    <div>
+                      <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                        {t("srcs.jira.baseUrl")}<span className="ml-1 text-destructive">*</span>
+                      </label>
+                      <input
+                        type="url"
+                        value={jiraBaseUrl}
+                        onChange={(e) => setJiraBaseUrl(e.target.value)}
+                        placeholder="https://acme.atlassian.net"
+                        className="form-input"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                        {t("srcs.jira.email")}<span className="ml-1 text-destructive">*</span>
+                      </label>
+                      <input
+                        type="email"
+                        value={jiraEmail}
+                        onChange={(e) => setJiraEmail(e.target.value)}
+                        placeholder="user@example.com"
+                        className="form-input"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                        {t("srcs.jira.token")}<span className="ml-1 text-destructive">*</span>
+                      </label>
+                      <input
+                        type="password"
+                        value={jiraToken}
+                        onChange={(e) => setJiraToken(e.target.value)}
+                        placeholder="ATATT3xFfGF0..."
+                        className="form-input"
+                      />
+                      <p className="mt-1 text-2xs text-muted-foreground">{t("srcs.jira.tokenHint")}</p>
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                        {t("srcs.jira.projects")}
+                        <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.jira.projectsHint")}</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={jiraProjects}
+                        onChange={(e) => setJiraProjects(e.target.value)}
+                        placeholder="ENG, OPS"
+                        className="form-input"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {customProvider === "linear" && (
+                  <>
+                    <div>
+                      <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                        {t("srcs.linear.apiKey")}<span className="ml-1 text-destructive">*</span>
+                      </label>
+                      <input
+                        type="password"
+                        value={linearApiKey}
+                        onChange={(e) => setLinearApiKey(e.target.value)}
+                        placeholder="lin_api_..."
+                        className="form-input"
+                      />
+                      <p className="mt-1 text-2xs text-muted-foreground">{t("srcs.linear.apiKeyHint")}</p>
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                        {t("srcs.linear.teams")}
+                        <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.linear.teamsHint")}</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={linearTeamIds}
+                        onChange={(e) => setLinearTeamIds(e.target.value)}
+                        placeholder="team-uuid-1, team-uuid-2"
+                        className="form-input"
+                      />
                     </div>
                   </>
                 )}

@@ -35,11 +35,20 @@ export interface SourceConfig {
   bot_token?: string;
   channels?: string[];
   team_id?: string;
-  // Google Drive (under source_type="custom", provider="google_drive")
-  provider?: "url" | "google_drive";
+  // Alternative document providers under source_type="custom"
+  provider?: "url" | "google_drive" | "jira" | "linear";
   service_account_json?: Record<string, unknown>;
   folder_ids?: string[];
   max_file_size?: number;
+  // Jira
+  base_url?: string;
+  email?: string;
+  api_token?: string;
+  projects?: string[];
+  jql?: string;
+  // Linear
+  api_key?: string;
+  team_ids?: string[];
 }
 
 export interface Source {
