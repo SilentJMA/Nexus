@@ -1,4 +1,4 @@
-.PHONY: quickstart local seed up down build logs db-shell migrate backend frontend dev lint test clean
+.PHONY: quickstart local seed up down build logs db-shell migrate backend frontend dev lint test clean load-test
 
 # One command from a fresh clone to a running, migrated, healthy stack.
 quickstart:
@@ -65,3 +65,9 @@ clean:
 	docker compose down -v
 	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 	find . -type d -name .next -exec rm -rf {} + 2>/dev/null || true
+
+# Load test — 300 concurrent VUs, 5-min hold, 50-QPS bursts.
+# Requires k6 (brew install k6). See backend/tests/load/README.md for env vars.
+load-test:
+	node backend/tests/load/prepare_queries.js
+	k6 run backend/tests/load/run.js
