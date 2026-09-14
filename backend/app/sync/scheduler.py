@@ -27,6 +27,8 @@ from app.models.schema import (
     WikiEmbedding,
 )
 from app.providers.registry import ProviderRegistry
+from app.config import GraphConfig
+from app.graph import ChunkInput, GraphExtractor, persist_extraction
 
 logger = logging.getLogger(__name__)
 
@@ -64,10 +66,12 @@ class SyncScheduler:
         session_factory: async_sessionmaker[AsyncSession],
         registry: ProviderRegistry,
         stale_sync_timeout: timedelta = DEFAULT_STALE_SYNC_TIMEOUT,
+        graph_config: GraphConfig | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._registry = registry
         self._stale_sync_timeout = stale_sync_timeout
+        self._graph_config = graph_config or GraphConfig()
         self._task: asyncio.Task[None] | None = None
         self._running = False
         self._active: set[UUID] = set()
@@ -215,6 +219,7 @@ class SyncScheduler:
                     return
 
                 seen_refs: set[str] = set()
+                changed_chunks: list[ChunkInput] = []
                 inserted = 0
                 updated = 0
                 skipped = 0
@@ -246,6 +251,9 @@ class SyncScheduler:
                             existing.embedding = embeddings[0]
                             existing.metadata_ = row.metadata
                             updated += 1
+                            changed_chunks.append(
+                                ChunkInput(source_ref=row.source_ref, content=row.content)
+                            )
                         else:
                             embeddings = await embed_provider.embed([row.content])
                             record = embedding_cls(
@@ -259,6 +267,9 @@ class SyncScheduler:
                             )
                             db.add(record)
                             inserted += 1
+                            changed_chunks.append(
+                                ChunkInput(source_ref=row.source_ref, content=row.content)
+                            )
 
                 if seen_refs:
                     stale = await db.execute(
@@ -273,6 +284,10 @@ class SyncScheduler:
                 else:
                     stale_count = 0
 
+                graph_entities, graph_relations = await self._run_graph_extraction(
+                    db, source_id, changed_chunks, embed_provider
+                )
+
                 await db.execute(
                     update(DataSource)
                     .where(DataSource.id == source_id)
@@ -285,8 +300,10 @@ class SyncScheduler:
                 await db.commit()
                 await self._mark_status(db, source_id, SyncStatus.idle)
                 logger.info(
-                    "Synced source %s: %d inserted, %d updated, %d unchanged, %d stale removed",
+                    "Synced source %s: %d inserted, %d updated, %d unchanged, "
+                    "%d stale removed, %d entities, %d relations",
                     source_id, inserted, updated, skipped, stale_count,
+                    graph_entities, graph_relations,
                 )
 
                 # The corpus behind every project linked to this source just changed:
@@ -309,6 +326,48 @@ class SyncScheduler:
                 await self._mark_status(db, source_id, SyncStatus.error, str(exc))
             finally:
                 self._active.discard(source_id)
+
+    async def _run_graph_extraction(
+        self,
+        db: AsyncSession,
+        source_id: UUID,
+        changed_chunks: list[ChunkInput],
+        embed_provider: Any,
+    ) -> tuple[int, int]:
+        """Extract entities/relations from changed chunks and persist them.
+
+        No-op unless ``graph.enabled`` is set. Failures are swallowed with a log
+        line — a broken extraction must never fail an otherwise-successful sync.
+        """
+        cfg = self._graph_config
+        if not cfg.enabled or not changed_chunks:
+            return (0, 0)
+
+        eligible = [c for c in changed_chunks if len(c.content) >= cfg.min_chunk_chars]
+        if not eligible:
+            return (0, 0)
+        eligible = eligible[: cfg.max_chunks_per_sync]
+
+        try:
+            distill = self._registry.get_distill_provider()
+        except Exception:
+            logger.warning("Graph extraction skipped: no distill provider available")
+            return (0, 0)
+
+        extractor = GraphExtractor(distill, batch_size=cfg.extraction_batch_size)
+        try:
+            result = await extractor.extract(eligible)
+        except Exception:
+            logger.exception("Graph extraction failed for source %s", source_id)
+            return (0, 0)
+
+        try:
+            return await persist_extraction(
+                db, source_id=source_id, result=result, embed_provider=embed_provider,
+            )
+        except Exception:
+            logger.exception("Graph persistence failed for source %s", source_id)
+            return (0, 0)
 
     async def _mark_status(
         self,

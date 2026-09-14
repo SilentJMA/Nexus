@@ -133,6 +133,27 @@ class SearchConfig(BaseModel):
     answer_cache: AnswerCacheConfig = Field(default_factory=AnswerCacheConfig)
 
 
+class GraphConfig(BaseModel):
+    """Graph-augmented retrieval — entity/relation extraction and community detection.
+
+    Off by default. When enabled, the sync scheduler runs an LLM extraction pass
+    on newly-inserted/updated chunks to populate the entities and relations
+    tables (migration 009). The graph retriever then joins these into RRF fusion.
+    """
+
+    enabled: bool = False
+    # Skip extraction on chunks shorter than this — not worth an LLM call.
+    min_chunk_chars: int = 200
+    # Max chunks extracted per sync run (per source). Guards against runaway
+    # LLM cost on large first syncs; remaining chunks are picked up next run.
+    max_chunks_per_sync: int = 200
+    # Batch size for the extraction LLM call; each batch is one prompt.
+    extraction_batch_size: int = 4
+    # Community detection runs on-demand (e.g. cron); this is the threshold
+    # below which a community is not summarized (too small to be useful).
+    community_min_size: int = 3
+
+
 class ServerConfig(BaseModel):
     host: str = "0.0.0.0"
     port: int = 8000
@@ -148,6 +169,7 @@ class Settings(BaseSettings):
     server: ServerConfig = Field(default_factory=ServerConfig)
     search: SearchConfig = Field(default_factory=SearchConfig)
     ingestion: IngestionConfig = Field(default_factory=IngestionConfig)
+    graph: GraphConfig = Field(default_factory=GraphConfig)
 
     model_config = {"env_prefix": "CK_"}
 
