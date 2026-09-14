@@ -12,7 +12,7 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across up to seven pa
 - **Graph-Augmented Retrieval** — Optional post-graph-rag pipeline: LLM extracts entities and relations from every synced chunk into Postgres tables, with bi-temporal relations (`valid_from` / `valid_to` / `superseded_by`) so newer facts supersede older ones without deleting history. A `_graph_search` retriever seeds top-K entities by name-embedding similarity, expands 1-2 hops through live relations, and joins evidence back through `embeddings_unified`. Community detection (NetworkX greedy modularity) with LLM summaries seeds broad questions. Feature-flagged via `graph.enabled`; A/B measurable with `python -m eval.runner --compare-graph`
 - **Conversational Chat** — Persisted conversation history with history-aware follow-ups, rename/delete, Markdown answers with clickable numbered citations, and search across one, several, or all projects at once
 - **Fast Retrieval** — Source-type-aware retriever planning (no LLM planning call), concurrent retrievers, and a bounded LLM rerank that falls back to fusion order — search phase typically < 1 s
-- **Caching & Cost Control** — A shared Redis + in-process cache layer for the paid query path: query embeddings and LLM rerank scores are cached across requests, the synthesis prompt is structured as a cacheable prefix for provider prompt caching (Anthropic `cache_control`, OpenAI/OpenRouter automatic), and a semantic answer cache (enabled by default, similarity threshold 0.95) returns a stored answer for near-identical questions — automatically invalidated when a source finishes a sync. Per-query token usage and cache hit-rates are logged and exposed on `/api/analytics`
+- **Caching & Cost Control** — A shared Redis + in-process cache layer for the paid query path: query embeddings and LLM rerank scores are cached across requests, the synthesis prompt is structured as a cacheable prefix for provider prompt caching (Anthropic `cache_control`, OpenAI/OpenRouter automatic), and an opt-in per-project semantic answer cache (similarity threshold 0.95) returns a stored answer for near-identical questions — automatically invalidated when a source finishes a sync. Per-query token usage and cache hit-rates are logged and exposed on `/api/analytics`
 - **Document Deduplication** — Content-hash-based deduplication prevents duplicate embeddings during sync. Each document is SHA-256 hashed; unchanged documents are skipped, updated documents are replaced in-place, and stale documents (removed from the source) are automatically cleaned up
 - **Production Scaling** — Multi-worker uvicorn (4 workers by default, configurable via `UVICORN_WORKERS`), database connection pooling (pool_size=40, max_overflow=60, pool_pre_ping), httpx connection limits on all LLM providers (200 max, 50 keepalive), Redis connection pooling (50 max), and SSE disconnect detection to free resources when clients drop
 - **Update Notifications** — Admins see a dismissible banner when a new version is available on GitHub, with a link to the release page. Polls the GitHub Releases API with a 1-hour cache
@@ -249,9 +249,11 @@ search:
     wiki_half_life_days: 365    # Wiki pages stay relevant longer
     code_half_life_days: 180
     custom_half_life_days: 365
-  answer_cache:                  # semantic answer cache (enabled by default)
-    enabled: true
-    project_ids: []              # empty = all projects eligible
+  answer_cache:                  # opt-in per-project semantic answer cache
+    enabled: true                # master switch — cache still only fires for
+                                 # scopes listed in `project_ids` below
+    project_ids: []              # empty = cache is effectively OFF
+                                 # add project UUIDs to opt them in
     similarity_threshold: 0.95   # cosine similarity for a cache hit
     ttl_seconds: 3600
     max_entries_per_scope: 32
@@ -260,8 +262,10 @@ search:
 The **answer cache** returns a stored answer for a near-identical first-turn query instead of
 re-running retrieval and synthesis. It is invalidated instantly when a project's source finishes a
 sync or its source links change, so a cached answer never outlives the corpus it was drawn from.
-Enabled by default with a 0.95 similarity threshold, which allows minor rephrasings to hit the
-cache while preserving answer quality. Disable per project if freshness matters more than latency.
+**Opt-in per project**: even with `enabled: true`, the pipeline only serves cached answers when
+every project in the query scope appears in `project_ids`. Leave `project_ids: []` (the default)
+to keep the cache dark; add the project UUIDs where freshness matters less than latency to opt them
+in, or manage the list from **Settings → Search → Answer Cache** in the UI.
 
 ### Graph-Augmented Retrieval (`config.yaml`)
 

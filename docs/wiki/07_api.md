@@ -38,7 +38,7 @@ Send a standard `Authorization: Bearer <token>` header with a JWT from a configu
 curl -H "Authorization: Bearer eyJhbGci..." https://localhost:8000/api/sources
 ```
 
-> **Note**: OIDC JWT validation is currently stubbed (`_validate_oidc_token` returns `None`). Production deployments must implement real JWT verification against the configured OIDC provider.
+> **Note**: OIDC JWT validation is implemented in `_validate_oidc_token` (`backend/app/api/auth.py`). Setting `auth.oidc_issuer` in `config.yaml` turns it on: the backend fetches the issuer's JWKS with a 1-hour cache and verifies the token signature, issuer, and audience (RS256/ES256) via `python-jose`. First-login users are auto-provisioned by the `email` claim with `auth.default_role`.
 
 ### Role-Based Access
 

@@ -255,7 +255,7 @@ Sources: [docker-compose.yml:1-62](https://github.com/SilentJMA/DieKG/blob/c3d2c
 
 ### Authentication Hardening
 
-- Implement real OIDC JWT validation in `_validate_oidc_token()` (currently stubbed)
+- Turn on OIDC by setting `auth.oidc_issuer` in `config.yaml`; `_validate_oidc_token()` validates JWTs against the issuer's JWKS (1-hour cache) with `python-jose` (RS256/ES256), auto-provisioning first-login users by `email` claim with `auth.default_role`
 - Rotate API keys regularly via the Profile > API Keys page
 - Enable audit logging and monitor the `audit_log` table
 

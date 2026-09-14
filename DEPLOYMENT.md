@@ -178,8 +178,11 @@ proxy. Beyond `setup.sh`, do the following before exposing it publicly:
    `postgres`/`redis` `ports:` mappings from `docker-compose.yml` so they are
    reachable only on the internal Docker network.
 6. **Configure a real identity provider** under **Settings → Authentication**
-   (OIDC). Note: OIDC JWT validation is currently stubbed — treat SSO as
-   not-yet-hardened and keep the instance on a trusted network until it lands.
+   (OIDC). `auth.oidc_issuer` turns on JWT validation — the backend fetches
+   the issuer's JWKS with a 1-hour cache and verifies the token signature,
+   issuer, and audience (RS256/ES256) via `python-jose`. Users are
+   auto-provisioned on first login by the `email` claim, assigned
+   `auth.default_role`. Bearer tokens must be passed as `Authorization: Bearer <jwt>`.
 
 ---
 
