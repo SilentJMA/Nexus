@@ -139,6 +139,33 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    # Web-tier hardening: security headers + cookie sessions.
+    # CSP / X-Frame-Options / HSTS (gated on X-Forwarded-Proto) / etc.
+    from app.api.security import SecurityHeadersMiddleware
+    app.add_middleware(SecurityHeadersMiddleware)
+
+    # Cookie sessions — used for OIDC callback state and any future
+    # browser-side privileged flows. Requires SESSION_SECRET in .env.
+    import os as _os
+    _session_secret = _os.environ.get("SESSION_SECRET", "").strip()
+    if _session_secret and _session_secret != "changeme_session_secret":
+        from starlette.middleware.sessions import SessionMiddleware
+        app.add_middleware(
+            SessionMiddleware,
+            secret_key=_session_secret,
+            same_site="lax",
+            https_only=False,  # per-request gating via X-Forwarded-Proto lives in
+                               # SessionMiddleware itself would break local dev; we let
+                               # the browser set Secure only over TLS via the reverse
+                               # proxy's cookie rewrite. same_site=lax keeps CSRF safe.
+            max_age=7 * 24 * 60 * 60,  # 7 days
+        )
+    else:
+        logging.getLogger(__name__).warning(
+            "SESSION_SECRET not set (or still the placeholder) — SessionMiddleware "
+            "not registered. Cookie-based flows (OIDC callback state) will not work.",
+        )
+
     @app.middleware("http")
     async def db_session_middleware(request: Request, call_next) -> Response:
         """Provide a per-request async database session."""
