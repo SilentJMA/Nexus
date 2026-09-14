@@ -69,7 +69,7 @@ Sources: [routes.py:77-93](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388
 <!-- BEGIN:AUTOGEN diekg_04_search-pipeline_retrievers -->
 ## Retrieval Strategies
 
-DieKG runs six retrievers in parallel, each targeting a different signal:
+DieKG runs up to seven retrievers in parallel, each targeting a different signal:
 
 | Retriever | Index Type | Source Tables | Signal |
 |-----------|-----------|---------------|--------|
@@ -79,6 +79,7 @@ DieKG runs six retrievers in parallel, each targeting a different signal:
 | **Slack FTS** | GIN (trgm) | `slack_embeddings` | Fuzzy trigram matching on Slack messages |
 | **Wiki Vector** | HNSW | `wiki_embeddings` | Documentation-specific semantic search |
 | **Code Search** | GIN (tsvector) | `code_embeddings` | Code-aware full-text with identifier matching |
+| **Graph** *(optional)* | HNSW + BFS | `entities`, `relations`, `communities` → `embeddings_unified` | Post-graph-rag entity/relation traversal; feature-flagged via `graph.enabled` |
 
 Each retriever returns a ranked list of `(document_id, score)` pairs. The retrievers query against project-scoped sources using the `project_sources` join table to filter embeddings to only those belonging to the active project.
 
@@ -86,6 +87,22 @@ Every retriever executes one async SQL query with the project filter `(:no_filte
 
 Sources: [routes.py:89-93](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L89-L93)
 <!-- END:AUTOGEN diekg_04_search-pipeline_retrievers -->
+
+---
+
+### Graph retriever (optional)
+
+When `graph.enabled` is set, `SearchPipeline._graph_search` participates in RRF fusion alongside the six always-on retrievers. It answers **connected** questions — "who works on X", "which system depends on Y", "what changed about Z after date N" — that plain vector or FTS retrievers miss because the answer requires traversing named-entity relationships, not matching prose.
+
+The retriever runs in three phases:
+
+1. **Seed.** The query embedding is compared against the `entities.name_embedding` HNSW index, scoped to the caller's projects via `project_sources`. The top-K entities enter the frontier at their cosine-similarity score. In parallel, the query is compared against `communities.summary_embedding`; every member entity of a strongly-matched community (similarity ≥ 0.4) is added to the frontier at a dampened score, so broad "what is X about" queries reach the graph even when no individual entity name matches directly.
+2. **Expand.** BFS across up to two hops through *live* relations (`valid_to IS NULL`, so superseded facts are automatically ignored). Each hop dampens the carried score by `HOP_DECAY = 0.7`, multiplied by the relation's own `confidence`. A chunk cited by two different paths keeps the higher score.
+3. **Evidence.** For every relation touched, the originating chunk is looked up by `(source_id, source_ref)` through `embeddings_unified` and returned as an `EvidenceRow` with `metadata.retriever = "graph"`.
+
+The graph is populated during sync: `app/graph/extractor.GraphExtractor` batches changed chunks through the distill provider with a structured JSON prompt, and `app/graph/persistence.persist_extraction` dedupes by `(source_id, name, entity_type)`, embeds names/facts, and applies bi-temporal supersession when the same subject/predicate/object recurs with a different fact statement. Community detection is on-demand — `POST /api/graph/communities/rebuild` (admin) runs NetworkX greedy modularity over the current graph, asks the LLM to summarise each cluster, and atomically replaces the `communities` table.
+
+Retrieval quality delta against the eval dataset is measured with `python -m eval.runner --compare-graph` — the runner executes the golden set twice (graph off, then on) and reports faithfulness / answer relevancy / context precision / context recall side-by-side with a per-metric delta.
 
 ---
 

@@ -2,13 +2,14 @@
 
 **Nexus** — A self-hosted enterprise knowledge base that unifies Slack conversations, code repositories, wikis, and custom sources into a single searchable interface with AI-powered answers.
 
-Nexus implements hybrid search with Reciprocal Rank Fusion across six parallel retrieval strategies, pluggable LLM providers, and real-time source ingestion.
+Nexus implements hybrid search with Reciprocal Rank Fusion across up to seven parallel retrieval strategies (vector, full-text, code, Slack full-text, Slack thread summary, wiki vector, and an optional entity/relation graph retriever), pluggable LLM providers, and real-time source ingestion from Slack, code repos, wikis, Google Drive, Jira, and Linear.
 
 ## Key Features
 
 - **Hybrid Search** — Combines vector similarity (pgvector HNSW), full-text search (GIN/tsvector), IDF scoring, and configurable age decay into a single ranked result set via RRF fusion (K=60)
 - **Pluggable LLM Providers** — Four capabilities (embed, distill, rerank, synthesize) independently routable to Anthropic, OpenAI, or local models (Ollama/vLLM) through YAML configuration
-- **Multi-Source Ingestion** — Built-in connectors for Slack (Socket Mode), GitHub, Confluence, Notion, and arbitrary URLs, plus a unified web ingestion pipeline that auto-routes to the best extraction engine (trafilatura for static HTML/feeds/sitemaps, crawl4ai for JS-heavy pages/PDFs/deep crawls)
+- **Multi-Source Ingestion** — Built-in connectors for Slack (Socket Mode), GitHub, Confluence, Notion, Google Drive (service-account auth, folder traversal with Docs/Sheets/Slides export), Jira Cloud (REST v3, issues + comments), Linear (GraphQL, issues + comments), and arbitrary URLs, plus a unified web ingestion pipeline that auto-routes to the best extraction engine (trafilatura for static HTML/feeds/sitemaps, crawl4ai for JS-heavy pages/PDFs/deep crawls)
+- **Graph-Augmented Retrieval** — Optional post-graph-rag pipeline: LLM extracts entities and relations from every synced chunk into Postgres tables, with bi-temporal relations (`valid_from` / `valid_to` / `superseded_by`) so newer facts supersede older ones without deleting history. A `_graph_search` retriever seeds top-K entities by name-embedding similarity, expands 1-2 hops through live relations, and joins evidence back through `embeddings_unified`. Community detection (NetworkX greedy modularity) with LLM summaries seeds broad questions. Feature-flagged via `graph.enabled`; A/B measurable with `python -m eval.runner --compare-graph`
 - **Conversational Chat** — Persisted conversation history with history-aware follow-ups, rename/delete, Markdown answers with clickable numbered citations, and search across one, several, or all projects at once
 - **Fast Retrieval** — Source-type-aware retriever planning (no LLM planning call), concurrent retrievers, and a bounded LLM rerank that falls back to fusion order — search phase typically < 1 s
 - **Caching & Cost Control** — A shared Redis + in-process cache layer for the paid query path: query embeddings and LLM rerank scores are cached across requests, the synthesis prompt is structured as a cacheable prefix for provider prompt caching (Anthropic `cache_control`, OpenAI/OpenRouter automatic), and a semantic answer cache (enabled by default, similarity threshold 0.95) returns a stored answer for near-identical questions — automatically invalidated when a source finishes a sync. Per-query token usage and cache hit-rates are logged and exposed on `/api/analytics`
@@ -197,12 +198,13 @@ Fine-tune the hybrid search pipeline:
 search:
   rrf_k: 60                    # RRF smoothing parameter
   retriever_weights:            # Per-retriever weights for fusion (retrievers only run
-    vector: 1.0                 # when a matching source type is in scope)
-    fulltext: 1.0
+    vector: 1.0                 # when a matching source type is in scope; `graph` only runs
+    fulltext: 1.0               # when `graph.enabled` is set)
     thread_summary: 1.0
     slack_fts: 1.0
     wiki_vector: 1.0
     code: 1.0
+    graph: 1.0
   rerank_enabled: true          # LLM rerank of the top hits (only with 5+ results)
   rerank_top_n: 10
   rerank_timeout_s: 4.0         # fall back to fusion order if the model is slower
@@ -229,6 +231,34 @@ re-running retrieval and synthesis. It is invalidated instantly when a project's
 sync or its source links change, so a cached answer never outlives the corpus it was drawn from.
 Enabled by default with a 0.95 similarity threshold, which allows minor rephrasings to hit the
 cache while preserving answer quality. Disable per project if freshness matters more than latency.
+
+### Graph-Augmented Retrieval (`config.yaml`)
+
+Optional post-graph-rag pipeline — off by default. When enabled, sync runs an LLM extraction pass
+over changed chunks to populate the `entities`, `relations`, and `communities` tables (migration 009),
+and a `_graph_search` retriever joins the six always-on retrievers in RRF fusion.
+
+```yaml
+graph:
+  enabled: false                  # feature flag; off by default
+  min_chunk_chars: 200            # skip extraction on chunks shorter than this
+  max_chunks_per_sync: 200        # per-source cap; remaining chunks pick up next run
+  extraction_batch_size: 4        # chunks per LLM prompt
+  community_min_size: 3           # skip summarising communities smaller than this
+```
+
+Extraction uses the configured distill provider; failures are swallowed with a log line so a broken
+extractor never fails an otherwise-successful sync. Relations are **bi-temporal** — a re-stated
+subject/predicate/object with a different fact statement stamps the older row's `valid_to` and
+sets its `superseded_by`, keeping history rather than deleting it. Community detection is
+admin-triggered: `POST /api/graph/communities/rebuild` runs NetworkX greedy modularity over the
+current graph and refreshes the `communities` table.
+
+Measure the RAGAS delta of turning the graph on:
+
+```bash
+python -m eval.runner --compare-graph
+```
 
 ### Instance & Operations (`config.yaml`)
 
@@ -370,11 +400,26 @@ async for doc in ingest_url("https://docs.example.com", config=config):
     print(doc.source_ref, len(doc.content))
 ```
 
+### Provider dispatch under `custom`
+
+When several connectors share the same `source_type`, the sync scheduler picks one at run time from `data_sources.config.provider`. Today, `source_type=custom` dispatches to:
+
+| `config.provider` | Connector | What it ingests |
+|-------------------|-----------|-----------------|
+| `url` *(default)* | `CustomConnector` | URLs (via web pipeline) + uploaded files |
+| `google_drive` | `GoogleDriveConnector` | Google Drive folders — Docs → text, Sheets → CSV, Slides → text; nested folder traversal; watermarked by `modifiedTime` |
+| `jira` | `JiraConnector` | Jira Cloud issues + comments via REST v3 (Basic auth); ADF descriptions flattened |
+| `linear` | `LinearConnector` | Linear issues + comments via GraphQL |
+
+This is an additive pattern — new document ingestors land in `custom_embeddings` without a new enum value or a new embedding table. See `docs/wiki/06_connectors.md` for the full protocol and dispatch rules, and `_resolve_connector_cls` in `backend/app/sync/scheduler.py` for the code.
+
 ## Database Schema
 
 Nexus uses separate embedding tables per source type (`slack_embeddings`, `code_embeddings`, `wiki_embeddings`, `custom_embeddings`) with identical schemas, unified via a Postgres VIEW for cross-source queries. Each table uses pgvector with HNSW indexes for sub-linear similarity search. A `content_hash` column (SHA-256) on each embedding table enables content-based deduplication — unchanged documents are skipped during sync, and stale documents are automatically cleaned up.
 
 Key tables: `users` (with JSONB `preferences`), `projects`, `project_members`, `project_sources`, `data_sources`, `conversations`, `conversation_messages`, `api_keys`, `invitations`, `audit_log`, `term_stats` (for BM25/IDF scoring).
+
+The optional graph pipeline adds three more (migration 009): `entities` (canonical named entities with an HNSW-indexed `name_embedding`), `relations` (bi-temporal subject-predicate-object edges with `valid_from`/`valid_to`/`superseded_by` and an HNSW-indexed `fact_embedding`), and `communities` (Louvain-detected clusters with LLM-generated summaries and an HNSW-indexed `summary_embedding`). See `docs/wiki/03_database.md` for the schema details.
 
 ## Project Structure
 

@@ -131,6 +131,7 @@ search:
     wiki_vector: 1.0                # only runs when a wiki source is in scope
     slack_fts: 1.0                  # only runs when a Slack source is in scope
     thread_summary: 1.0
+    graph: 1.0                      # only runs when `graph.enabled` is true (see below)
   rerank_enabled: true              # LLM re-scoring of the top hits
   rerank_top_n: 10
   rerank_timeout_s: 4.0             # fall back to fusion order if the model is slower
@@ -144,3 +145,19 @@ search:
 
 encryption:
   key: ${ENCRYPTION_KEY}            # Fernet key for encrypting stored source credentials
+
+# ---------------------------------------------------------------------------
+# Graph-augmented retrieval (optional; off by default)
+# ---------------------------------------------------------------------------
+# When enabled, the sync scheduler runs an LLM entity/relation extraction pass
+# on newly-inserted/updated chunks (populates the `entities`, `relations`, and
+# `communities` tables from migration 009). The `_graph_search` retriever then
+# joins the six always-on retrievers in RRF fusion. Community detection is
+# admin-triggered via POST /api/graph/communities/rebuild.
+# Measure the retrieval-quality delta with `python -m eval.runner --compare-graph`.
+graph:
+  enabled: false                    # feature flag
+  min_chunk_chars: 200              # skip extraction on chunks shorter than this
+  max_chunks_per_sync: 200          # cap per source; remaining chunks pick up next run
+  extraction_batch_size: 4          # chunks per LLM extraction prompt
+  community_min_size: 3             # skip summarising communities smaller than this

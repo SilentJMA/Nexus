@@ -173,12 +173,17 @@ Sources: [web_pipeline.py](https://github.com/SilentJMA/DieKG/blob/main/cerebras
 <!-- BEGIN:AUTOGEN diekg_06_connectors_implementations -->
 ## Built-in Connectors
 
-| Connector | Source Type | File | Description |
-|-----------|-----------|------|-------------|
-| `CustomConnector` | `custom` | `custom.py` | URLs (via web pipeline) + local files and directories |
-| `GitHubConnector` | `code` | `github.py` | GitHub repositories via REST API |
-| `WikiConnector` | `wiki` | `wiki.py` | Confluence, Notion, or URL-based wiki crawl |
-| `SlackConnector` | `slack` | `slack.py` | Slack workspace via Socket Mode |
+| Connector | Source Type | Dispatch | File | Description |
+|-----------|-----------|----------|------|-------------|
+| `CustomConnector` | `custom` | `provider="url"` (default) | `custom.py` | URLs (via web pipeline) + local files and directories |
+| `GoogleDriveConnector` | `custom` | `provider="google_drive"` | `google_drive.py` | Google Drive folders via service-account JWT; exports Docs → text, Sheets → CSV, Slides → text; nested folder traversal; watermarked by `modifiedTime` |
+| `JiraConnector` | `custom` | `provider="jira"` | `jira.py` | Jira Cloud REST API v3; issues + comments with ADF flattening; incremental sync via JQL `updated > "…"` |
+| `LinearConnector` | `custom` | `provider="linear"` | `linear.py` | Linear GraphQL API; issues + comments; incremental sync via `updatedAt: {gt: …}` filter |
+| `GitHubConnector` | `code` | — | `github.py` | GitHub repositories via REST API |
+| `WikiConnector` | `wiki` | — | `wiki.py` | Confluence, Notion, or URL-based wiki crawl |
+| `SlackConnector` | `slack` | — | `slack.py` | Slack workspace via Socket Mode |
+
+**Provider dispatch under `custom`.** When multiple connectors share the same `source_type`, the sync scheduler picks one at run time from `data_sources.config.provider`; see `_resolve_connector_cls` in `app/sync/scheduler.py`. This keeps new document ingestors additive — no enum migration or new embedding table per source. Google Drive, Jira and Linear all land in `custom_embeddings` today.
 <!-- END:AUTOGEN diekg_06_connectors_implementations -->
 
 ---

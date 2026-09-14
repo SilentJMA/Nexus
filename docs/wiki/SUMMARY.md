@@ -3,8 +3,11 @@
 Generated: 2026-09-01 09:52:43
 Manually updated: 2026-09-04 — query-path caching layer (`app/cache.py`, `synthesis_prompt.py`), context shaping, opt-in answer cache, provider token accounting, the redesigned Profile page, and the reworked Settings page (context-shaping + answer-cache controls, editable via `/api/settings`).
 Manually updated: 2026-09-04 — full UI internationalization (`src/lib/i18n.tsx` + `src/lib/locales/{en,fr,es,de,ar}.ts`): English, French, Spanish, German, Arabic; per-browser locale (`nexus-locale`), RTL for Arabic, language selector in Settings → Language and the header menu. See the Internationalization section in `08_frontend.md`.
+Manually updated: 2026-09-14 — Phase 2 completion:
+  - **Graph-augmented retrieval** (`app/graph/*`, migration 009). Entity/relation extraction during sync, bi-temporal supersession, `_graph_search` retriever with 1-2 hop traversal, NetworkX community detection with LLM summaries, RRF fusion integration, and A/B eval via `python -m eval.runner --compare-graph`. Feature-flagged via `graph.enabled`. See `04_search-pipeline.md` (Graph retriever) and `03_database.md` (Migration 009).
+  - **Three new connectors** dispatched under `source_type=custom` via `config.provider`: `GoogleDriveConnector` (service-account JWT, folder traversal, Docs/Sheets/Slides export), `JiraConnector` (REST v3, issues + comments with ADF flattening), `LinearConnector` (GraphQL, issues + comments). See `06_connectors.md`.
 Repository: DieKG
-Commit: `c3d2cb0b4e388dc6c77952fac856a2dcc83ae083`
+Commit: `482d70b3cd2cbec00e1ac5ea87cfa3d15141e129`
 
 ## Generation Status
 

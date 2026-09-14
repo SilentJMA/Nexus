@@ -219,6 +219,24 @@ The initial migration ([001_initial_schema.py:12-169](https://github.com/SilentJ
 
 Migration `006_invitations` ([006_invitations.py](https://github.com/SilentJMA/DieKG/blob/5682bb4ef8ed6d142d60c8865bdc9139eb39791c/cerebras-knowledge/backend/alembic/versions/006_invitations.py)) adds the member-invitation system: it creates the `invite_status` enum, the `invitations` table, and indexes on `email` and `status`. It reuses the existing `user_role` enum (`create_type=False`) rather than redefining it.
 
+### Migration 007 — configurable embedding dimension
+
+Migration `007_configurable_embedding_dim` resizes every `embedding` column on the four embedding tables to `vector(<embedding_dim>)` from config (defaulting to 1536), rebuilds the HNSW indexes, and recreates the `embeddings_unified` VIEW. Rows whose stored vector doesn't match the configured dimension are deleted rather than left silently mismatched.
+
+### Migration 008 — content-hash deduplication
+
+Migration `008_content_hash_dedup` adds a `content_hash` column and a unique `(source_id, source_ref)` index to every embedding table, and switches the `source_id` foreign key to `ON DELETE CASCADE`. The sync scheduler compares SHA-256 hashes to skip unchanged documents, replace changed ones in place, and clean up rows that have disappeared from their source.
+
+### Migration 009 — graph-augmented retrieval
+
+Migration `009_graph_retrieval` adds three tables that back the optional post-graph-rag pipeline:
+
+- **`entities`** — canonical named entities extracted from documents. Columns include `name`, `entity_type`, `description`, `attributes` (JSONB), `mention_count`, `first_seen_at`, `last_seen_at`, and a `name_embedding` `vector(<dim>)` column. HNSW cosine index on `name_embedding`, GIN on `attributes`, trigram GIN on `name`, unique on `(source_id, name, entity_type)`.
+- **`relations`** — subject-predicate-object edges. `subject_id` / `object_id` FK into `entities` (cascade); `predicate` is a short snake_case verb; `fact` carries the natural-language statement; `fact_embedding` is HNSW-indexed. **Bi-temporal**: `valid_from` and `valid_to` bracket the fact's validity, and `superseded_by` (self-FK on `relations`) points at the newer row when the same subject/predicate/object recurs with a different fact — old rows are kept as history, not deleted.
+- **`communities`** — Louvain-style community detection output. `entity_ids` (UUID[]) lists members; `title` and `summary` are LLM-generated; `summary_embedding` is HNSW-indexed for community-boosted retrieval. Hierarchical via `parent_id` self-FK.
+
+The tables are populated during sync (`app/graph/extractor.py` + `persistence.py`) when `graph.enabled` is set; community rebuild is admin-triggered via `POST /api/graph/communities/rebuild`.
+
 ### Creating New Migrations
 
 ```bash
