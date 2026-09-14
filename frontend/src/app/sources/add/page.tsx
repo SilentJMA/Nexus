@@ -42,10 +42,15 @@ export default function AddSourcePage() {
   const [wikiUrls, setWikiUrls] = useState("");
 
   // Custom config
+  const [customProvider, setCustomProvider] = useState<"url" | "google_drive">("url");
   const [customUrls, setCustomUrls] = useState("");
   const [uploadedFiles, setUploadedFiles] = useState<{ name: string; id: string }[]>([]);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Google Drive config
+  const [gdriveServiceAccountJson, setGdriveServiceAccountJson] = useState("");
+  const [gdriveFolderIds, setGdriveFolderIds] = useState("");
 
   // Test connection
   const [testing, setTesting] = useState(false);
@@ -89,8 +94,21 @@ export default function AddSourcePage() {
     if (type === "wiki") {
       return { urls: wikiUrls.split("\n").map((u) => u.trim()).filter(Boolean) };
     }
+    if (customProvider === "google_drive") {
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = gdriveServiceAccountJson.trim() ? JSON.parse(gdriveServiceAccountJson) : {};
+      } catch {
+        parsed = {};
+      }
+      return {
+        provider: "google_drive",
+        service_account_json: parsed,
+        folder_ids: gdriveFolderIds.split(/[\s,]+/).map((f) => f.trim()).filter(Boolean),
+      };
+    }
     const urls = customUrls.split("\n").map((u) => u.trim()).filter(Boolean);
-    const config: SourceConfig = { urls };
+    const config: SourceConfig = { provider: "url", urls };
     if (uploadedFiles.length > 0) {
       config.tags = { uploaded_file_ids: uploadedFiles.map((f) => f.id).join(",") };
     }
@@ -100,7 +118,16 @@ export default function AddSourcePage() {
   const isValid = () => {
     if (!name.trim()) return false;
     if (type === "code" && !ghRepo.trim()) return false;
-    if (type === "custom" && !customUrls.trim() && uploadedFiles.length === 0) return false;
+    if (type === "custom" && customProvider === "url" && !customUrls.trim() && uploadedFiles.length === 0) return false;
+    if (type === "custom" && customProvider === "google_drive") {
+      if (!gdriveServiceAccountJson.trim() || !gdriveFolderIds.trim()) return false;
+      try {
+        const parsed = JSON.parse(gdriveServiceAccountJson);
+        if (!parsed.client_email || !parsed.private_key) return false;
+      } catch {
+        return false;
+      }
+    }
     if (type === "slack" && !slackToken.trim()) return false;
     if (type === "wiki" && !wikiUrls.trim()) return false;
     return true;
@@ -379,6 +406,69 @@ export default function AddSourcePage() {
               <>
                 <div>
                   <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                    {t("srcs.custom.provider")}
+                  </label>
+                  <div className="mt-1 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => { setCustomProvider("url"); setTestResult(null); }}
+                      className={`flex-1 rounded-lg border px-3 py-2 text-2sm font-medium transition-colors ${
+                        customProvider === "url"
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border bg-muted/30 text-muted-foreground hover:bg-muted/50"
+                      }`}
+                    >
+                      {t("srcs.custom.providerUrl")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setCustomProvider("google_drive"); setTestResult(null); }}
+                      className={`flex-1 rounded-lg border px-3 py-2 text-2sm font-medium transition-colors ${
+                        customProvider === "google_drive"
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border bg-muted/30 text-muted-foreground hover:bg-muted/50"
+                      }`}
+                    >
+                      {t("srcs.custom.providerGDrive")}
+                    </button>
+                  </div>
+                </div>
+
+                {customProvider === "google_drive" && (
+                  <>
+                    <div>
+                      <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                        {t("srcs.gdrive.sa")}
+                        <span className="ml-1 text-destructive">*</span>
+                      </label>
+                      <textarea
+                        value={gdriveServiceAccountJson}
+                        onChange={(e) => setGdriveServiceAccountJson(e.target.value)}
+                        placeholder={'{\n  "type": "service_account",\n  "client_email": "...",\n  "private_key": "-----BEGIN PRIVATE KEY-----..."\n}'}
+                        rows={6}
+                        className="form-input resize-y font-mono text-2xs"
+                      />
+                      <p className="mt-1 text-2xs text-muted-foreground">{t("srcs.gdrive.saHint")}</p>
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                        {t("srcs.gdrive.folders")}
+                        <span className="ml-1 text-destructive">*</span>
+                      </label>
+                      <textarea
+                        value={gdriveFolderIds}
+                        onChange={(e) => setGdriveFolderIds(e.target.value)}
+                        placeholder={"1AbC...xyZ\n1DeF...uvW"}
+                        rows={3}
+                        className="form-input resize-y font-mono text-2xs"
+                      />
+                      <p className="mt-1 text-2xs text-muted-foreground">{t("srcs.gdrive.foldersHint")}</p>
+                    </div>
+                  </>
+                )}
+
+                {customProvider === "url" && <div>
+                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
                     {t("srcs.custom.urls")}
                     <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.onePerLine")}</span>
                   </label>
@@ -389,8 +479,8 @@ export default function AddSourcePage() {
                     rows={4}
                     className="form-input resize-y font-mono text-2xs"
                   />
-                </div>
-                <div>
+                </div>}
+                {customProvider === "url" && <div>
                   <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
                     {t("srcs.custom.upload")}
                     <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.custom.uploadHint")}</span>
@@ -454,8 +544,8 @@ export default function AddSourcePage() {
                       ))}
                     </ul>
                   )}
-                </div>
-                {!customUrls.trim() && uploadedFiles.length === 0 && (
+                </div>}
+                {customProvider === "url" && !customUrls.trim() && uploadedFiles.length === 0 && (
                   <p className="text-2xs text-amber-600 dark:text-amber-400">{t("srcs.custom.provideOne")}</p>
                 )}
               </>

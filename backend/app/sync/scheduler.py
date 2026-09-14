@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.connectors.github import GitHubConnector
 from app.connectors.custom import CustomConnector
+from app.connectors.google_drive import GoogleDriveConnector
 from app.connectors.slack import SlackConnector
 from app.connectors.wiki import WikiConnector
 from app.models.schema import (
@@ -53,6 +54,21 @@ CONNECTOR_MAP: dict[str, type] = {
     "slack": SlackConnector,
     "wiki": WikiConnector,
 }
+
+# For source_type=custom, `config.provider` selects among several document
+# ingestors: default "url" -> CustomConnector, "google_drive" -> GoogleDriveConnector.
+_CUSTOM_PROVIDER_MAP: dict[str, type] = {
+    "url": CustomConnector,
+    "google_drive": GoogleDriveConnector,
+}
+
+
+def _resolve_connector_cls(source_type: str, config: dict[str, Any]) -> type | None:
+    """Pick the connector class for a source, factoring in the config provider."""
+    if source_type == "custom":
+        provider = str(config.get("provider") or "url").lower()
+        return _CUSTOM_PROVIDER_MAP.get(provider, CustomConnector)
+    return CONNECTOR_MAP.get(source_type)
 
 POLL_INTERVAL = 60
 DEFAULT_STALE_SYNC_TIMEOUT = timedelta(hours=2)
@@ -188,11 +204,6 @@ class SyncScheduler:
         return (now - last) >= interval
 
     async def _sync_source(self, source_id: UUID, source_type: str) -> None:
-        connector_cls = CONNECTOR_MAP.get(source_type)
-        if connector_cls is None:
-            logger.warning("No connector for source type: %s", source_type)
-            return
-
         if source_id in self._active:
             logger.info("Sync already in progress for source %s", source_id)
             return
@@ -204,6 +215,11 @@ class SyncScheduler:
 
                 source = await db.get(DataSource, source_id)
                 if source is None:
+                    return
+
+                connector_cls = _resolve_connector_cls(source_type, source.config or {})
+                if connector_cls is None:
+                    logger.warning("No connector for source type: %s", source_type)
                     return
 
                 if source_type == "slack":

@@ -35,6 +35,11 @@ export interface SourceConfig {
   bot_token?: string;
   channels?: string[];
   team_id?: string;
+  // Google Drive (under source_type="custom", provider="google_drive")
+  provider?: "url" | "google_drive";
+  service_account_json?: Record<string, unknown>;
+  folder_ids?: string[];
+  max_file_size?: number;
 }
 
 export interface Source {
