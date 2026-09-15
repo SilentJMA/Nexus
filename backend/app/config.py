@@ -163,6 +163,20 @@ class RateLimitsConfig(BaseModel):
     anon_requests_per_minute: int = 10
 
 
+class SyncConfig(BaseModel):
+    """Bounded concurrency for the sync scheduler.
+
+    Two separate semaphores so a wave of scheduled polls can't starve a
+    user's "Sync now" click from the UI. Total in-flight sync sessions
+    is bounded by ``max_concurrent_scheduled + max_concurrent_manual`` —
+    keeps sync from swallowing the DB pool + provider client budget at
+    the 300-user reference load.
+    """
+
+    max_concurrent_scheduled: int = 3
+    max_concurrent_manual: int = 2
+
+
 class CostCapsConfig(BaseModel):
     """Instance-wide LLM-cost boundaries.
 
@@ -220,6 +234,7 @@ class Settings(BaseSettings):
     graph: GraphConfig = Field(default_factory=GraphConfig)
     rate_limits: RateLimitsConfig = Field(default_factory=RateLimitsConfig)
     cost_caps: CostCapsConfig = Field(default_factory=CostCapsConfig)
+    sync: SyncConfig = Field(default_factory=SyncConfig)
 
     model_config = {"env_prefix": "CK_"}
 

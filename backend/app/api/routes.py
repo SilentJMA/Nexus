@@ -628,7 +628,7 @@ async def sync_source(
 
     scheduler: "SyncScheduler" = request.app.state.scheduler
     import asyncio
-    asyncio.create_task(scheduler._sync_source(source.id, source.type.value))
+    asyncio.create_task(scheduler._sync_source(source.id, source.type.value, trigger="manual"))
     return {"status": "started"}
 
 
@@ -1516,41 +1516,120 @@ async def graph_stats(
     }
 
 
+# A fixed advisory-lock key for the community rebuild — arbitrary but stable
+# so every worker fights over the same key. `pg_try_advisory_lock` returns
+# false when another session already holds it, giving us instance-wide
+# mutual exclusion without a Redis dep on this path.
+_COMMUNITY_REBUILD_LOCK_KEY = 730123001
+
+
+async def _run_community_rebuild(session_factory: Any, settings: Any, registry: Any) -> None:
+    """Background task that owns the rebuild + advisory lock + gauge.
+
+    Runs on its own DB session (the request's session is long gone by the
+    time this task fires). Releases the advisory lock in a finally so a
+    crash inside the LLM summary loop can't strand the lock.
+    """
+    from app.graph import CommunityBuilder
+    from app.observability import community_rebuild_in_progress
+
+    community_rebuild_in_progress.set(1)
+    try:
+        async with session_factory() as db:
+            builder = CommunityBuilder(
+                db,
+                distill=registry.get_distill_provider(),
+                embed=registry.get_embed_provider(),
+                min_size=settings.graph.community_min_size,
+            )
+            try:
+                stats = await builder.rebuild()
+                await db.commit()
+                logger.info(
+                    "community rebuild finished: %d entities, %d relations, "
+                    "%d communities, %d skipped-small",
+                    stats.entities, stats.relations, stats.communities, stats.skipped_small,
+                )
+            except Exception:
+                await db.rollback()
+                logger.exception("community rebuild failed")
+            finally:
+                # Release the advisory lock via the same session that holds it.
+                try:
+                    await db.execute(
+                        text("SELECT pg_advisory_unlock(:k)"),
+                        {"k": _COMMUNITY_REBUILD_LOCK_KEY},
+                    )
+                    await db.commit()
+                except Exception:
+                    logger.debug("advisory_unlock failed", exc_info=True)
+    finally:
+        community_rebuild_in_progress.set(0)
+
+
 @router.post("/graph/communities/rebuild")
 async def rebuild_communities(
     request: Request,
     user=Depends(require_role("admin")),
 ) -> dict[str, Any]:
-    """Detect communities over the current graph and refresh the communities table.
+    """Detect communities and refresh the communities table.
 
-    Full rebuild — the old rows are replaced. Runs synchronously (community
-    detection is fast; LLM summaries are the bottleneck).
+    Fire-and-forget: the handler tries to grab a Postgres advisory lock and
+    kicks the rebuild into a background task, returning ``{status: "started"}``
+    immediately. A second concurrent call finds the lock held and returns
+    409 without doing any work — no two workers can race the table or the
+    distill provider client at the same time.
     """
-    from app.graph import CommunityBuilder
-
     settings = request.app.state.settings
     registry = request.app.state.provider_registry
+    session_factory = request.app.state.session_factory
     db: AsyncSession = request.state.db
 
-    builder = CommunityBuilder(
-        db,
-        distill=registry.get_distill_provider(),
-        embed=registry.get_embed_provider(),
-        min_size=settings.graph.community_min_size,
+    # Try to grab the lock on the *background* session, not the request's.
+    # We open the session inline so we can hand its lock to the task —
+    # actually simpler: probe with the request session, then re-acquire in
+    # the background task. Advisory locks are session-scoped, so we need to
+    # acquire *inside* the task. The probe here is racy but the acquire
+    # inside the task is authoritative.
+    probe = await db.execute(
+        text("SELECT pg_try_advisory_lock(:k)"), {"k": _COMMUNITY_REBUILD_LOCK_KEY}
     )
-    from app.observability import community_rebuild_in_progress
-    community_rebuild_in_progress.set(1)
-    try:
-        stats = await builder.rebuild()
-        await db.commit()
-    finally:
-        community_rebuild_in_progress.set(0)
-    return {
-        "entities": stats.entities,
-        "relations": stats.relations,
-        "communities": stats.communities,
-        "skipped_small": stats.skipped_small,
-    }
+    got = bool(probe.scalar())
+    if not got:
+        raise HTTPException(
+            status_code=409,
+            detail="A community rebuild is already in progress. Try again once it finishes.",
+        )
+    # Release the probe-side lock; the background task will re-acquire.
+    await db.execute(
+        text("SELECT pg_advisory_unlock(:k)"), {"k": _COMMUNITY_REBUILD_LOCK_KEY}
+    )
+    await db.commit()
+
+    async def _guarded():
+        async with session_factory() as guard_db:
+            got_bg = (await guard_db.execute(
+                text("SELECT pg_try_advisory_lock(:k)"),
+                {"k": _COMMUNITY_REBUILD_LOCK_KEY},
+            )).scalar()
+            if not got_bg:
+                logger.info("community rebuild: lock unavailable at task start; skipping")
+                return
+            # Hand off — the task acquires its own session inside.
+            try:
+                await _run_community_rebuild(session_factory, settings, registry)
+            finally:
+                try:
+                    await guard_db.execute(
+                        text("SELECT pg_advisory_unlock(:k)"),
+                        {"k": _COMMUNITY_REBUILD_LOCK_KEY},
+                    )
+                    await guard_db.commit()
+                except Exception:
+                    logger.debug("guard advisory_unlock failed", exc_info=True)
+
+    asyncio.create_task(_guarded())
+    return {"status": "started"}
 
 
 # ---------------------------------------------------------------------------

@@ -76,6 +76,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         session_factory, registry,
         stale_sync_timeout=timedelta(minutes=settings.app.stale_sync_timeout_minutes),
         graph_config=settings.graph,
+        max_concurrent_scheduled=settings.sync.max_concurrent_scheduled,
+        max_concurrent_manual=settings.sync.max_concurrent_manual,
     )
     scheduler.start()
     app.state.scheduler = scheduler

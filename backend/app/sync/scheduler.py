@@ -87,6 +87,8 @@ class SyncScheduler:
         registry: ProviderRegistry,
         stale_sync_timeout: timedelta = DEFAULT_STALE_SYNC_TIMEOUT,
         graph_config: GraphConfig | None = None,
+        max_concurrent_scheduled: int = 3,
+        max_concurrent_manual: int = 2,
     ) -> None:
         self._session_factory = session_factory
         self._registry = registry
@@ -95,6 +97,11 @@ class SyncScheduler:
         self._task: asyncio.Task[None] | None = None
         self._running = False
         self._active: set[UUID] = set()
+        # Two independent semaphores so a burst of scheduled 15-min polls
+        # can't starve a user's manual "Sync now" click. Total in-flight
+        # bounded by (scheduled + manual) sessions — well under the DB pool.
+        self._scheduled_sem = asyncio.Semaphore(max(1, max_concurrent_scheduled))
+        self._manual_sem = asyncio.Semaphore(max(1, max_concurrent_manual))
 
     def start(self) -> None:
         if self._task is not None:
@@ -143,7 +150,9 @@ class SyncScheduler:
         for source in sources:
             if not self._is_due(source, now):
                 continue
-            asyncio.create_task(self._sync_source(source.id, source.type.value))
+            asyncio.create_task(
+                self._sync_source(source.id, source.type.value, trigger="scheduled")
+            )
 
     # ------------------------------------------------------------------
     # Watchdog
@@ -207,10 +216,23 @@ class SyncScheduler:
             last = last.replace(tzinfo=timezone.utc)
         return (now - last) >= interval
 
-    async def _sync_source(self, source_id: UUID, source_type: str) -> None:
+    async def _sync_source(
+        self,
+        source_id: UUID,
+        source_type: str,
+        *,
+        trigger: str = "scheduled",
+    ) -> None:
         if source_id in self._active:
             logger.info("Sync already in progress for source %s", source_id)
             return
+
+        # Pick the semaphore matching the trigger. Scheduled polls and manual
+        # user clicks each get their own concurrency budget so neither can
+        # starve the other. Released in the finally at the end of this method.
+        sem = self._manual_sem if trigger == "manual" else self._scheduled_sem
+        await sem.acquire()
+
         self._active.add(source_id)
 
         try:
@@ -365,6 +387,7 @@ class SyncScheduler:
                     active_syncs.labels(source_type=source_type).dec()
                 except Exception:
                     logger.debug("active_syncs dec failed", exc_info=True)
+                sem.release()
 
     async def _run_graph_extraction(
         self,

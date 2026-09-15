@@ -179,3 +179,14 @@ cost_caps:
   daily_usd_ceiling: 100.0          # hard 429 when today's spend >= this
   warn_at_fraction: 0.8             # emit X-Nexus-Cost-Warning header at 80%
   usage_retention_days: 90          # token_usage rows purged after this many days
+
+# ---------------------------------------------------------------------------
+# Sync scheduler (bounded concurrency)
+#
+# Two independent semaphores keep a wave of scheduled 15-min polls from
+# starving a user's "Sync now" click. Total in-flight sync sessions is
+# bounded by (scheduled + manual), well under the DB pool cap.
+# ---------------------------------------------------------------------------
+sync:
+  max_concurrent_scheduled: 3       # cadence-driven polls
+  max_concurrent_manual: 2          # user-triggered "Sync now" clicks
