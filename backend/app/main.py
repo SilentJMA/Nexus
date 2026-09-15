@@ -117,6 +117,16 @@ async def _retention_loop(app: FastAPI) -> None:
                     ),
                     {"d": int(cfg.audit_log_retention_days)},
                 )
+                # token_usage retention — driven by cost_caps.usage_retention_days.
+                cost_caps = getattr(app.state.settings, "cost_caps", None)
+                if cost_caps is not None and cost_caps.usage_retention_days > 0:
+                    await session.execute(
+                        sql_text(
+                            "DELETE FROM token_usage "
+                            "WHERE occurred_at < NOW() - make_interval(days => :d)"
+                        ),
+                        {"d": int(cost_caps.usage_retention_days)},
+                    )
                 await session.commit()
         except asyncio.CancelledError:
             raise

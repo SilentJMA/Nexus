@@ -96,6 +96,17 @@ def record_usage(
             llm_tokens.labels(provider=provider, model=model, kind="cache_write").inc(cache_write)
     except Exception:
         logger.debug("llm_tokens metric update failed", exc_info=True)
+    # Per-request accumulator so the query handler can post the exact
+    # totals to track_token_usage + persist a token_usage row.
+    try:
+        from app import usage
+        usage.record_call(
+            provider, model,
+            input_tokens=input_tokens, output_tokens=output_tokens,
+            cache_read=cache_read, cache_write=cache_write,
+        )
+    except Exception:
+        logger.debug("usage accumulator record failed", exc_info=True)
 
 
 def reset_stats() -> None:

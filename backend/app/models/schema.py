@@ -19,7 +19,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy import Float
+from sqlalchemy import BigInteger, Float, Numeric
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -403,3 +403,34 @@ class Community(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
 
     __table_args__ = (Index("ix_communities_level", "level"),)
+
+
+# ---------------------------------------------------------------------------
+# TokenUsage — one row per LLM call, per user, with derived $-cost.
+# Enables the admin cost dashboard + instance-wide daily $ cap
+# (Redis counters cover per-user hot-path budgets; this table is durable).
+# ---------------------------------------------------------------------------
+
+class TokenUsage(Base):
+    __tablename__ = "token_usage"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+    )
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    model: Mapped[str] = mapped_column(String(256), default="")
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_read: Mapped[int] = mapped_column(Integer, default=0)
+    cache_write: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Numeric(12, 6), default=0.0)
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()"),
+    )
+
+    __table_args__ = (
+        Index("ix_token_usage_occurred_at", "occurred_at"),
+        Index("ix_token_usage_user_id", "user_id"),
+        Index("ix_token_usage_provider", "provider"),
+    )

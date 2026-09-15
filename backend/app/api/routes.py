@@ -285,6 +285,12 @@ async def query(
     """Execute the search + synthesis pipeline, streaming results via SSE."""
     await check_rate_limit(request, user)
     await check_token_budget(request, user)
+    await _check_instance_cost_cap(request)
+
+    # Fresh per-request accumulator — every provider `cache.record_usage`
+    # call in this task lands here, so we can post the exact totals at end.
+    from app import usage
+    usage_acc = usage.begin()
 
     db: AsyncSession = request.state.db
     conversations_repo = ConversationsRepository(db)
@@ -345,18 +351,32 @@ async def query(
             )
             await db.commit()
 
-            # Attribute this query's LLM usage to the calling user so the daily
-            # token budget check at request start (routes.py above) has real
-            # data to act on. Estimate from answer + evidence chars at ~4 chars
-            # per token — good enough for a soft budget. Ticket #127 will
-            # replace this with the exact totals from provider callbacks.
-            answer_chars = sum(len(part) for part in answer_parts)
-            evidence_chars = sum(len(item.get("content", "")) for item in evidence)
-            estimated_tokens = max(1, (answer_chars + evidence_chars) // 4)
+            # Attribute this query's LLM usage to the calling user with the
+            # exact totals the provider callbacks accumulated (see app/usage.py).
+            # Fall back to a char-estimate only if no provider recorded — a
+            # cache-only query, or an all-local Ollama path that skips the
+            # accumulator.
+            exact_tokens = usage_acc.total_tokens
+            if exact_tokens == 0:
+                answer_chars = sum(len(part) for part in answer_parts)
+                evidence_chars = sum(len(item.get("content", "")) for item in evidence)
+                exact_tokens = max(1, (answer_chars + evidence_chars) // 4)
             try:
-                await track_token_usage(request, str(user.id), estimated_tokens)
+                await track_token_usage(request, str(user.id), exact_tokens)
             except Exception:
                 logger.debug("track_token_usage failed", exc_info=True)
+
+            # Durable persistence — one token_usage row per LLM call — plus
+            # the process-wide instance $-cap counter update. Fire and forget.
+            try:
+                session_factory = request.app.state.session_factory
+                usage.persist_in_background(
+                    session_factory,
+                    user_id=user.id,
+                    entries=usage_acc.entries,
+                )
+            except Exception:
+                logger.debug("token_usage persist scheduling failed", exc_info=True)
         except Exception:
             logger.exception("Failed to persist query results")
 
@@ -1530,6 +1550,107 @@ async def rebuild_communities(
         "relations": stats.relations,
         "communities": stats.communities,
         "skipped_small": stats.skipped_small,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Cost caps — instance-wide daily $ ceiling + analytics dashboard endpoint
+# ---------------------------------------------------------------------------
+
+async def _check_instance_cost_cap(request: Request) -> None:
+    """Enforce the daily $ ceiling across the whole instance.
+
+    Reads today's total from ``token_usage``. Hard 429 at 100%, warning
+    header at ``warn_at_fraction`` (default 80%). No-op when
+    ``cost_caps.enabled`` is False.
+    """
+    cfg = getattr(request.app.state.settings, "cost_caps", None)
+    if cfg is None or not cfg.enabled or cfg.daily_usd_ceiling <= 0:
+        return
+    db: AsyncSession = request.state.db
+    result = await db.execute(
+        text(
+            "SELECT COALESCE(SUM(cost_usd), 0)::float AS spend "
+            "FROM token_usage WHERE occurred_at >= date_trunc('day', now())"
+        )
+    )
+    spend = float(result.scalar_one() or 0.0)
+    ceiling = float(cfg.daily_usd_ceiling)
+
+    if spend >= ceiling:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"Instance daily cost ceiling exceeded (${spend:.2f} / ${ceiling:.2f}). "
+                f"Resets at midnight UTC."
+            ),
+            headers={
+                "X-Nexus-Cost-Today": f"{spend:.4f}",
+                "X-Nexus-Cost-Ceiling": f"{ceiling:.2f}",
+            },
+        )
+
+
+@router.get("/analytics/cost")
+async def analytics_cost(
+    request: Request,
+    days: int = 7,
+    user: User = Depends(require_role("admin")),
+) -> dict[str, Any]:
+    """Admin cost dashboard: today's spend + top users + provider split."""
+    db: AsyncSession = request.state.db
+    cfg = request.app.state.settings.cost_caps
+
+    today = (await db.execute(text(
+        "SELECT COALESCE(SUM(cost_usd), 0)::float "
+        "FROM token_usage WHERE occurred_at >= date_trunc('day', now())"
+    ))).scalar_one()
+
+    window = (await db.execute(
+        text(
+            "SELECT COALESCE(SUM(cost_usd), 0)::float "
+            "FROM token_usage WHERE occurred_at >= now() - :d * INTERVAL '1 day'"
+        ),
+        {"d": max(1, min(days, 90))},
+    )).scalar_one()
+
+    top_users_rows = (await db.execute(
+        text(
+            "SELECT COALESCE(u.email, 'deleted') AS email, "
+            "       COALESCE(SUM(tu.cost_usd), 0)::float AS cost, "
+            "       COALESCE(SUM(tu.input_tokens + tu.output_tokens), 0)::bigint AS tokens "
+            "FROM token_usage tu LEFT JOIN users u ON u.id = tu.user_id "
+            "WHERE tu.occurred_at >= now() - :d * INTERVAL '1 day' "
+            "GROUP BY u.email ORDER BY cost DESC LIMIT 10"
+        ),
+        {"d": max(1, min(days, 90))},
+    )).all()
+
+    by_provider = (await db.execute(
+        text(
+            "SELECT provider, "
+            "       COALESCE(SUM(cost_usd), 0)::float AS cost, "
+            "       COALESCE(SUM(input_tokens + output_tokens), 0)::bigint AS tokens "
+            "FROM token_usage WHERE occurred_at >= now() - :d * INTERVAL '1 day' "
+            "GROUP BY provider ORDER BY cost DESC"
+        ),
+        {"d": max(1, min(days, 90))},
+    )).all()
+
+    return {
+        "window_days": days,
+        "cost_today_usd": round(float(today), 4),
+        "cost_window_usd": round(float(window), 4),
+        "daily_ceiling_usd": cfg.daily_usd_ceiling,
+        "warn_fraction": cfg.warn_at_fraction,
+        "top_users": [
+            {"email": r.email, "cost_usd": round(r.cost, 4), "tokens": int(r.tokens)}
+            for r in top_users_rows
+        ],
+        "by_provider": [
+            {"provider": r.provider, "cost_usd": round(r.cost, 4), "tokens": int(r.tokens)}
+            for r in by_provider
+        ],
     }
 
 

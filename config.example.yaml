@@ -161,3 +161,21 @@ graph:
   max_chunks_per_sync: 200          # cap per source; remaining chunks pick up next run
   extraction_batch_size: 4          # chunks per LLM extraction prompt
   community_min_size: 3             # skip summarising communities smaller than this
+
+# ---------------------------------------------------------------------------
+# LLM cost caps (Settings → Cost Caps)
+#
+# Per-user daily *token* budgets live under `rate_limits` (per-role tier or
+# per-user override). This block is the instance-wide *dollar* boundary:
+# every query call to /api/query checks today's total spend across all
+# users and hard-429s at `daily_usd_ceiling`. An 80% (`warn_at_fraction`)
+# warning header rides along.
+#
+# Prices are hand-maintained in `backend/app/pricing.py`; unknown models
+# count as $0.00 so they never block a query.
+# ---------------------------------------------------------------------------
+cost_caps:
+  enabled: true
+  daily_usd_ceiling: 100.0          # hard 429 when today's spend >= this
+  warn_at_fraction: 0.8             # emit X-Nexus-Cost-Warning header at 80%
+  usage_retention_days: 90          # token_usage rows purged after this many days

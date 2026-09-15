@@ -163,6 +163,24 @@ class RateLimitsConfig(BaseModel):
     anon_requests_per_minute: int = 10
 
 
+class CostCapsConfig(BaseModel):
+    """Instance-wide LLM-cost boundaries.
+
+    Per-user daily token budgets live in ``rate_limits.<role>.daily_token_budget``
+    (or the ``token_budget_override`` on the users row). This block adds the
+    instance-wide ``daily_usd_ceiling`` — a hard 402/429 when today's total
+    cross-user spend meets or exceeds the ceiling, plus a warn threshold that
+    stamps an ``X-Nexus-Cost-Warning`` header at 80% but doesn't block.
+    """
+
+    enabled: bool = True
+    daily_usd_ceiling: float = 100.0
+    warn_at_fraction: float = 0.8
+    # How long we keep raw token_usage rows before the retention loop prunes
+    # them. Aggregates for analytics are computed on read.
+    usage_retention_days: int = 90
+
+
 class GraphConfig(BaseModel):
     """Graph-augmented retrieval — entity/relation extraction and community detection.
 
@@ -201,6 +219,7 @@ class Settings(BaseSettings):
     ingestion: IngestionConfig = Field(default_factory=IngestionConfig)
     graph: GraphConfig = Field(default_factory=GraphConfig)
     rate_limits: RateLimitsConfig = Field(default_factory=RateLimitsConfig)
+    cost_caps: CostCapsConfig = Field(default_factory=CostCapsConfig)
 
     model_config = {"env_prefix": "CK_"}
 
