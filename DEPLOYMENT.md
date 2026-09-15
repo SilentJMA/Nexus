@@ -223,21 +223,36 @@ Structured JSON logs are opt-in via `LOG_FORMAT=json` in `.env` (default
 stays human-readable). `extra=` fields on log calls become top-level keys —
 plays cleanly with Grafana Loki.
 
-**Backups** (Postgres holds all durable state):
+**Backups** (Postgres holds all durable state)
+
+Ship a dedicated backup container with GFS rotation, optional at-rest encryption, and optional S3 push:
 
 ```bash
-# Backup
-docker compose exec -T postgres pg_dump -U ck_user nexus | gzip > nexus-$(date +%F).sql.gz
-
-# Restore (into a running, empty DB)
-gunzip -c nexus-YYYY-MM-DD.sql.gz | docker compose exec -T postgres psql -U ck_user nexus
+docker compose --profile backup up -d     # scheduled backups
+make backup                                # run one on demand
+make restore FROM=<file-in-nexus_backups-volume>
 ```
 
-Uploaded custom-source files live in the `backend_uploads` volume — include it in
-your volume backup routine.
+`docker compose --profile backup up -d` starts a small Alpine container running `crond`. The default schedule is **03:00 UTC daily** (`BACKUP_SCHEDULE=0 3 * * *`). Each run does `pg_dump --format=custom` into the `nexus_backups` named volume, optionally `age`-encrypts the file when `BACKUP_ENCRYPTION_KEY` is set (recipient/public key), and optionally `rclone` pushes to any S3-compatible endpoint when `BACKUP_S3_*` env is populated. Retention is GFS (grandfather-father-son): **7 daily + 4 weekly + 6 monthly** by default (`BACKUP_RETENTION_{DAILY,WEEKLY,MONTHLY}` override).
 
-**Retention** is automatic: the backend purges query/audit logs on an hourly loop
-per `app.query_log_retention_days` / `app.audit_log_retention_days`.
+**Restore drill** — `make restore FROM=nexus-2026-09-15T03-00-00Z.dump` decrypts if needed, then runs `pg_restore -j 4 --clean --if-exists` into the live DB. **This wipes and recreates every object.** Keep the `age` identity (private key `AGE-SECRET-KEY-…`) somewhere separate from the backups themselves — losing it is losing the backups.
+
+Manual fallback if you want to inspect an archive before restoring:
+
+```bash
+# Copy the file out of the named volume onto the host
+docker compose --profile backup run --rm -v $(pwd):/out backup \
+  sh -c "cp /backups/<file> /out/"
+
+# Inspect the pg_dump table of contents
+pg_restore -l ./<file>
+```
+
+**Reference RTO/RPO**: With scheduled nightly backups + optional S3 push, RPO ≈ 24 h (worst case, all local disks lost between two runs), RTO ≈ 5–15 min for a 10 GB DB on the reference VPS. For tighter RPO, add WAL streaming to a hot standby — out of scope for the single-box target, doable via any streaming-replication guide.
+
+Uploaded custom-source files live in the `backend_uploads` volume — include it in the same offsite push, or accept that a restore rebuilds it from re-syncing sources.
+
+**Retention** for query and audit logs is automatic: the backend purges rows hourly per `app.query_log_retention_days` / `app.audit_log_retention_days`.
 
 ---
 

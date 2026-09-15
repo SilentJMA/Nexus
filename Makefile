@@ -1,4 +1,4 @@
-.PHONY: quickstart local seed up down build logs db-shell migrate backend frontend dev lint test clean load-test
+.PHONY: quickstart local seed up down build logs db-shell migrate backend frontend dev lint test clean load-test backup restore
 
 # One command from a fresh clone to a running, migrated, healthy stack.
 quickstart:
@@ -71,3 +71,14 @@ clean:
 load-test:
 	node backend/tests/load/prepare_queries.js
 	k6 run backend/tests/load/run.js
+
+# Run a one-off backup now (uses the same script as the scheduled cron).
+# Requires: `docker compose --profile backup build` at least once.
+backup:
+	docker compose --profile backup run --rm backup backup
+
+# Restore from a backup file in the nexus_backups volume.
+# Usage: make restore FROM=nexus-2026-09-15T03-00-00Z.dump
+restore:
+	@test -n "$(FROM)" || (echo "usage: make restore FROM=<file>"; exit 2)
+	docker compose --profile backup run --rm backup restore $(FROM)

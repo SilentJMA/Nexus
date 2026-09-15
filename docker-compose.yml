@@ -87,6 +87,41 @@ services:
         condition: service_healthy
 
   # ---------------------------------------------------------------------------
+  # Backup (opt-in): `docker compose --profile backup up -d`
+  # Runs pg_dump on BACKUP_SCHEDULE (default 03:00 UTC daily), optional age
+  # encryption and rclone push to any S3-compatible bucket. GFS-rotation
+  # prune keeps 7 daily / 4 weekly / 6 monthly snapshots by default.
+  # On-demand: `docker compose run --rm backup backup`
+  # Restore:   `docker compose run --rm backup restore <file-in-/backups>`
+  # ---------------------------------------------------------------------------
+  backup:
+    build:
+      context: ./docker/backup
+    profiles: [backup]
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-nexus}
+      POSTGRES_USER: ${POSTGRES_USER:-ck_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ck_password}
+      BACKUP_SCHEDULE: ${BACKUP_SCHEDULE:-0 3 * * *}
+      BACKUP_RETENTION_DAILY: ${BACKUP_RETENTION_DAILY:-7}
+      BACKUP_RETENTION_WEEKLY: ${BACKUP_RETENTION_WEEKLY:-4}
+      BACKUP_RETENTION_MONTHLY: ${BACKUP_RETENTION_MONTHLY:-6}
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}
+      BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+      BACKUP_S3_ACCESS_KEY: ${BACKUP_S3_ACCESS_KEY:-}
+      BACKUP_S3_SECRET: ${BACKUP_S3_SECRET:-}
+      BACKUP_S3_PREFIX: ${BACKUP_S3_PREFIX:-nexus}
+    volumes:
+      - nexus_backups:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------------------
   # Observability (opt-in): `docker compose --profile observability up`
   # Wires Prometheus + Grafana against the backend's /metrics endpoint.
   # Dashboard is pre-provisioned; open http://localhost:3001 (admin / admin).
@@ -127,3 +162,4 @@ volumes:
   prometheus_data:
   grafana_data:
   backend_uploads:
+  nexus_backups:
