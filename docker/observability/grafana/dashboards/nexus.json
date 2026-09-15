@@ -1,0 +1,142 @@
+{
+  "uid": "nexus-baseline",
+  "title": "Nexus — production readiness",
+  "tags": ["nexus"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": {"from": "now-30m", "to": "now"},
+  "panels": [
+    {
+      "id": 1,
+      "title": "Query latency (full)",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "histogram_quantile(0.50, sum(rate(nexus_query_duration_seconds_bucket{stage=\"full\"}[5m])) by (le))", "legendFormat": "p50", "refId": "A"},
+        {"expr": "histogram_quantile(0.95, sum(rate(nexus_query_duration_seconds_bucket{stage=\"full\"}[5m])) by (le))", "legendFormat": "p95", "refId": "B"},
+        {"expr": "histogram_quantile(0.99, sum(rate(nexus_query_duration_seconds_bucket{stage=\"full\"}[5m])) by (le))", "legendFormat": "p99", "refId": "C"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "s"}},
+      "alert": {
+        "name": "Nexus query p95 > 8s",
+        "message": "The 5m rolling p95 of /api/query total latency exceeded 8s — check LLM provider health and DB pool saturation.",
+        "for": "5m",
+        "conditions": [
+          {"evaluator": {"type": "gt", "params": [8]}, "operator": {"type": "and"}, "query": {"params": ["B", "5m", "now"]}, "reducer": {"type": "avg", "params": []}, "type": "query"}
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "title": "Query error rate (per kind)",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "sum by (kind) (rate(nexus_query_errors_total[5m]))", "legendFormat": "{{kind}}", "refId": "A"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "reqps"}}
+    },
+    {
+      "id": 3,
+      "title": "LLM latency p95 (per provider × capability)",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "histogram_quantile(0.95, sum by (provider, capability, le) (rate(nexus_llm_latency_seconds_bucket[5m])))", "legendFormat": "{{provider}} / {{capability}}", "refId": "A"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "s"}}
+    },
+    {
+      "id": 4,
+      "title": "LLM 429 rate",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "sum(rate(nexus_query_errors_total{kind=\"provider_rate_limit\"}[5m]))", "legendFormat": "429 rate", "refId": "A"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "alert": {
+        "name": "Nexus LLM 429 rate > 5%",
+        "message": "Sustained provider_rate_limit errors — retry/backoff is exhausting its attempts, or upstream is saturating. Check the LLM provider status page.",
+        "for": "5m",
+        "conditions": [
+          {"evaluator": {"type": "gt", "params": [0.05]}, "operator": {"type": "and"}, "query": {"params": ["A", "5m", "now"]}, "reducer": {"type": "avg", "params": []}, "type": "query"}
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "title": "DB pool state",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "nexus_db_pool_connections", "legendFormat": "{{state}}", "refId": "A"}
+      ],
+      "alert": {
+        "name": "Nexus DB pool > 80% checked out",
+        "message": "DB pool near exhaustion — sync bursts or query concurrency is starving. See wayfinder ticket #125.",
+        "for": "3m",
+        "conditions": [
+          {"evaluator": {"type": "gt", "params": [80]}, "operator": {"type": "and"}, "query": {"params": ["A", "3m", "now"]}, "reducer": {"type": "avg", "params": []}, "type": "query"}
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "title": "Cache hit rate",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "sum by (cache) (rate(nexus_cache_hits_total[5m])) / (sum by (cache) (rate(nexus_cache_hits_total[5m])) + sum by (cache) (rate(nexus_cache_misses_total[5m])))", "legendFormat": "{{cache}}", "refId": "A"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}}
+    },
+    {
+      "id": 7,
+      "title": "Active syncs by source type",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 24, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "nexus_active_syncs", "legendFormat": "{{source_type}}", "refId": "A"}
+      ]
+    },
+    {
+      "id": 8,
+      "title": "LLM token throughput (input + output)",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 24, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "sum by (provider, kind) (rate(nexus_llm_tokens_total[5m]))", "legendFormat": "{{provider}} / {{kind}}", "refId": "A"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "short"}}
+    },
+    {
+      "id": 9,
+      "title": "Community rebuild in progress",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 32, "w": 6, "h": 4},
+      "targets": [
+        {"expr": "nexus_community_rebuild_in_progress", "refId": "A"}
+      ],
+      "alert": {
+        "name": "Nexus community rebuild running > 5min",
+        "message": "A community rebuild is still running after 5 minutes. Two concurrent rebuilds would lock two workers — check the sync-durability guard (#125).",
+        "for": "5m",
+        "conditions": [
+          {"evaluator": {"type": "gt", "params": [0]}, "operator": {"type": "and"}, "query": {"params": ["A", "5m", "now"]}, "reducer": {"type": "avg", "params": []}, "type": "query"}
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "title": "Sync errors (per source type)",
+      "type": "timeseries",
+      "gridPos": {"x": 6, "y": 32, "w": 18, "h": 4},
+      "targets": [
+        {"expr": "sum by (source_type) (rate(nexus_sync_errors_total[15m]))", "legendFormat": "{{source_type}}", "refId": "A"}
+      ]
+    }
+  ]
+}

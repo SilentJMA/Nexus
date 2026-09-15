@@ -213,6 +213,12 @@ class SyncScheduler:
             return
         self._active.add(source_id)
 
+        try:
+            from app.observability import active_syncs
+            active_syncs.labels(source_type=source_type).inc()
+        except Exception:
+            logger.debug("active_syncs bump failed", exc_info=True)
+
         async with self._session_factory() as db:
             try:
                 await self._mark_status(db, source_id, SyncStatus.running)
@@ -347,8 +353,18 @@ class SyncScheduler:
                 logger.exception("Sync failed for source %s", source_id)
                 await db.rollback()
                 await self._mark_status(db, source_id, SyncStatus.error, str(exc))
+                try:
+                    from app.observability import sync_errors
+                    sync_errors.labels(source_type=source_type).inc()
+                except Exception:
+                    logger.debug("sync_errors bump failed", exc_info=True)
             finally:
                 self._active.discard(source_id)
+                try:
+                    from app.observability import active_syncs
+                    active_syncs.labels(source_type=source_type).dec()
+                except Exception:
+                    logger.debug("active_syncs dec failed", exc_info=True)
 
     async def _run_graph_extraction(
         self,

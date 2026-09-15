@@ -1491,8 +1491,13 @@ async def rebuild_communities(
         embed=registry.get_embed_provider(),
         min_size=settings.graph.community_min_size,
     )
-    stats = await builder.rebuild()
-    await db.commit()
+    from app.observability import community_rebuild_in_progress
+    community_rebuild_in_progress.set(1)
+    try:
+        stats = await builder.rebuild()
+        await db.commit()
+    finally:
+        community_rebuild_in_progress.set(0)
     return {
         "entities": stats.entities,
         "relations": stats.relations,

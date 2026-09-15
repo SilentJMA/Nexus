@@ -103,10 +103,17 @@ class QueryOrchestrator:
                 if cached_related:
                     yield SSEEvent("related", {"questions": cached_related})
                 yield SSEEvent("done", {"cached": True})
+                elapsed = time.perf_counter() - t_request
                 logger.info(
                     "synthesis timings: answer-cache hit similarity=%.4f total=%.2fs",
-                    hit["similarity"], time.perf_counter() - t_request,
+                    hit["similarity"], elapsed,
                 )
+                try:
+                    from app.observability import cache_hits, query_duration
+                    cache_hits.labels(cache="answer").inc()
+                    query_duration.labels(stage="full", cached="true").observe(elapsed)
+                except Exception:
+                    logger.debug("answer-cache hit metric failed", exc_info=True)
                 return
 
         yield SSEEvent("status", {"stage": "planning"})
@@ -214,7 +221,13 @@ class QueryOrchestrator:
                 except Exception:
                     logger.debug("answer cache store failed", exc_info=True)
         except Exception as exc:
-            yield SSEEvent("error", classify_query_error(exc))
+            classified = classify_query_error(exc)
+            try:
+                from app.observability import query_errors
+                query_errors.labels(kind=classified.get("kind", "unknown")).inc()
+            except Exception:
+                logger.debug("query_errors metric bump failed", exc_info=True)
+            yield SSEEvent("error", classified)
         finally:
             t_done = time.perf_counter()
             logger.info(
@@ -224,6 +237,13 @@ class QueryOrchestrator:
                 t_done - t_request,
                 len(evidence), evidence_chars, sum(len(p) for p in answer_parts),
             )
+            try:
+                from app.observability import query_duration
+                if t_first is not None:
+                    query_duration.labels(stage="synth", cached="false").observe(t_done - t_synth)
+                query_duration.labels(stage="full", cached="false").observe(t_done - t_request)
+            except Exception:
+                logger.debug("query_duration metric observe failed", exc_info=True)
 
 
 

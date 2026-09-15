@@ -82,6 +82,20 @@ def record_usage(
         "llm usage: provider=%s model=%s input=%d cache_read=%d cache_write=%d output=%d",
         provider, model, input_tokens, cache_read, cache_write, output_tokens,
     )
+    # Feed the same numbers into Prometheus so dashboards / alerts don't have
+    # to scrape log lines.
+    try:
+        from app.observability import llm_tokens
+        if input_tokens:
+            llm_tokens.labels(provider=provider, model=model, kind="input").inc(input_tokens)
+        if output_tokens:
+            llm_tokens.labels(provider=provider, model=model, kind="output").inc(output_tokens)
+        if cache_read:
+            llm_tokens.labels(provider=provider, model=model, kind="cache_read").inc(cache_read)
+        if cache_write:
+            llm_tokens.labels(provider=provider, model=model, kind="cache_write").inc(cache_write)
+    except Exception:
+        logger.debug("llm_tokens metric update failed", exc_info=True)
 
 
 def reset_stats() -> None:
@@ -135,12 +149,21 @@ def _lru_put(key: str, vec: list[float]) -> None:
         _lru.popitem(last=False)
 
 
+def _bump_cache_metric(cache: str, hit: bool) -> None:
+    try:
+        from app.observability import cache_hits, cache_misses
+        (cache_hits if hit else cache_misses).labels(cache=cache).inc()
+    except Exception:
+        logger.debug("cache metric bump failed", exc_info=True)
+
+
 async def get_embedding(key: str) -> list[float] | None:
     """Return a cached embedding, checking the in-process LRU then Redis."""
     hit = _lru.get(key)
     if hit is not None:
         _lru.move_to_end(key)
         _stats["embed_hit"] += 1
+        _bump_cache_metric("embed", True)
         return hit
     r = await _get_redis()
     if r is not None:
@@ -150,10 +173,12 @@ async def get_embedding(key: str) -> list[float] | None:
                 vec = json.loads(raw)
                 _lru_put(key, vec)
                 _stats["embed_hit"] += 1
+                _bump_cache_metric("embed", True)
                 return vec
         except Exception:
             logger.debug("embedding cache read failed", exc_info=True)
     _stats["embed_miss"] += 1
+    _bump_cache_metric("embed", False)
     return None
 
 
@@ -189,6 +214,7 @@ async def get_rerank_score(key: str) -> float | None:
     if hit is not None:
         _score_lru.move_to_end(key)
         _stats["rerank_hit"] += 1
+        _bump_cache_metric("rerank", True)
         return hit
     r = await _get_redis()
     if r is not None:
@@ -198,10 +224,12 @@ async def get_rerank_score(key: str) -> float | None:
                 score = float(raw)
                 _score_lru_put(key, score)
                 _stats["rerank_hit"] += 1
+                _bump_cache_metric("rerank", True)
                 return score
         except Exception:
             logger.debug("rerank cache read failed", exc_info=True)
     _stats["rerank_miss"] += 1
+    _bump_cache_metric("rerank", False)
     return None
 
 

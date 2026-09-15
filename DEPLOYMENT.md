@@ -200,6 +200,29 @@ docker compose ps               # health/status of every service
 - Backend: `GET /api/health` → `{"status":"ok"}`
 - Compose: `docker compose ps` shows each service's health state.
 
+**Observability (opt-in)**
+
+```bash
+docker compose --profile observability up -d
+# Prometheus: http://localhost:9090
+# Grafana:    http://localhost:3001  (admin / admin — override GRAFANA_ADMIN_PASSWORD)
+```
+
+Prometheus scrapes the backend's `/metrics` endpoint (9 `nexus_`-prefixed
+metrics — query latency, LLM latency + tokens, cache hit rates, DB pool
+state, active syncs, sync errors, community rebuild). Grafana comes with a
+pre-provisioned dashboard and 5 starter alert rules:
+
+- `/query` p95 latency > 8 s (5 min)
+- LLM provider 429 rate > 5% (5 min)
+- DB pool > 80% checked out (3 min)
+- Community rebuild running > 5 min
+- Sync error rate per source type (visualisation, no alert)
+
+Structured JSON logs are opt-in via `LOG_FORMAT=json` in `.env` (default
+stays human-readable). `extra=` fields on log calls become top-level keys —
+plays cleanly with Grafana Loki.
+
 **Backups** (Postgres holds all durable state):
 
 ```bash

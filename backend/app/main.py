@@ -15,9 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.api.routes import router
 from app.api.uploads import router as uploads_router
 from app.config import load_settings
+from app.observability import configure_logging
 from app.providers.registry import ProviderRegistry
 from app.search.pipeline import SearchPipeline
 from app.sync.scheduler import SyncScheduler
+
+# Set up logging as early as possible so lifespan/imports log in the chosen format.
+configure_logging()
 
 
 @asynccontextmanager
@@ -186,6 +190,10 @@ def create_app() -> FastAPI:
 
     app.include_router(router)
     app.include_router(uploads_router)
+
+    # Prometheus /metrics endpoint (no auth — bind to internal network only).
+    from app.observability import prometheus_router
+    app.include_router(prometheus_router)
     return app
 
 
