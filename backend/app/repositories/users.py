@@ -95,12 +95,24 @@ class UsersRepository:
         return user
 
     async def update(
-        self, user_id: UUID, *, name: str | None = None, role: str | None = None
+        self,
+        user_id: UUID,
+        *,
+        name: str | None = None,
+        role: str | None = None,
+        rate_limit_override: int | None = None,
+        token_budget_override: int | None = None,
+        clear_rate_limit_override: bool = False,
+        clear_token_budget_override: bool = False,
     ) -> User:
-        """Update a user's name and/or role.
+        """Update a user's name / role / rate-limit overrides.
 
-        Raises ``UserNotFoundError`` if absent, ``LastAdminError`` if this would
-        demote the final admin.
+        Nullable override columns are set when a positive int is passed, or
+        cleared to NULL when the corresponding ``clear_*`` flag is true.
+        Passing neither leaves the stored value untouched.
+
+        Raises ``UserNotFoundError`` if absent, ``LastAdminError`` if this
+        would demote the final admin.
         """
         target = await self.get(user_id)
         if target is None:
@@ -112,11 +124,19 @@ class UsersRepository:
         if demoting_admin and await self.count_admins() <= 1:
             raise LastAdminError("Cannot remove the last remaining admin")
 
-        values: dict[str, object] = {}
+        values: dict[str, object | None] = {}
         if name is not None:
             values["name"] = name.strip()
         if role is not None:
             values["role"] = UserRole(role)
+        if rate_limit_override is not None:
+            values["rate_limit_override"] = int(rate_limit_override)
+        elif clear_rate_limit_override:
+            values["rate_limit_override"] = None
+        if token_budget_override is not None:
+            values["token_budget_override"] = int(token_budget_override)
+        elif clear_token_budget_override:
+            values["token_budget_override"] = None
         if values:
             await self._db.execute(
                 update(User).where(User.id == user_id).values(**values)

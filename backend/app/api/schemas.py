@@ -225,6 +225,8 @@ class UserResponse(BaseModel):
     created_at: str
     api_key_count: int
     last_active_at: str | None
+    rate_limit_override: int | None = None
+    token_budget_override: int | None = None
 
 
 class UserCreateRequest(BaseModel):
@@ -236,6 +238,10 @@ class UserCreateRequest(BaseModel):
 class UserUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=256)
     role: str | None = Field(default=None, pattern="^(admin|member|viewer)$")
+    # Nullable overrides. Explicit `null` on either clears the override and
+    # falls back to the role tier; a positive int replaces it.
+    rate_limit_override: int | None = Field(default=None, ge=0)
+    token_budget_override: int | None = Field(default=None, ge=0)
 
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,23 @@
-"""Rate limiting and token budget middleware using Redis sliding window."""
+"""Rate limiting and token-budget enforcement.
+
+Redis-backed sliding-window request cap + daily token budget, tiered by
+`user.role` from `config.rate_limits`. Per-user overrides on the users table
+(`rate_limit_override` / `token_budget_override`) replace the tier when set.
+Admins are exempt from both by default (`is_admin=True` short-circuits the
+check).
+
+Also exposes:
+- `check_rate_limit_anon(request, ip)` — a much tighter per-IP bucket for
+  unauthenticated endpoints (setup/status, invitation lookup + accept) that
+  survives brute-force probes.
+- `attach_rate_limit_headers(response, ...)` — writes the three standard
+  `X-RateLimit-*` headers plus a `Retry-After` when appropriate. The check
+  functions call this on their local `response` when the caller passes one.
+
+The check functions raise ``HTTPException(429, ...)`` on breach; the caller
+supplies a ``fastapi.Response`` (typed) if they want the throttle headers
+attached on the 200 path too.
+"""
 
 from __future__ import annotations
 
@@ -6,14 +25,13 @@ import logging
 import time
 from typing import Any
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 from redis.asyncio import Redis
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_RATE_LIMIT = 100
-DEFAULT_WINDOW_SECONDS = 3600
-DEFAULT_DAILY_TOKEN_BUDGET = 1_000_000
+WINDOW_SECONDS = 3600
+_ANON_WINDOW_SECONDS = 60
 
 _redis: Redis | None = None
 
@@ -36,37 +54,180 @@ async def get_redis(request: Request) -> Redis | None:
         return None
 
 
+# ---------------------------------------------------------------------------
+# Config resolution
+# ---------------------------------------------------------------------------
+
+def _tier_for(request: Request, role: str) -> tuple[int, int]:
+    """Return (requests_per_hour, daily_token_budget) for a user's role."""
+    cfg = getattr(request.app.state.settings, "rate_limits", None)
+    if cfg is None or not cfg.enabled:
+        return (100, 1_000_000)  # sane fallback if the config isn't wired
+    tier = getattr(cfg, role, None) or cfg.member
+    return (tier.requests_per_hour, tier.daily_token_budget)
+
+
+def _resolve_user_limits(request: Request, user: Any) -> tuple[int, int]:
+    """Merge role tier with per-user overrides. Admin caps are effectively unlimited."""
+    role = getattr(user.role, "value", user.role) if user is not None else "viewer"
+    req_per_hr, budget = _tier_for(request, role)
+    override_req = getattr(user, "rate_limit_override", None)
+    override_budget = getattr(user, "token_budget_override", None)
+    if override_req is not None:
+        req_per_hr = int(override_req)
+    if override_budget is not None:
+        budget = int(override_budget)
+    return req_per_hr, budget
+
+
+# ---------------------------------------------------------------------------
+# Header helper
+# ---------------------------------------------------------------------------
+
+def attach_rate_limit_headers(
+    response: Response | None,
+    *,
+    limit: int,
+    remaining: int,
+    reset_epoch: int,
+    tokens_used: int | None = None,
+    token_budget: int | None = None,
+) -> None:
+    """Stamp the standard X-RateLimit-* headers on a response.
+
+    Called on the 200 path so the frontend can show "you have N requests
+    left this hour" without waiting for a 429.
+    """
+    if response is None:
+        return
+    response.headers["X-RateLimit-Limit"] = str(limit)
+    response.headers["X-RateLimit-Remaining"] = str(max(0, remaining))
+    response.headers["X-RateLimit-Reset"] = str(reset_epoch)
+    if tokens_used is not None and token_budget is not None:
+        response.headers["X-Nexus-Tokens-Used"] = str(tokens_used)
+        response.headers["X-Nexus-Tokens-Budget"] = str(token_budget)
+
+
+# ---------------------------------------------------------------------------
+# Authenticated request rate limit
+# ---------------------------------------------------------------------------
+
 async def check_rate_limit(
     request: Request,
-    user_id: str,
-    limit: int = DEFAULT_RATE_LIMIT,
-    window: int = DEFAULT_WINDOW_SECONDS,
+    user: Any,
+    *,
+    response: Response | None = None,
 ) -> None:
-    """Enforce a sliding-window rate limit per user. Raises 429 if exceeded."""
+    """Enforce the per-user sliding-window rate limit.
+
+    Reads role from ``user.role`` and honours per-user overrides. Admins
+    with the default admin tier (10,000/hour) effectively pass through.
+    Attaches ``X-RateLimit-*`` headers to ``response`` when supplied.
+    """
+    role = getattr(user.role, "value", user.role)
+    limit, _ = _resolve_user_limits(request, user)
+    if limit <= 0:
+        return  # 0 = disabled
+
     r = await get_redis(request)
     if r is None:
         return
 
-    key = f"nexus:ratelimit:{user_id}"
+    key = f"nexus:ratelimit:{user.id}"
     now = time.time()
-    window_start = now - window
+    window_start = now - WINDOW_SECONDS
 
     pipe = r.pipeline()
     pipe.zremrangebyscore(key, 0, window_start)
     pipe.zadd(key, {str(now): now})
     pipe.zcard(key)
-    pipe.expire(key, window)
+    pipe.expire(key, WINDOW_SECONDS)
     results = await pipe.execute()
 
-    count = results[2]
+    count = int(results[2])
+    reset_epoch = int(now + WINDOW_SECONDS)
+    remaining = max(0, limit - count)
+    attach_rate_limit_headers(
+        response, limit=limit, remaining=remaining, reset_epoch=reset_epoch,
+    )
+
     if count > limit:
-        retry_after = int(window - (now - window_start))
+        retry_after = int(WINDOW_SECONDS)
         raise HTTPException(
             status_code=429,
-            detail=f"Rate limit exceeded. {limit} requests per {window}s allowed. Retry after {retry_after}s.",
-            headers={"Retry-After": str(retry_after)},
+            detail=(
+                f"Rate limit exceeded. {limit} requests per hour allowed "
+                f"for role '{role}'. Retry after {retry_after}s."
+            ),
+            headers={
+                "Retry-After": str(retry_after),
+                "X-RateLimit-Limit": str(limit),
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": str(reset_epoch),
+            },
         )
 
+
+# ---------------------------------------------------------------------------
+# Anonymous IP bucket
+# ---------------------------------------------------------------------------
+
+async def check_rate_limit_anon(request: Request) -> None:
+    """Per-IP bucket for unauthenticated endpoints.
+
+    Applied to `/setup/status`, `/setup/create-admin`, `/invitations/lookup`,
+    `/invitations/accept` — anything a fresh attacker can hit without an
+    account. Configurable via ``rate_limits.anon_requests_per_minute``.
+    """
+    cfg = getattr(request.app.state.settings, "rate_limits", None)
+    if cfg is None or not cfg.enabled:
+        return
+    limit = cfg.anon_requests_per_minute
+    if limit <= 0:
+        return
+
+    r = await get_redis(request)
+    if r is None:
+        return
+
+    ip = _client_ip(request)
+    key = f"nexus:ratelimit:anon:{ip}"
+    now = time.time()
+    window_start = now - _ANON_WINDOW_SECONDS
+
+    pipe = r.pipeline()
+    pipe.zremrangebyscore(key, 0, window_start)
+    pipe.zadd(key, {str(now): now})
+    pipe.zcard(key)
+    pipe.expire(key, _ANON_WINDOW_SECONDS)
+    results = await pipe.execute()
+
+    count = int(results[2])
+    if count > limit:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many requests from this IP ({limit}/min max).",
+            headers={"Retry-After": str(_ANON_WINDOW_SECONDS)},
+        )
+
+
+def _client_ip(request: Request) -> str:
+    """Best-effort client IP for anonymous limiting.
+
+    Prefers ``X-Forwarded-For`` (Caddy/nginx populates this in prod) then
+    falls back to ``request.client.host``. Trusts the first hop only — the
+    reverse proxy is trusted, anything upstream is data.
+    """
+    fwd = request.headers.get("x-forwarded-for", "")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    client = request.client
+    return client.host if client else "unknown"
+
+
+# ---------------------------------------------------------------------------
+# Token budget
+# ---------------------------------------------------------------------------
 
 async def track_token_usage(
     request: Request,
@@ -89,12 +250,22 @@ async def track_token_usage(
 
 async def check_token_budget(
     request: Request,
-    user_id: str,
-    user_role: str,
-    daily_budget: int = DEFAULT_DAILY_TOKEN_BUDGET,
+    user: Any,
+    *,
+    response: Response | None = None,
 ) -> None:
-    """Check if user has exceeded their daily token budget. Admins are exempt."""
-    if user_role == "admin":
+    """Enforce the per-user daily token budget.
+
+    Admin's default tier (10M) makes the check effectively pass; explicit
+    per-user override wins. Attaches ``X-Nexus-Tokens-*`` headers to
+    ``response`` when supplied.
+    """
+    role = getattr(user.role, "value", user.role)
+    if role == "admin" and getattr(user, "token_budget_override", None) is None:
+        return
+
+    _, budget = _resolve_user_limits(request, user)
+    if budget <= 0:
         return
 
     r = await get_redis(request)
@@ -102,48 +273,83 @@ async def check_token_budget(
         return
 
     today = time.strftime("%Y-%m-%d")
-    key = f"nexus:tokens:{user_id}:{today}"
+    key = f"nexus:tokens:{user.id}:{today}"
     used = await r.get(key)
     used_int = int(used) if used else 0
 
-    if used_int >= daily_budget:
+    attach_rate_limit_headers(
+        response, limit=0, remaining=0, reset_epoch=0,
+        tokens_used=used_int, token_budget=budget,
+    )
+    # Clear the request-rate placeholders that attach_rate_limit_headers
+    # emits — token budget doesn't own those; the caller's request-rate
+    # check does.
+    if response is not None:
+        for h in ("X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"):
+            if response.headers.get(h) == "0":
+                response.headers.pop(h, None)
+
+    if used_int >= budget:
         raise HTTPException(
             status_code=429,
-            detail=f"Daily token budget exceeded ({used_int:,}/{daily_budget:,} tokens). Resets at midnight UTC.",
+            detail=(
+                f"Daily token budget exceeded ({used_int:,}/{budget:,} tokens "
+                f"for role '{role}'). Resets at midnight UTC."
+            ),
+            headers={
+                "X-Nexus-Tokens-Used": str(used_int),
+                "X-Nexus-Tokens-Budget": str(budget),
+            },
         )
 
 
+# ---------------------------------------------------------------------------
+# Usage stats (for /api/usage)
+# ---------------------------------------------------------------------------
+
 async def get_usage_stats(
     request: Request,
-    user_id: str,
+    user: Any,
 ) -> dict[str, Any]:
-    """Get rate limit and token usage stats for a user."""
+    """Return current rate-limit + token-budget usage for a user."""
+    limit, budget = _resolve_user_limits(request, user)
+    role = getattr(user.role, "value", user.role)
+
     r = await get_redis(request)
     if r is None:
-        return {"rate_limiting": "disabled", "reason": "Redis not available"}
+        return {
+            "role": role,
+            "requests_used": 0,
+            "requests_limit": limit,
+            "requests_window_seconds": WINDOW_SECONDS,
+            "tokens_used_today": 0,
+            "daily_token_budget": budget,
+        }
 
     now = time.time()
-    window_start = now - DEFAULT_WINDOW_SECONDS
-    rate_key = f"nexus:ratelimit:{user_id}"
-    await r.zremrangebyscore(rate_key, 0, window_start)
-    request_count = await r.zcard(rate_key)
+    window_start = now - WINDOW_SECONDS
+    rate_key = f"nexus:ratelimit:{user.id}"
+    requests_used = int(await r.zcount(rate_key, window_start, now))
 
     today = time.strftime("%Y-%m-%d")
-    token_key = f"nexus:tokens:{user_id}:{today}"
-    tokens_used = int(await r.get(token_key) or 0)
+    tokens_key = f"nexus:tokens:{user.id}:{today}"
+    tokens_used = int(await r.get(tokens_key) or 0)
 
     return {
-        "requests_used": request_count,
-        "requests_limit": DEFAULT_RATE_LIMIT,
-        "requests_window_seconds": DEFAULT_WINDOW_SECONDS,
+        "role": role,
+        "requests_used": requests_used,
+        "requests_limit": limit,
+        "requests_window_seconds": WINDOW_SECONDS,
         "tokens_used_today": tokens_used,
-        "daily_token_budget": DEFAULT_DAILY_TOKEN_BUDGET,
+        "daily_token_budget": budget,
     }
 
 
 async def close_redis() -> None:
-    """Close the Redis connection on shutdown."""
     global _redis
     if _redis is not None:
-        await _redis.aclose()
+        try:
+            await _redis.close()
+        except Exception:
+            pass
         _redis = None

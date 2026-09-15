@@ -41,7 +41,7 @@ from app.repositories.projects import ProjectsRepository, ProjectWithCounts
 from app.repositories.sources import SourcesRepository, SourceWithDetails
 from app.repositories.users import UsersRepository
 from app.settings_store import SettingsResponse, SettingsStore, SettingsUpdateRequest
-from app.api.ratelimit import check_rate_limit, check_token_budget, track_token_usage, get_usage_stats
+from app.api.ratelimit import check_rate_limit, check_rate_limit_anon, check_token_budget, track_token_usage, get_usage_stats
 from app.api.schemas import (
     ApiKeyCreateRequest,
     ApiKeyCreateResponse,
@@ -177,6 +177,7 @@ async def version_info(
 @router.get("/setup/status")
 async def setup_status(request: Request) -> dict[str, Any]:
     """Public endpoint: check if the system has been set up (users exist)."""
+    await check_rate_limit_anon(request)
     db: AsyncSession = request.state.db
     result = await db.execute(select(func.count()).select_from(User))
     user_count = result.scalar_one()
@@ -196,6 +197,7 @@ async def setup_create_admin(request: Request) -> dict[str, Any]:
     Only works when the api_keys table is empty — once any key exists,
     this endpoint returns 403 and is effectively disabled.
     """
+    await check_rate_limit_anon(request)
     import secrets as _secrets
 
     db: AsyncSession = request.state.db
@@ -281,8 +283,8 @@ async def query(
     user: User = Depends(get_current_user),
 ) -> StreamingResponse:
     """Execute the search + synthesis pipeline, streaming results via SSE."""
-    await check_rate_limit(request, str(user.id))
-    await check_token_budget(request, str(user.id), user.role.value if hasattr(user.role, 'value') else str(user.role))
+    await check_rate_limit(request, user)
+    await check_token_budget(request, user)
 
     db: AsyncSession = request.state.db
     conversations_repo = ConversationsRepository(db)
@@ -1222,6 +1224,8 @@ def _user_response(user: User, api_key_count: int, last_active_at: Any) -> UserR
         created_at=user.created_at.isoformat() if user.created_at else "",
         api_key_count=api_key_count,
         last_active_at=last_active_at.isoformat() if last_active_at else None,
+        rate_limit_override=user.rate_limit_override,
+        token_budget_override=user.token_budget_override,
     )
 
 
@@ -1257,10 +1261,31 @@ async def update_user(
 ) -> UserResponse:
     db: AsyncSession = request.state.db
     repo = UsersRepository(db)
-    target = await repo.update(user_id, name=body.name, role=body.role)
+    # Distinguish "field omitted" (leave untouched) from "field sent as null"
+    # (clear the override) via Pydantic's `model_fields_set`.
+    sent = body.model_fields_set
+    target = await repo.update(
+        user_id,
+        name=body.name,
+        role=body.role,
+        rate_limit_override=body.rate_limit_override,
+        token_budget_override=body.token_budget_override,
+        clear_rate_limit_override=(
+            "rate_limit_override" in sent and body.rate_limit_override is None
+        ),
+        clear_token_budget_override=(
+            "token_budget_override" in sent and body.token_budget_override is None
+        ),
+    )
+    audit_fields = {
+        "name": body.name,
+        "role": body.role,
+        "rate_limit_override": body.rate_limit_override,
+        "token_budget_override": body.token_budget_override,
+    }
     await _record_audit(
         db, admin.id, "update_user", f"users/{user_id}",
-        {k: v for k, v in (("name", body.name), ("role", body.role)) if v is not None},
+        {k: v for k, v in audit_fields.items() if k in sent},
     )
     await db.commit()
     await db.refresh(target)
@@ -1382,6 +1407,7 @@ async def revoke_invitation(
 @router.get("/invitations/lookup/{token}")
 async def lookup_invitation(token: str, request: Request) -> dict[str, Any]:
     """Public: resolve an invite token so the accept page can show who's invited and to what."""
+    await check_rate_limit_anon(request)
     inv = await InvitationsRepository(request.state.db).get_by_token(token)
     if inv is None:
         raise InvalidInvitationError()
@@ -1399,6 +1425,7 @@ async def lookup_invitation(token: str, request: Request) -> dict[str, Any]:
 @router.post("/invitations/accept")
 async def accept_invitation(body: InviteAcceptRequest, request: Request) -> dict[str, Any]:
     """Public: accept an invite, provisioning the user record it was issued for."""
+    await check_rate_limit_anon(request)
     db: AsyncSession = request.state.db
     inv, user = await InvitationsRepository(db).accept(body.token, name=body.name)
     await db.commit()
@@ -1439,7 +1466,7 @@ async def get_user_usage(
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Return rate limit and token budget stats for the current user."""
-    return await get_usage_stats(request, str(user.id))
+    return await get_usage_stats(request, user)
 
 
 # ---------------------------------------------------------------------------

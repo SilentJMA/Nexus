@@ -133,6 +133,36 @@ class SearchConfig(BaseModel):
     answer_cache: AnswerCacheConfig = Field(default_factory=AnswerCacheConfig)
 
 
+class RateLimitTier(BaseModel):
+    """Per-role rate-limit tier. Applied when no per-user override is set."""
+
+    requests_per_hour: int = 100
+    daily_token_budget: int = 1_000_000
+
+
+class RateLimitsConfig(BaseModel):
+    """Per-role and anonymous request-rate + token-budget tiers.
+
+    Admin is exempt from both by default (``requests_per_hour=0`` here would
+    still exempt admins because the check hard-codes that path — this tier's
+    values act as a cap only if an admin ever loses exempt status).
+    """
+
+    enabled: bool = True
+    admin: RateLimitTier = Field(default_factory=lambda: RateLimitTier(
+        requests_per_hour=10_000, daily_token_budget=10_000_000,
+    ))
+    member: RateLimitTier = Field(default_factory=lambda: RateLimitTier(
+        requests_per_hour=200, daily_token_budget=1_000_000,
+    ))
+    viewer: RateLimitTier = Field(default_factory=lambda: RateLimitTier(
+        requests_per_hour=60, daily_token_budget=250_000,
+    ))
+    # Bucket applied by client IP to unauthenticated endpoints (setup/status,
+    # invite lookup + accept). Small enough to survive brute-force probes.
+    anon_requests_per_minute: int = 10
+
+
 class GraphConfig(BaseModel):
     """Graph-augmented retrieval — entity/relation extraction and community detection.
 
@@ -170,6 +200,7 @@ class Settings(BaseSettings):
     search: SearchConfig = Field(default_factory=SearchConfig)
     ingestion: IngestionConfig = Field(default_factory=IngestionConfig)
     graph: GraphConfig = Field(default_factory=GraphConfig)
+    rate_limits: RateLimitsConfig = Field(default_factory=RateLimitsConfig)
 
     model_config = {"env_prefix": "CK_"}
 
