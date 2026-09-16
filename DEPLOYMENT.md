@@ -71,10 +71,17 @@ user-uploaded files persist in named volumes (`postgres_data`, `redis_data`,
 ### One command
 
 ```bash
-./setup.sh          # add --seed to also load showcase demo data
+# Development / evaluation — ports on localhost, no TLS:
+./setup.sh                 # add --seed to also load showcase demo data
+
+# Production — Caddy TLS on 80/443, un-published DB ports, all cost /
+# rate / sync knobs on. Requires HOSTNAME (DNS pointing at this host) and
+# at least one cloud LLM provider key in .env.
+./setup.sh --prod --hostname kb.example.com
+# or: make prod HOSTNAME=kb.example.com
 ```
 
-This will:
+The default mode will:
 
 1. Create `.env` from `.env.example` and `config.yaml` from `config.example.yaml`
    (only if they do not already exist).
@@ -82,6 +89,15 @@ This will:
 3. Build the images and start all services.
 4. Wait for the backend `/api/health` endpoint (migrations + admin bootstrap run during boot).
 5. Optionally seed demo data (`--seed`).
+
+The **`--prod`** mode does the same, plus: uses `config.prod.example.yaml`
+as the template (production-safe defaults for cost caps, rate limits, sync
+concurrency, JSON logs), refuses to boot without `--hostname` and at least
+one cloud LLM provider key in `.env`, and applies `docker-compose.prod.yml`
+which un-publishes the postgres/redis/backend/frontend ports and fronts
+everything with Caddy on 80/443 (auto-Let's-Encrypt). Prints a
+"before-going-live" checklist covering the last few operator decisions
+(cost ceiling, OIDC issuer, backup profile, encryption-key rotation).
 
 On first boot (empty `users` table), the backend creates a default admin user
 (`admin@nexus.local`) and prints the API key to stdout. Retrieve it with:

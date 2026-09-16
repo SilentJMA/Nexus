@@ -8,6 +8,10 @@
 #   ./setup.sh                 # containerised stack (Postgres, Redis, backend, frontend)
 #   ./setup.sh --local         # Apple-Silicon-friendly mode: Postgres+Redis in Docker,
 #                              # backend/frontend run natively, all LLMs via local Ollama
+#   ./setup.sh --prod --hostname kb.example.com
+#                              # production install: Caddy TLS on 80/443, un-published DB
+#                              # ports, JSON logs, cost caps + rate limits + backups all
+#                              # switched on. Requires cloud LLM provider keys in .env.
 #   ./setup.sh --seed          # ...and load showcase demo data
 #   ./setup.sh --no-build      # start without rebuilding images (ignored with --local)
 #   ./setup.sh --help
@@ -21,19 +25,33 @@ cd "$(dirname "$0")"
 SEED=0
 BUILD=1
 LOCAL=0
+PROD=0
+HOSTNAME_ARG=""
 
-for arg in "$@"; do
-  case "$arg" in
+while [ $# -gt 0 ]; do
+  case "$1" in
     --seed) SEED=1 ;;
     --no-build) BUILD=0 ;;
     --local) LOCAL=1 ;;
+    --prod) PROD=1 ;;
+    --hostname)
+      shift
+      HOSTNAME_ARG="${1:-}"
+      ;;
+    --hostname=*) HOSTNAME_ARG="${1#--hostname=}" ;;
     -h|--help)
-      sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
-    *) echo "Unknown option: $arg (try --help)" >&2; exit 1 ;;
+    *) echo "Unknown option: $1 (try --help)" >&2; exit 1 ;;
   esac
+  shift
 done
+
+if [ "$LOCAL" -eq 1 ] && [ "$PROD" -eq 1 ]; then
+  echo "--local and --prod are mutually exclusive." >&2
+  exit 1
+fi
 
 log()  { printf '\033[1;36m[setup]\033[0m %s\n' "$1"; }
 warn() { printf '\033[1;33m[setup]\033[0m %s\n' "$1"; }
@@ -94,6 +112,9 @@ if [ ! -f config.yaml ]; then
   if [ "$LOCAL" -eq 1 ]; then
     cp config.local.example.yaml config.yaml
     log "Created config.yaml from config.local.example.yaml (Ollama, embedding_dim=768)"
+  elif [ "$PROD" -eq 1 ]; then
+    cp config.prod.example.yaml config.yaml
+    log "Created config.yaml from config.prod.example.yaml"
   else
     cp config.example.yaml config.yaml
     log "Created config.yaml from config.example.yaml"
@@ -198,6 +219,98 @@ if [ "$LOCAL" -eq 1 ]; then
     - llama3.2:3b             (distill + rerank)
     - qwen2.5:7b-instruct     (synthesis)
   All configured in ./config.yaml — edit any model to taste.
+
+EOF
+  exit 0
+fi
+
+if [ "$PROD" -eq 1 ]; then
+  # -------------------------------------------------------------------------
+  # PROD MODE: Caddy TLS on 80/443, DB/Redis ports un-published, JSON logs,
+  # all cost / rate / sync knobs on. Refuses to boot without a hostname
+  # and validates the LLM provider keys are in .env before starting.
+  # -------------------------------------------------------------------------
+  if [ -z "$HOSTNAME_ARG" ]; then
+    HOSTNAME_ARG="$(env_value PROD_HOSTNAME)"
+  fi
+  if [ -z "$HOSTNAME_ARG" ]; then
+    warn "--prod requires --hostname <fqdn>  (or set PROD_HOSTNAME= in .env)."
+    warn "Example:  ./setup.sh --prod --hostname kb.acme.com"
+    exit 1
+  fi
+  set_env_var PROD_HOSTNAME "$HOSTNAME_ARG"
+  log "Hostname pinned to $HOSTNAME_ARG"
+
+  # LLM provider keys — refuse to boot if none are set (a prod install
+  # pointing at Ollama-only would work but is a surprising default at
+  # 300 concurrent users). We accept any one of the paid provider keys.
+  key_present=0
+  for k in ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY; do
+    if [ -n "$(env_value $k)" ]; then
+      key_present=1
+    fi
+  done
+  if [ "$key_present" -eq 0 ]; then
+    warn "No cloud LLM provider key found in .env. Set at least one of"
+    warn "  ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY"
+    warn "and re-run. (If you truly want an Ollama-only production install,"
+    warn "edit config.yaml's providers block and re-run --no-build.)"
+    exit 1
+  fi
+  log "LLM provider key(s) detected in .env."
+
+  if [ -z "$(env_value LETSENCRYPT_EMAIL)" ]; then
+    warn "LETSENCRYPT_EMAIL is unset — Caddy will still issue certs but you"
+    warn "won't get expiry-notice emails from Let's Encrypt."
+  fi
+
+  if [ "$BUILD" -eq 1 ]; then
+    log "Building images..."
+    docker compose -f docker-compose.yml -f docker-compose.prod.yml build
+  fi
+
+  log "Starting production stack (Caddy + backend + frontend + Postgres + Redis)..."
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+
+  BACKEND_PORT="${BACKEND_PORT:-8000}"
+  log "Waiting for the backend to become healthy (migrations run on boot)..."
+  ok=0
+  for _ in $(seq 1 60); do
+    if docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T backend \
+        curl -fsS "http://localhost:${BACKEND_PORT}/api/health" >/dev/null 2>&1; then
+      ok=1; break
+    fi
+    sleep 2
+  done
+  if [ "$ok" -ne 1 ]; then
+    warn "Backend did not report healthy in time. Check logs with:"
+    warn "  docker compose -f docker-compose.yml -f docker-compose.prod.yml logs -f backend"
+    exit 1
+  fi
+  log "Backend is healthy."
+
+  cat <<EOF
+
+  Nexus is up in production mode.
+
+    Public URL   ->  https://${HOSTNAME_ARG}
+    Caddy will provision Let's Encrypt certs on first HTTPS hit.
+    Postgres and Redis are NOT published on the host.
+
+  Before going live, please review:
+    [ ] cost_caps.daily_usd_ceiling in config.yaml (default \$100/day)
+    [ ] rate_limits per-role tiers in config.yaml
+    [ ] OIDC issuer + client_id/secret in .env if you want SSO
+    [ ] Enable backups:   docker compose --profile backup up -d
+    [ ] Enable metrics:   docker compose --profile observability up -d
+    [ ] Rotate ENCRYPTION_KEY off the auto-generated value into secrets mgmt
+    [ ] Create the first admin: https://${HOSTNAME_ARG}  and click 'Create Admin Account'
+
+  Useful commands:
+    docker compose -f docker-compose.yml -f docker-compose.prod.yml logs -f backend
+    docker compose -f docker-compose.yml -f docker-compose.prod.yml down
+    make backup
+    make restore FROM=<file>
 
 EOF
   exit 0

@@ -1,0 +1,56 @@
+# Production overlay — apply with `-f docker-compose.yml -f docker-compose.prod.yml`.
+#
+# The base compose file publishes backend:8000 and frontend:3000 directly on
+# the host so `./dev.sh` and `--local` mode can hit them without a proxy.
+# This overlay un-publishes those ports and fronts everything with Caddy on
+# 80/443 (auto-Let's-Encrypt). It also un-publishes postgres and redis so
+# they're only reachable inside the compose network.
+#
+# Invoked automatically by `./setup.sh --prod`. Requires `PROD_HOSTNAME` in
+# .env — the setup script refuses to run without it.
+
+services:
+  postgres:
+    ports: !reset []
+
+  redis:
+    ports: !reset []
+
+  backend:
+    # Backend still listens on 8000 but only inside the compose network.
+    # Caddy proxies /api and /metrics to it.
+    ports: !reset []
+    environment:
+      # Cost caps + retry + observability all default-on for prod.
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+
+  frontend:
+    ports: !reset []
+    environment:
+      # Frontend calls the same origin — Caddy sends /api/* to backend, /
+      # to frontend, so the browser can talk to relative URLs.
+      NEXT_PUBLIC_API_URL: ""
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_started
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      PROD_HOSTNAME: ${PROD_HOSTNAME:?PROD_HOSTNAME must be set for the --prod overlay}
+      LETSENCRYPT_EMAIL: ${LETSENCRYPT_EMAIL:-}
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

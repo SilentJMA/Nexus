@@ -1,0 +1,48 @@
+# Caddyfile — one hostname, TLS via Let's Encrypt, routes to backend and frontend.
+#
+# Set PROD_HOSTNAME in .env; setup.sh --prod validates it's set before starting.
+# Set LETSENCRYPT_EMAIL for expiry notices (optional but strongly recommended).
+
+{
+	# Global options
+	email {$LETSENCRYPT_EMAIL}
+	# ACME defaults to https://acme-v02.api.letsencrypt.org/directory
+}
+
+{$PROD_HOSTNAME} {
+	encode gzip zstd
+
+	# Nexus emits its own security headers (backend/app/api/security.py +
+	# frontend/next.config.ts). Caddy stamps HSTS at the edge — the app
+	# gates HSTS on X-Forwarded-Proto so `./dev.sh` doesn't lock browsers
+	# in HTTPS mode; here in front of TLS we're always HTTPS, so add it.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+	}
+
+	# Real client IP for the anon rate limiter's X-Forwarded-For inspection.
+	# Caddy sets X-Forwarded-For / X-Forwarded-Proto automatically.
+
+	# API + streaming SSE + metrics scrape → backend.
+	# /metrics is *not* auth-guarded in the app — restrict it here.
+	handle /api/* {
+		reverse_proxy backend:8000 {
+			flush_interval -1  # required for SSE streaming to not buffer
+		}
+	}
+	handle /metrics {
+		# Only allow scrapers on the internal Docker network. Prometheus in
+		# the observability profile hits backend:8000 directly via the
+		# compose network, so this path is effectively deny-from-outside.
+		respond 404
+	}
+	handle /docs {
+		# OpenAPI/Swagger UI — keep behind auth if you want it public.
+		reverse_proxy backend:8000
+	}
+
+	# Everything else → Next.js
+	handle {
+		reverse_proxy frontend:3000
+	}
+}

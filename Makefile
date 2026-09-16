@@ -1,4 +1,4 @@
-.PHONY: quickstart local seed up down build logs db-shell migrate backend frontend dev lint test clean load-test backup restore
+.PHONY: quickstart local prod seed up down build logs db-shell migrate backend frontend dev lint test clean load-test backup restore
 
 # One command from a fresh clone to a running, migrated, healthy stack.
 quickstart:
@@ -9,6 +9,14 @@ quickstart:
 # which also pulls the recommended models the first time.
 local:
 	./setup.sh --local
+
+# Production install: Caddy TLS + un-published DB ports + JSON logs + all
+# cost/rate/sync knobs on. Requires HOSTNAME (or PROD_HOSTNAME in .env) and
+# at least one cloud LLM provider key (ANTHROPIC_API_KEY / OPENAI_API_KEY /
+# OPENROUTER_API_KEY). Usage: make prod HOSTNAME=kb.example.com
+prod:
+	@test -n "$(HOSTNAME)" || (echo "usage: make prod HOSTNAME=<fqdn>"; exit 2)
+	./setup.sh --prod --hostname $(HOSTNAME)
 
 # Load showcase demo data into the running stack (sources, projects, docs, analytics).
 seed:

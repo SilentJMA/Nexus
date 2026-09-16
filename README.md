@@ -114,6 +114,38 @@ After `./dev.sh` prints the backend/frontend URLs, open `http://localhost:3000`,
 - Turn on graph-augmented retrieval — `graph.enabled: true` in `config.yaml`. It runs the LLM extractor over every synced chunk, which is heavy locally, but the answer quality lift is measurable via `python -m eval.runner --compare-graph`.
 - The default `database.pool_size: 5` and single uvicorn worker are right-sized for one user; leave them alone unless you're stress-testing.
 
+### Production (single self-hosted box, TLS, cost caps on)
+
+Once you have a VPS with DNS pointing at it:
+
+```bash
+git clone https://github.com/SilentJMA/DieKG.git
+cd DieKG/cerebras-knowledge
+
+# Set at least one cloud LLM provider key in .env before running:
+echo "ANTHROPIC_API_KEY=..." >> .env
+# (or OPENAI_API_KEY / OPENROUTER_API_KEY)
+
+./setup.sh --prod --hostname kb.example.com
+# or: make prod HOSTNAME=kb.example.com
+```
+
+The `--prod` mode:
+
+- Copies `config.prod.example.yaml` → `config.yaml` — production-safe defaults for cost caps (`daily_usd_ceiling: 100.0`), rate-limit tiers (admin/member/viewer), sync concurrency, JSON logs.
+- Applies `docker-compose.prod.yml` overlay: **un-publishes** postgres, redis, backend and frontend ports (only reachable inside the compose network), fronts everything with **Caddy on 80/443** with auto-Let's-Encrypt.
+- Refuses to boot without `--hostname` and at least one cloud provider key.
+- Prints a "before-going-live" checklist: cost ceiling, OIDC issuer, `docker compose --profile backup up -d`, `docker compose --profile observability up -d`, `ENCRYPTION_KEY` rotation off the auto-generated value.
+
+**Optional profiles** (run alongside the prod stack):
+
+```bash
+docker compose --profile backup up -d          # nightly pg_dump with GFS retention
+docker compose --profile observability up -d   # Prometheus + Grafana on :3001
+```
+
+**Recommended reference hardware**: ~8 vCPU / 32 GB RAM / NVMe (mid-range VPS on Hetzner, DigitalOcean, Vultr). The production knobs are tuned against this profile serving ~300 concurrent users at 10–15 QPS with 50 QPS bursts — the load-test harness under `backend/tests/load/` validates the numbers.
+
 ### AI Agent Setup (Automated)
 
 AI coding agents (Claude Code, Cursor, Aider, etc.) can bootstrap Nexus end-to-end without human intervention. The setup is designed to be fully non-interactive:

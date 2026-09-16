@@ -1,0 +1,159 @@
+# Nexus production configuration.
+#
+# Copy this file to config.yaml (or let `./setup.sh --prod` copy it for you).
+# Values in ${VAR} form are read from .env at startup.
+#
+# Ships with every production knob defaulted on; comments call out what to
+# review before going live.
+
+# ---------------------------------------------------------------------------
+# Instance
+# ---------------------------------------------------------------------------
+app:
+  name: Nexus
+  url: https://${PROD_HOSTNAME}   # Caddy fronts this hostname on 80/443
+  default_project_id: ""
+  query_log_retention_days: 90
+  audit_log_retention_days: 365
+  stale_sync_timeout_minutes: 120
+
+# ---------------------------------------------------------------------------
+# LLM provider routing — cloud reference (Anthropic + OpenAI).
+# Set ANTHROPIC_API_KEY and OPENAI_API_KEY in .env.
+# ---------------------------------------------------------------------------
+providers:
+  embed:
+    provider: openai
+    model: text-embedding-3-small
+  distill:
+    provider: anthropic
+    model: claude-haiku-4-5-20251001
+  rerank:
+    provider: openai
+    model: gpt-4o-mini
+  synthesize:
+    provider: anthropic
+    model: claude-sonnet-5
+  embedding_dim: 1536
+
+anthropic:
+  api_key: ${ANTHROPIC_API_KEY}
+
+openai:
+  api_key: ${OPENAI_API_KEY}
+
+# ---------------------------------------------------------------------------
+# Authentication — OIDC recommended for production.
+# ---------------------------------------------------------------------------
+auth:
+  oidc:
+    provider: google              # google | okta | azure | generic
+    client_id: ${OIDC_CLIENT_ID}
+    client_secret: ${OIDC_CLIENT_SECRET}
+  oidc_issuer: ${OIDC_ISSUER}     # e.g. https://accounts.google.com
+  oidc_audience: ""
+  oidc_jwks_url: ""
+  default_role: viewer            # first-login users get least-privilege
+  allow_api_keys: true
+  require_project_scope: false
+  session_secret: ${SESSION_SECRET}
+  invite_expiry_days: 7
+  invite_allowed_domains: []      # e.g. ["acme.com"] — restrict who can accept an invite
+
+# ---------------------------------------------------------------------------
+# Database
+# ---------------------------------------------------------------------------
+database:
+  url: ${DATABASE_URL:-postgresql+asyncpg://ck_user:ck_password@postgres:5432/nexus}
+  pool_size: 40
+  max_overflow: 60
+  pool_pre_ping: true
+
+# ---------------------------------------------------------------------------
+# Server
+# ---------------------------------------------------------------------------
+server:
+  host: 0.0.0.0
+  port: 8000
+  log_level: info
+  cors_origins:
+    - https://${PROD_HOSTNAME}
+
+# ---------------------------------------------------------------------------
+# Search
+# ---------------------------------------------------------------------------
+search:
+  rrf_k: 60
+  retriever_weights:
+    vector: 1.0
+    fulltext: 1.0
+    code: 1.0
+    wiki_vector: 1.0
+    slack_fts: 1.0
+    thread_summary: 1.0
+    graph: 1.0
+  rerank_enabled: true
+  rerank_top_n: 10
+  rerank_timeout_s: 4.0
+  max_results_per_source: 3
+  context_expansion_chunks: 2
+  age_decay:
+    slack_half_life_days: 90
+    wiki_half_life_days: 365
+    code_half_life_days: 180
+    custom_half_life_days: 365
+  answer_cache:
+    enabled: true
+    project_ids: []               # add project UUIDs to opt them into the cache
+    similarity_threshold: 0.95
+    ttl_seconds: 3600
+    max_entries_per_scope: 32
+
+# ---------------------------------------------------------------------------
+# Rate limits + quotas (per-role tiers; per-user overrides on the users row)
+# ---------------------------------------------------------------------------
+rate_limits:
+  enabled: true
+  admin:
+    requests_per_hour: 10000
+    daily_token_budget: 10000000
+  member:
+    requests_per_hour: 200
+    daily_token_budget: 1000000
+  viewer:
+    requests_per_hour: 60
+    daily_token_budget: 250000
+  anon_requests_per_minute: 10
+
+# ---------------------------------------------------------------------------
+# LLM cost caps — instance-wide daily $ ceiling.
+# REVIEW this before going live — pick a ceiling that matches your budget.
+# ---------------------------------------------------------------------------
+cost_caps:
+  enabled: true
+  daily_usd_ceiling: 100.0        # HARD 429 when today's spend >= this
+  warn_at_fraction: 0.8
+  usage_retention_days: 90
+
+# ---------------------------------------------------------------------------
+# Sync scheduler
+# ---------------------------------------------------------------------------
+sync:
+  max_concurrent_scheduled: 3
+  max_concurrent_manual: 2
+
+# ---------------------------------------------------------------------------
+# Graph-augmented retrieval (optional; enabling adds LLM cost per sync)
+# ---------------------------------------------------------------------------
+graph:
+  enabled: false
+  min_chunk_chars: 200
+  max_chunks_per_sync: 200
+  extraction_batch_size: 4
+  community_min_size: 3
+
+# ---------------------------------------------------------------------------
+# Encryption (Fernet vault for source credentials at rest)
+# ---------------------------------------------------------------------------
+encryption:
+  key: ${ENCRYPTION_KEY}
