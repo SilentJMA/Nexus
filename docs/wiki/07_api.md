@@ -236,6 +236,20 @@ Creates a new project scope ([routes.py:212-225](https://github.com/SilentJMA/Di
 Sources: [routes.py:27-225](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L27-L225)
 <!-- END:AUTOGEN diekg_07_api_endpoints -->
 
+### Additional endpoints (added by the production-readiness map)
+
+| Method / Path | Auth | Purpose |
+|---|---|---|
+| `GET /metrics` | none (internal-only) | Prometheus scrape endpoint. Emits 9 `nexus_`-prefixed metrics (query latency histograms, LLM latency + tokens, cache hit rates, DB pool state, active syncs, community rebuild). The reverse proxy 404's this externally |
+| `GET /api/usage` | user | Current rate-limit + token-budget usage for the calling user — role tier or per-user override, requests used in the current 1h window, tokens used today |
+| `GET /api/analytics/cost?days=<n>` | admin | Instance-wide LLM $ spend today + over a window + top-10 users + spend-by-provider + configured `daily_usd_ceiling` / `warn_at_fraction`. Backs the admin cost dashboard |
+| `GET /api/graph/stats` | user | Counts across the graph tables: entities, live relations, superseded relations, communities |
+| `POST /api/graph/communities/rebuild` | admin | Fire-and-forget: tries a `pg_try_advisory_lock`, then schedules a background task that runs Louvain community detection + LLM summaries. Returns `{status: "started"}`; second concurrent call returns 409 |
+
+**Response headers on every request** (via `SecurityHeadersMiddleware`): `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Content-Security-Policy` (strict-ish, `frame-ancestors 'none'`), `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (geolocation/camera/microphone off), and `Strict-Transport-Security` when the request came in over TLS.
+
+**Rate-limit response headers** (`/api/query` and other tiered endpoints): `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` on both the 200 path and the 429 path; `X-Nexus-Tokens-Used` and `X-Nexus-Tokens-Budget` when the token-budget check runs; `Retry-After` on breach.
+
 ---
 
 <!-- BEGIN:AUTOGEN diekg_07_api_sse-streaming -->

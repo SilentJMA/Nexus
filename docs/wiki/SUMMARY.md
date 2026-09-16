@@ -6,8 +6,19 @@ Manually updated: 2026-09-04 — full UI internationalization (`src/lib/i18n.tsx
 Manually updated: 2026-09-14 — Phase 2 completion:
   - **Graph-augmented retrieval** (`app/graph/*`, migration 009). Entity/relation extraction during sync, bi-temporal supersession, `_graph_search` retriever with 1-2 hop traversal, NetworkX community detection with LLM summaries, RRF fusion integration, and A/B eval via `python -m eval.runner --compare-graph`. Feature-flagged via `graph.enabled`. See `04_search-pipeline.md` (Graph retriever) and `03_database.md` (Migration 009).
   - **Three new connectors** dispatched under `source_type=custom` via `config.provider`: `GoogleDriveConnector` (service-account JWT, folder traversal, Docs/Sheets/Slides export), `JiraConnector` (REST v3, issues + comments with ADF flattening), `LinearConnector` (GraphQL, issues + comments). See `06_connectors.md`.
+Manually updated: 2026-09-16 — production-readiness map ([wayfinder #118](https://github.com/SilentJMA/DieKG/issues/118)) complete:
+  - **`setup.sh --prod`** — one-click production install (`docker-compose.prod.yml` overlay + Caddy TLS + Compose v2.24 `!reset []` to un-publish ports). Adds `config.prod.example.yaml` with production-safe defaults. See `09_configuration.md`.
+  - **Encrypt source credentials at rest** — Fernet vault (`app/secrets/vault.py`) with `MultiFernet` rotation. Migration 010 seals existing rows idempotently. Field-level allow-list per `(source_type, provider)`. See `03_database.md`.
+  - **Web-tier hardening** — `SecurityHeadersMiddleware` (CSP, X-Frame-Options DENY, HSTS gated on `X-Forwarded-Proto`, Permissions-Policy, Referrer-Policy) + `SessionMiddleware` wired to `SESSION_SECRET`. Frontend `next.config.ts` mirrors the header set.
+  - **Retry + backoff** — every httpx client (providers + connectors) uses `app/net/retry.py`'s `RetryingTransport` — retries 408/429/500-504 + transient httpx errors with exponential backoff, honours `Retry-After`.
+  - **Rate limits + per-user overrides + anon IP bucket** — per-role tiers in `config.rate_limits`, per-user `rate_limit_override`/`token_budget_override` columns (migration 011), `check_rate_limit_anon(request)` for `/setup/*` and `/invitations/*`. `X-RateLimit-*` response headers.
+  - **LLM cost caps + attribution** — `contextvars` accumulator captures exact provider tokens; static price table in `app/pricing.py`; durable `token_usage` table (migration 012); instance-wide daily $ ceiling; `GET /api/analytics/cost` admin endpoint.
+  - **Sync durability** — two `asyncio.Semaphore`s (scheduled N=3 / manual N=2); community rebuild guarded by `pg_try_advisory_lock` + fire-and-forget.
+  - **Observability** — Prometheus `/metrics` (9 `nexus_`-prefixed metrics), Grafana dashboard with 5 baked-in alerts, JSON logs via `LOG_FORMAT=json`. `docker compose --profile observability up`.
+  - **Backups** — `docker/backup/` container: pg_dump + `age` encryption + rclone S3 push + GFS retention (7/4/6). `docker compose --profile backup up -d`, `make backup`, `make restore FROM=<file>`.
+  - **Load-test harness** — k6 script under `backend/tests/load/` (300 VUs ramp + hold + burst). `make load-test`.
 Repository: DieKG
-Commit: `482d70b3cd2cbec00e1ac5ea87cfa3d15141e129`
+Commit: `819c9f7`
 
 ## Generation Status
 

@@ -235,7 +235,19 @@ Migration `009_graph_retrieval` adds three tables that back the optional post-gr
 - **`relations`** — subject-predicate-object edges. `subject_id` / `object_id` FK into `entities` (cascade); `predicate` is a short snake_case verb; `fact` carries the natural-language statement; `fact_embedding` is HNSW-indexed. **Bi-temporal**: `valid_from` and `valid_to` bracket the fact's validity, and `superseded_by` (self-FK on `relations`) points at the newer row when the same subject/predicate/object recurs with a different fact — old rows are kept as history, not deleted.
 - **`communities`** — Louvain-style community detection output. `entity_ids` (UUID[]) lists members; `title` and `summary` are LLM-generated; `summary_embedding` is HNSW-indexed for community-boosted retrieval. Hierarchical via `parent_id` self-FK.
 
-The tables are populated during sync (`app/graph/extractor.py` + `persistence.py`) when `graph.enabled` is set; community rebuild is admin-triggered via `POST /api/graph/communities/rebuild`.
+The tables are populated during sync (`app/graph/extractor.py` + `persistence.py`) when `graph.enabled` is set; community rebuild is admin-triggered via `POST /api/graph/communities/rebuild` (guarded by `pg_try_advisory_lock` so two concurrent admin clicks can't race the table).
+
+### Migration 010 — encrypt source credentials at rest
+
+Migration `010_encrypt_source_credentials` walks every existing `data_sources` row and Fernet-encrypts the per-`(source_type, provider)` secret fields (Slack `bot_token`/`user_token`, GitHub `token`, Wiki `token`/`api_key`, Jira `api_token`, Linear `api_key`, Google Drive `service_account_json`) in place. Idempotent — rows already carrying the `{"__nx__": "v1", "c": "..."}` marker are skipped. Fails loudly if `ENCRYPTION_KEY` (or `ENCRYPTION_KEYS` for `MultiFernet` rotation) is unset — a silent plaintext migration would give operators false confidence. `downgrade()` decrypts (requires the same key).
+
+### Migration 011 — per-user rate-limit + token-budget overrides
+
+Migration `011_user_rate_limit_overrides` adds two nullable integer columns to `users`: `rate_limit_override` and `token_budget_override`. NULL means "fall back to the role tier in `config.rate_limits`"; a positive int replaces the tier for that row. Set from the admin PATCH `/api/users/{id}` endpoint — Pydantic's `model_fields_set` distinguishes "not sent" (leave stored) from "sent as null" (clear).
+
+### Migration 012 — durable token usage table
+
+Migration `012_token_usage` adds `token_usage` — one row per LLM call, with `provider`, `model`, `user_id` (FK to users, `ON DELETE SET NULL` so history survives user deletion), token totals by kind (`input`, `output`, `cache_read`, `cache_write`), and derived `cost_usd` as `Numeric(12,6)`. Indexed on `occurred_at`, `user_id`, `provider`. Written by a fire-and-forget task from the query handler using a `contextvars`-based per-request accumulator (`app/usage.py`). Backs the instance-wide daily $ ceiling check + `GET /api/analytics/cost` dashboard. Purged by the hourly retention loop per `cost_caps.usage_retention_days` (default 90).
 
 ### Creating New Migrations
 

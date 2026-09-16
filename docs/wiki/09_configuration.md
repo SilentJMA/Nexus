@@ -120,7 +120,11 @@ The configuration is validated via Pydantic models in `backend/app/config.py`:
 | `AuthConfig` | `oidc_provider`, `oidc_client_id`, `oidc_client_secret`, `oidc_issuer`, `oidc_audience`, `oidc_jwks_url`, `default_role`, `allow_api_keys`, `require_project_scope`, `invite_expiry_days`, `invite_allowed_domains` | `auth.oidc.*` is flattened into these fields; unresolved `${VAR}` values become empty. `invite_*` control the invitation link TTL and email-domain allow-list, edited under Settings → Authentication → Invitations |
 | `SearchConfig` | `rrf_k`, `retriever_weights`, `rerank_enabled`, `rerank_top_n`, `rerank_timeout_s`, `max_results_per_source`, `context_expansion_chunks`, `context_expansion_top_n`, `synthesis_max_chars_per_item`, `synthesis_max_total_chars`, `age_decay`, `answer_cache` | Pipeline tuning + context shaping |
 | `AnswerCacheConfig` | `enabled`, `project_ids`, `similarity_threshold`, `ttl_seconds`, `max_entries_per_scope` | Opt-in per-project semantic answer cache (default off) |
-| `DatabaseConfig` | `url`, `pool_size`, `max_overflow` | Database connection |
+| `RateLimitsConfig` | `enabled`, `admin`, `member`, `viewer` (each a `RateLimitTier` — `requests_per_hour` + `daily_token_budget`), `anon_requests_per_minute` | Per-role rate-limit tiers; per-user overrides live on the `users` row (`rate_limit_override` / `token_budget_override`). Anonymous IP bucket applied to `/setup/*` and `/invitations/{lookup,accept}` |
+| `CostCapsConfig` | `enabled`, `daily_usd_ceiling`, `warn_at_fraction`, `usage_retention_days` | Instance-wide daily $ ceiling for LLM spend. Hard 429 at 100%, warn header at 80%. Backing table `token_usage` (migration 012), purged after `usage_retention_days` |
+| `SyncConfig` | `max_concurrent_scheduled`, `max_concurrent_manual` | Two-semaphore concurrency for the sync scheduler so scheduled polls can't starve user-triggered "Sync now" clicks |
+| `GraphConfig` | `enabled`, `min_chunk_chars`, `max_chunks_per_sync`, `extraction_batch_size`, `community_min_size` | Optional graph-augmented retrieval — LLM entity/relation extraction during sync (migration 009) |
+| `DatabaseConfig` | `url`, `pool_size`, `max_overflow`, `pool_pre_ping` | Database connection |
 | `ServerConfig` | `host`, `port`, `log_level`, `cors_origins` | Server binding |
 
 Sources: [config.py:1-84](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/config.py#L1-L84), [config.example.yaml:1-62](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/config.example.yaml#L1-L62)
@@ -216,6 +220,29 @@ The `depends_on` + healthcheck configuration ensures services start in order:
 > embeddings, `llama3.2:3b` for distill/rerank, `qwen2.5:7b-instruct` for
 > synthesis). Pulls the three models the first time it detects Ollama on
 > `$PATH`. Nothing else needs configuring before the first query.
+>
+> **Production mode:** `./setup.sh --prod --hostname <fqdn>` — or
+> `make prod HOSTNAME=<fqdn>` — writes `config.yaml` from
+> `config.prod.example.yaml` (JSON logs, cost caps + rate-limits on),
+> refuses to boot without a cloud LLM key in `.env`, and applies
+> `docker-compose.prod.yml` — a Compose overlay that un-publishes the
+> postgres/redis/backend/frontend ports (Compose v2.24 `!reset []`) and
+> fronts everything with **Caddy** on 80/443 with auto-Let's-Encrypt.
+> Prints a "before-going-live" checklist covering the last few operator
+> decisions (cost ceiling review, OIDC issuer, `docker compose --profile
+> backup up -d`, `--profile observability up -d`, `ENCRYPTION_KEY`
+> rotation into secrets management).
+>
+> **Opt-in profiles** run alongside any of the three modes:
+>
+> - `docker compose --profile backup up -d` — nightly pg_dump with GFS
+>   retention (7 daily / 4 weekly / 6 monthly), optional `age`
+>   encryption, optional rclone push to any S3-compatible bucket.
+>   `make backup` / `make restore FROM=<file>` for on-demand.
+> - `docker compose --profile observability up -d` — Prometheus + Grafana
+>   pre-wired against the backend's `/metrics` endpoint. Grafana at
+>   `localhost:3001` (`admin`/`admin`, override via `GRAFANA_ADMIN_PASSWORD`),
+>   dashboard auto-imported with 5 baked-in alert rules.
 
 ### Named Volumes
 
