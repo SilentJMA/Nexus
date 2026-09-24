@@ -41,6 +41,7 @@ from app.repositories.projects import ProjectsRepository, ProjectWithCounts
 from app.repositories.sources import SourcesRepository, SourceWithDetails
 from app.repositories.users import UsersRepository
 from app.settings_store import SettingsResponse, SettingsStore, SettingsUpdateRequest
+from app.providers.registry import provider_readiness
 from app.api.ratelimit import check_rate_limit, check_rate_limit_anon, check_token_budget, track_token_usage, get_usage_stats
 from app.api.schemas import (
     ApiKeyCreateRequest,
@@ -626,6 +627,17 @@ async def sync_source(
     if source.sync_status == SyncStatus.running:
         raise SyncInProgressError()
 
+    # Fail fast with an actionable message instead of a sync that errors mid-way.
+    problems = provider_readiness(request.app.state.settings.providers)
+    needed = ["embed"] + (["distill"] if source.type.value == "slack" else [])
+    blocking = [problems[c] for c in needed if c in problems]
+    if blocking:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="LLM providers are not set up: " + " ".join(blocking)
+            + " Configure them in Settings → LLM Providers before syncing.",
+        )
+
     scheduler: "SyncScheduler" = request.app.state.scheduler
     import asyncio
     asyncio.create_task(scheduler._sync_source(source.id, source.type.value, trigger="manual"))
@@ -1005,6 +1017,16 @@ async def revoke_api_key(
 # ---------------------------------------------------------------------------
 # Settings
 # ---------------------------------------------------------------------------
+
+@router.get("/providers/status")
+async def providers_status(
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Whether each LLM capability is usable, so the UI can warn before syncs/queries fail."""
+    problems = provider_readiness(request.app.state.settings.providers)
+    return {"ready": not problems, "problems": problems}
+
 
 @router.get("/settings")
 async def get_settings(

@@ -76,8 +76,8 @@ anthropic:
 openai:
   api_key: ${OPENAI_API_KEY}
 
-# openrouter:
-#   api_key: ${OPENROUTER_API_KEY}
+openrouter:
+  api_key: ${OPENROUTER_API_KEY}
 
 ollama:
   base_url: http://host.docker.internal:11434   # use host.docker.internal in Docker; localhost for local dev

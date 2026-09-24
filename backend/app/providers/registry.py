@@ -23,6 +23,40 @@ _PROVIDER_CLASSES: dict[str, type] = {
 
 AVAILABLE_PROVIDERS = list(_PROVIDER_CLASSES.keys())
 
+# Hosted providers that refuse to run without an API key (unless pointed at a local URL).
+_KEY_REQUIRED = {"anthropic", "openai", "openrouter"}
+
+CAPABILITIES = ("embed", "distill", "rerank", "synthesize")
+
+
+def capability_problem(capability: str, pmc: ProviderModelConfig) -> str | None:
+    """Why this capability can't run yet, or None if it looks usable.
+
+    Mirrors the checks the providers make at call time, so the UI can warn
+    before a sync or query fails instead of after.
+    """
+    if not pmc.provider or not pmc.model:
+        return f"No provider/model set for '{capability}'."
+    if pmc.provider not in _PROVIDER_CLASSES:
+        return f"Unknown provider '{pmc.provider}' for '{capability}'."
+    if capability == "embed" and pmc.provider == "anthropic":
+        return "Anthropic has no embeddings API; choose another provider for 'embed'."
+    if pmc.provider in _KEY_REQUIRED and not pmc.api_key:
+        from app.providers.openai_provider import _is_local
+        if not (pmc.base_url and _is_local(pmc.base_url)):
+            return f"'{capability}' uses {pmc.provider} but no API key is set."
+    return None
+
+
+def provider_readiness(config: ProvidersConfig) -> dict[str, str]:
+    """Map of capability -> problem, for every capability that isn't usable. Empty = ready."""
+    problems: dict[str, str] = {}
+    for cap in CAPABILITIES:
+        problem = capability_problem(cap, getattr(config, cap))
+        if problem:
+            problems[cap] = problem
+    return problems
+
 
 class ProviderRegistry:
     """Maps capabilities (embed, distill, rerank, synthesize) to provider instances."""

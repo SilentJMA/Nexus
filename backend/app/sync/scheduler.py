@@ -255,6 +255,26 @@ class SyncScheduler:
                 connector_cls = _resolve_connector_cls(source_type, decrypted_config)
                 if connector_cls is None:
                     logger.warning("No connector for source type: %s", source_type)
+                    await self._mark_status(
+                        db, source_id, SyncStatus.error, f"No connector for source type: {source_type}"
+                    )
+                    return
+
+                from app.providers.registry import capability_problem
+
+                # Scheduled polls would otherwise fail (with a traceback) every
+                # cycle until providers are configured; record why instead.
+                needed = ["embed"] + (["distill"] if source_type == "slack" else [])
+                problems = [
+                    p for c in needed
+                    if (p := capability_problem(c, getattr(self._registry._config, c)))
+                ]
+                if problems:
+                    await self._mark_status(
+                        db, source_id, SyncStatus.error,
+                        "LLM providers are not set up: " + " ".join(problems)
+                        + " Configure them in Settings → LLM Providers.",
+                    )
                     return
 
                 if source_type == "slack":

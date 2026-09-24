@@ -7,6 +7,7 @@ import "./globals.css";
 import Sidebar from "@/components/Sidebar";
 import Header from "@/components/Header";
 import UpdateBanner from "@/components/UpdateBanner";
+import ProviderSetupBanner from "@/components/ProviderSetupBanner";
 import { I18nProvider } from "@/lib/i18n";
 
 const inter = Inter({
@@ -135,6 +136,7 @@ export default function RootLayout({
             />
             <div className="pt-[72px]">
               <UpdateBanner />
+              <ProviderSetupBanner />
             </div>
             <main className="px-4 pt-3.5 pb-8 lg:px-6">{children}</main>
           </div>

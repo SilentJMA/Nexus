@@ -255,6 +255,12 @@ const TABS: { id: string; label: string; labelKey: string; sections: Section[]; 
 export default function SettingsPage() {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState("general");
+
+  // Deep link: /settings?tab=providers (used by the provider-setup banner).
+  useEffect(() => {
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    if (tab && TABS.some((x) => x.id === tab)) setActiveTab(tab);
+  }, []);
   const [baseline, setBaseline] = useState<SettingsForm | null>(null);
   const [form, setForm] = useState<SettingsForm | null>(null);
   const [loading, setLoading] = useState(true);

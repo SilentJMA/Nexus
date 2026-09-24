@@ -1,3 +1,4 @@
+import path from "path";
 import type { NextConfig } from "next";
 
 // Mirrors backend/app/api/security.py — Next.js serves the HTML/JS bundle
@@ -51,6 +52,9 @@ const SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // Pin the workspace root to this folder; otherwise a stray lockfile higher
+  // up (e.g. in the user's home directory) is picked as the root.
+  outputFileTracingRoot: path.join(__dirname),
   async headers() {
     return [
       {

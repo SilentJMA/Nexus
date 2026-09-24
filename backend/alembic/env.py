@@ -19,8 +19,10 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
-# Allow overriding the database URL via environment variable
-db_url = os.environ.get("CK_DATABASE_URL")
+# Allow overriding the database URL via environment variable. DATABASE_URL is
+# what .env and the app use, so local `alembic upgrade head` works without a
+# separate CK_DATABASE_URL (the container entrypoint maps it the same way).
+db_url = os.environ.get("CK_DATABASE_URL") or os.environ.get("DATABASE_URL")
 if db_url:
     config.set_main_option("sqlalchemy.url", db_url)
 
