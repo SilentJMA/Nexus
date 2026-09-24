@@ -55,7 +55,7 @@ make clean           # Stop services + remove volumes
 ### Zero-to-running (non-interactive)
 
 ```bash
-cd cerebras-knowledge
+cd DieKG
 ./setup.sh --seed                         # idempotent: creates .env + config.yaml,
                                           # generates SESSION_SECRET + ENCRYPTION_KEY,
                                           # builds, starts, migrates on boot, seeds demo data
@@ -83,7 +83,7 @@ The entire setup is non-interactive by design.
 set -euo pipefail
 
 # 1. Bootstrap the stack (idempotent, non-interactive)
-cd cerebras-knowledge
+cd DieKG
 ./setup.sh --seed
 
 # 2. Wait for backend health

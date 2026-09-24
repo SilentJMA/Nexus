@@ -1,0 +1,17 @@
+{
+  "name": "nexus",
+  "private": true,
+  "description": "Cross-platform dev scripts for Nexus (no dependencies; see scripts/nexus.mjs)",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "setup": "node scripts/nexus.mjs setup",
+    "db:up": "node scripts/nexus.mjs db:up",
+    "db:down": "node scripts/nexus.mjs db:down",
+    "migrate": "node scripts/nexus.mjs migrate",
+    "dev": "node scripts/nexus.mjs dev",
+    "dev:backend": "node scripts/nexus.mjs backend",
+    "dev:frontend": "node scripts/nexus.mjs frontend"
+  }
+}

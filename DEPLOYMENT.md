@@ -21,7 +21,7 @@ copy-pasteable, non-interactive command.
 
 ```bash
 git clone https://github.com/SilentJMA/DieKG.git
-cd DieKG/cerebras-knowledge
+cd DieKG
 ./setup.sh                 # build, start, migrate, bootstrap admin
 docker compose logs backend | grep "API key"   # copy the admin API key
 open http://localhost:3000  # paste the key on the setup page
@@ -304,7 +304,7 @@ schema automatically. Take a database backup before upgrading production.
 Fully non-interactive sequence for an automation agent on a fresh clone:
 
 ```bash
-cd cerebras-knowledge
+cd DieKG
 ./setup.sh                                             # idempotent; generates secrets, builds, migrates, bootstraps admin
 curl -fsS http://localhost:8000/api/health              # -> {"status":"ok"}
 curl -fsS http://localhost:8000/api/setup/status        # -> {"has_users":true,"app_name":"Nexus"}

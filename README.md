@@ -66,7 +66,7 @@ One command from a fresh clone to a running stack — no seed data required:
 
 ```bash
 git clone https://github.com/SilentJMA/DieKG.git
-cd DieKG/cerebras-knowledge
+cd DieKG
 
 ./setup.sh               # build, start, migrate, bootstrap admin
 ```
@@ -124,7 +124,7 @@ Once you have a VPS with DNS pointing at it:
 
 ```bash
 git clone https://github.com/SilentJMA/DieKG.git
-cd DieKG/cerebras-knowledge
+cd DieKG
 
 # Set at least one cloud LLM provider key in .env before running:
 echo "ANTHROPIC_API_KEY=..." >> .env
@@ -157,7 +157,7 @@ AI coding agents (Claude Code, Cursor, Aider, etc.) can bootstrap Nexus end-to-e
 ```bash
 # 1. Clone and run setup (zero interaction required)
 git clone https://github.com/SilentJMA/DieKG.git
-cd DieKG/cerebras-knowledge
+cd DieKG
 ./setup.sh --seed
 
 # 2. Wait for health
@@ -213,7 +213,29 @@ See [AGENTS.md](AGENTS.md) for full agent instructions including codebase conven
 For production hardening (public URLs, TLS/reverse proxy, backups, upgrades), see
 **[DEPLOYMENT.md](DEPLOYMENT.md)**.
 
-### Development Mode
+### Development Mode (npm — Windows, macOS, Linux)
+
+Cross-platform scripts at the repo root; no `make` or Bash needed, and no
+extra dependencies (just Node 18+ and Python 3.11+):
+
+```bash
+npm run setup     # create .env + config.yaml, generate secrets, install backend + frontend deps
+npm run db:up     # start Postgres + Redis in Docker (skip if you run Postgres natively)
+npm run dev       # apply migrations, then run backend :8000 + frontend :3000 (Ctrl+C stops both)
+```
+
+Also: `npm run migrate`, `npm run dev:backend`, `npm run dev:frontend`, `npm run db:down`.
+
+**Running without Docker at all.** The only hard requirement is PostgreSQL 17
+with the [pgvector](https://github.com/pgvector/pgvector) extension; point
+`DATABASE_URL` in `.env` at it and skip `npm run db:up` (migrations create the
+`vector` and `pg_trgm` extensions, so the database user needs permission to
+create extensions). pgvector is packaged for Homebrew and apt
+(`postgresql-17-pgvector`); on Windows it has to be built from source (see the
+pgvector README). **Redis is optional**: without it, caches are per-process and
+rate limits are not enforced.
+
+### Development Mode (make)
 
 ```bash
 # Install dependencies
@@ -543,6 +565,9 @@ The optional graph pipeline adds three more (migration 009): `entities` (canonic
 | `make migrate` | Run Alembic migrations (local dev; containers migrate on boot) |
 | `make migrate-new name="..."` | Create a new migration |
 | `make clean` | Stop services and remove volumes |
+
+On Windows (no `make`), use the npm equivalents: `npm run setup`, `npm run db:up`,
+`npm run migrate`, `npm run dev` — see [Development Mode (npm)](#development-mode-npm--windows-macos-linux).
 
 For production deployment, see **[DEPLOYMENT.md](DEPLOYMENT.md)**.
 
