@@ -64,6 +64,13 @@ All four declare healthchecks; `frontend` waits for `backend` to be healthy, and
 user-uploaded files persist in named volumes (`postgres_data`, `redis_data`,
 `backend_uploads`).
 
+> **Upgrade note — Redis is now actually used.** The backend reads `REDIS_URL`
+> (compose sets `redis://redis:6379/0`). Older builds ignored it, dialed
+> `localhost:6379` inside the container, and silently fell back to in-process
+> mode: per-worker caches, and **no rate limits or token budgets**. After
+> upgrading, the `rate_limits` tiers and `cost_caps` in `config.yaml` are
+> enforced, so review them before rolling out.
+
 ---
 
 ## Quick start (single host)

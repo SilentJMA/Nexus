@@ -151,7 +151,13 @@ Notifications are derived on the fly from source sync state (failed, stale, comp
 GET  /api/settings                   # general, llm_providers, search, auth, notifications (secrets redacted as ****)
 PUT  /api/settings                   # any of app | server | providers | search | auth (admin, written to config.yaml + hot reload) | notifications (per user)
 POST /api/settings/test-provider     # {capability, provider, model, api_key?, base_url?} → {ok, latency_ms, detail | error}
+GET  /api/providers/status           # {ready: bool, problems: {capability: reason}} — any authenticated user
 ```
+
+`/api/providers/status` reports every capability (embed, distill, rerank,
+synthesize) that can't run yet, for example
+`{"ready": false, "problems": {"embed": "'embed' uses openai but no API key is set."}}`.
+The frontend uses it for the provider-setup banner and the onboarding wizard.
 
 The `search` section covers the full pipeline tuning: `rrf_k`, rerank settings, retriever weights,
 age decay, context shaping (`context_expansion_top_n`, `synthesis_max_chars_per_item`,
@@ -162,9 +168,15 @@ before writing it to `config.yaml`.
 ### Sync
 
 ```
-POST /api/sources/{id}/sync          # start a background sync now
+POST /api/sources/{id}/sync          # start a background sync now (409 if already running or providers not set up)
 POST /api/sources/test-connection    # validate a source config before saving (per-URL strategy for web sources)
 ```
+
+A sync needs the `embed` capability (and `distill` for Slack sources). If
+either can't run, the endpoint returns **409** with an actionable `detail`, e.g.
+*LLM providers are not set up: 'embed' uses openai but no API key is set.
+Configure them in Settings → LLM Providers before syncing.* Scheduled syncs
+record the same message on the source instead of failing with a traceback.
 
 ### List Sources
 

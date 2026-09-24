@@ -44,9 +44,12 @@ DieKG's frontend is built with Next.js 15 using the App Router. All pages are cl
 The root layout (`layout.tsx`) wraps all pages with:
 - `Sidebar` component (left navigation, collapsible)
 - `Header` component (top bar with search, project selector, user menu)
+- `UpdateBanner` (admins, new release available) and `ProviderSetupBanner` (until every LLM capability is usable) above the page content
 - Main content area with responsive padding
 
-Dark mode is toggled via a class on `<html>` and persisted to `localStorage` with the key `diekg-dark-mode`.
+Dark mode is toggled via a class on `<html>` and persisted to `localStorage` with the key `nexus-dark-mode`.
+
+`/settings?tab=<id>` (e.g. `?tab=providers`) opens a specific Settings tab; the provider banner and the onboarding wizard link there.
 
 Sources: [layout.tsx](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/frontend/src/app/layout.tsx), [page.tsx](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/frontend/src/app/page.tsx)
 <!-- END:AUTOGEN diekg_08_frontend_pages -->
@@ -127,6 +130,9 @@ classDiagram
 | **SourcesTable** | `sources: Source[]` | Metronic-style data table with sortable column headers, search input, status filter dropdown, checkbox selection, and 3-dot action menus (Sync/Edit/Delete). Pill status badges with colored dots |
 | **SearchBar** | `onSearch`, `loading`, `variant` | Query input. `variant="chat"` renders bottom-anchored chat-style input for the Knowledge Base page |
 | **CitationPanel** | `citations`, `collapsible` | Expandable list of source citations. Each shows source name, type, and a preview snippet. Inline in chat messages and in the side panel |
+| **OnboardingWizard** | `onComplete` | Shown on the dashboard when there are no projects or sources. Steps: project → source (type + connection details: repos/token, Slack bot token/channels, or URLs; linked to the new project) → first sync. "Skip this step" on the source step, "Use the full form" jumps to `/sources/add`. The sync step fetches `/api/providers/status` and disables "Start sync" with a warning while `embed` (or `distill` for Slack) can't run |
+| **ProviderSetupBanner** | — | Non-dismissible warning in the layout listing the unconfigured capabilities, with a "Configure providers" link to `/settings?tab=providers`. Re-checks on every navigation, so it disappears right after saving |
+| **UpdateBanner** | — | Dismissible admin banner when a newer GitHub release exists |
 | **ProjectSelector** | `projects`, `activeProject` | Dropdown in the header to switch the active project context. Filters all data views |
 
 Sources: [Sidebar.tsx](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/frontend/src/components/Sidebar.tsx), [Header.tsx](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/frontend/src/components/Header.tsx)
@@ -209,8 +215,13 @@ Dark mode is class-based (`.dark` on `<html>`), toggled via the Sidebar's dark m
 
 | Key | Purpose |
 |-----|---------|
-| `diekg-sidebar-collapsed` | Sidebar collapse state (boolean) |
-| `diekg-dark-mode` | Dark mode preference (boolean) |
+| `nexus-sidebar-collapsed` | Sidebar collapse state (boolean) |
+| `nexus-dark-mode` | Dark mode preference (boolean) |
+| `nexus-locale` | UI language |
+| `nexus-api-key` | API key used for requests (set by the setup page) |
+| `nexus-onboarding-complete` | Onboarding wizard finished or skipped |
+| `nexus-update-dismissed` | Release version whose update banner was dismissed |
+| `nexus-project` / `nexus-query-projects` | Active project / Knowledge Base project scope |
 
 Sources: [globals.css](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/frontend/src/app/globals.css)
 <!-- END:AUTOGEN diekg_08_frontend_styling -->

@@ -22,10 +22,10 @@ The following files were used as context for generating this wiki page:
 
 | Tool | Version | Purpose |
 |------|---------|---------|
-| Docker + Docker Compose | Latest | Run PostgreSQL, Redis, and production builds |
-| Node.js | 18+ | Frontend development |
-| Python | 3.12+ | Backend development |
-| Make | Any | Task runner |
+| Node.js | 18+ | Frontend development and the cross-platform `npm run …` scripts |
+| Python | 3.12 recommended (3.11+) | Backend development |
+| Docker + Docker Compose | Latest | Container stack; for local dev only Postgres + Redis (optional with a native PostgreSQL 17 + pgvector) |
+| Make | Any | Optional — the `npm run …` scripts cover the same workflow on every OS |
 
 ### Container Quick Start (one command)
 
@@ -36,7 +36,7 @@ and the top-level `DEPLOYMENT.md` for details.
 
 ```bash
 git clone https://github.com/SilentJMA/DieKG.git
-cd DieKG/cerebras-knowledge
+cd DieKG
 
 ./setup.sh --seed        # create config, generate secrets, build, start, migrate, seed
 open http://localhost:3000
@@ -46,12 +46,51 @@ Database migrations run automatically each time the backend container boots
 (`backend/entrypoint.sh` runs `alembic upgrade head` before uvicorn), so there is
 no separate migrate step for the containerised stack.
 
-### Quick Start (local hot-reload dev)
+### Quick Start (npm — Windows, macOS, Linux)
+
+The repo root has a dependency-free Node runner (`scripts/nexus.mjs`, wired
+into `package.json`). It needs no `make` and no Bash, so it is the easiest
+path on Windows:
+
+```bash
+git clone https://github.com/SilentJMA/DieKG.git
+cd DieKG
+
+npm run setup     # .env + config.yaml from the templates, secrets, backend/.venv + pip install, frontend npm install
+npm run db:up     # Postgres + Redis in Docker (skip when using a native Postgres)
+npm run dev       # alembic upgrade head, then backend :8000 + frontend :3000
+```
+
+`npm run setup` never overwrites an existing `.env` or `config.yaml`; it only
+fills in `SESSION_SECRET` / `ENCRYPTION_KEY` when they are missing, and
+replaces the placeholder `POSTGRES_PASSWORD` only on a freshly created `.env`.
+It bootstraps pip into venvs created by `uv`.
+
+`npm run dev` applies migrations first and prints a targeted hint when that
+fails (Postgres unreachable, wrong password / another Postgres on the port,
+pgvector missing). On Ctrl+C, or when either service exits, it stops both
+services' whole process trees (`taskkill /T` on Windows, process groups
+elsewhere), so no orphaned uvicorn workers keep serving old code.
+
+### Running without Docker
+
+Only PostgreSQL 17 with the [pgvector](https://github.com/pgvector/pgvector)
+extension is required. Point `DATABASE_URL` in `.env` at it and skip
+`npm run db:up`. Migrations create both extensions they need (`vector` in
+001, `pg_trgm` in 009), so the database user must be allowed to create
+extensions. pgvector is packaged for Homebrew and apt
+(`postgresql-17-pgvector`); on Windows it must be built from source.
+
+Redis is optional. Without it the query caches are per-process and rate
+limits / token budgets are not enforced. When it is available, set
+`REDIS_URL` (defaults to `redis://localhost:6379/0`).
+
+### Quick Start (make — macOS / Linux)
 
 ```bash
 # Clone the repository
 git clone https://github.com/SilentJMA/DieKG.git
-cd DieKG/cerebras-knowledge
+cd DieKG
 
 # Copy configuration templates
 cp .env.example .env
@@ -84,6 +123,16 @@ make setup
 
 This copies `.env.example` to `.env`, `config.example.yaml` to `config.yaml`, and installs dependencies for both frontend and backend.
 
+`make migrate` loads `.env` before running Alembic, and `alembic/env.py` reads
+`CK_DATABASE_URL` or, failing that, `DATABASE_URL` (the same variable the app
+uses), so migrations target the database in `.env` without extra setup.
+
+After first login the dashboard shows the **onboarding wizard** (project →
+source with its connection details → first sync; every step can be skipped).
+Until every LLM capability is usable, a banner links to **Settings → LLM
+Providers** and syncs are refused with an explanation. See
+[[LLM Provider System|05_providers.md]].
+
 Sources: [Makefile:1-46](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/Makefile#L1-L46)
 <!-- END:AUTOGEN diekg_10_development_local-setup -->
 
@@ -109,6 +158,27 @@ Sources: [Makefile:1-46](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc
 | `make clean` | Stop services and remove volumes | [Makefile:43-46](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/Makefile#L43-L46) |
 
 Sources: [Makefile:1-46](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/Makefile#L1-L46)
+
+### npm scripts (cross-platform)
+
+| Command | Description |
+|---------|-------------|
+| `npm run setup` | Create `.env` + `config.yaml`, generate secrets, create `backend/.venv`, install backend + frontend deps |
+| `npm run db:up` / `npm run db:down` | Start / stop Postgres + Redis via Docker Compose |
+| `npm run migrate` | `alembic upgrade head` against `DATABASE_URL` from `.env` |
+| `npm run dev` | Migrate, then backend (:8000) + frontend (:3000) with prefixed logs |
+| `npm run dev:backend` / `npm run dev:frontend` | Migrate, then start only one service |
+
+### Troubleshooting local installs
+
+| Symptom | Cause and fix |
+|---------|---------------|
+| Banner "LLM providers aren't set up yet" / *No API key configured for openai embed provider* | A capability still points at a hosted provider without a key. Configure every capability in Settings → LLM Providers; `GET /api/providers/status` lists what's missing |
+| Vector dimension error after switching the embed model | `providers.embedding_dim` must match the model (1536 `text-embedding-3-small`, 768 `nomic-embed-text`). Change it in Settings, which resizes the columns and clears embeddings |
+| *password authentication failed* for `ck_user` | Another Postgres answers on the port (on Windows `localhost` may resolve to `::1`). Set `POSTGRES_PORT` to a free port and use `127.0.0.1:<port>` in `DATABASE_URL` |
+| UI says *Cannot reach the backend* while `/api/health` is OK | The request failed server-side (check the backend log for a 500) or `NEXT_PUBLIC_API_URL` doesn't match the backend origin |
+| Old code still answers after a restart (Windows) | A previous backend is still listening on :8000; `npm run dev` / `./dev.sh` now stop their whole process trees |
+| *cached statement plan is invalid* | The schema changed under a running backend (e.g. an embedding-dim resize); restart the backend |
 <!-- END:AUTOGEN diekg_10_development_commands -->
 
 ---

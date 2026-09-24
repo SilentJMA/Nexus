@@ -55,6 +55,9 @@ DieKG provides six core capabilities that differentiate it from conventional kno
 | Backups | `docker compose --profile backup up -d` runs pg_dump on a cron, optional `age` encryption + optional S3-compatible push via rclone, GFS retention (7/4/6). `make backup` / `make restore FROM=<file>` for on-demand |
 | Observability | `docker compose --profile observability up` spins up Prometheus + Grafana pre-wired against `/metrics`. 9 `nexus_`-prefixed metrics, pre-provisioned dashboard, 5 baked-in alerts (query p95, LLM 429 rate, DB pool, community rebuild). JSON logs via `LOG_FORMAT=json` |
 | Load-Test Harness | k6 script under `backend/tests/load/` with a 300-VU ramp + hold + burst scenario, workload drawn from the golden QA dataset. `make load-test` |
+| Guided First Run | Onboarding wizard: project → source with real connection details (repos + token, Slack token + channels, or URLs), linked to the project → first sync. Every step is skippable; the full add-source form is one click away |
+| Provider Readiness | `GET /api/providers/status` reports which capabilities (embed, distill, rerank, synthesize) can't run yet. An in-app banner links to Settings → LLM Providers, the wizard disables its sync button, and `POST /api/sources/{id}/sync` returns 409 with the reason instead of failing mid-sync |
+| Cross-platform Dev Scripts | `npm run setup / db:up / migrate / dev` (dependency-free `scripts/nexus.mjs`) replace `make` + `dev.sh` on Windows, macOS and Linux; `dev` migrates first and stops both process trees on exit |
 | Three Interfaces | Web UI, CLI, and MCP server for integration with Claude Code, Cursor, or any MCP-compatible client ([README.md:12](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/README.md#L12)) |
 | Project Scoping | Organize sources into projects with role-based access (admin/member/viewer) and per-project API keys ([README.md:13](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/README.md#L13)) |
 | SSE Streaming | Real-time query pipeline streams search results and synthesized answers token by token ([README.md:14](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/README.md#L14)) |
@@ -124,10 +127,10 @@ Sources: [README.md:30-37](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388
 
 The following tools are required to run DieKG ([README.md:41-46](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/README.md#L41-L46)):
 
-- Docker and Docker Compose
-- Node.js 18+ (for frontend development)
-- Python 3.12+ (for backend development)
-- At least one LLM provider API key (Anthropic or OpenAI)
+- Docker and Docker Compose (container stack; for local dev only Postgres, and a native PostgreSQL 17 + pgvector works too)
+- Node.js 18+ (frontend and the cross-platform `npm run …` scripts)
+- Python 3.12 recommended (3.11+) for backend development
+- An LLM: a hosted key (Anthropic, OpenAI, OpenRouter) or a local server (Ollama, LM Studio)
 
 ### Quick Start
 
@@ -161,7 +164,15 @@ The `make setup` command automates the initial configuration by copying template
 
 ### Development Mode
 
-For active development with hot reload, run the backend and frontend outside of Docker ([README.md:74-86](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/README.md#L74-L86)):
+For active development with hot reload, run the backend and frontend outside of Docker. On any OS (including Windows, which has no `make`):
+
+```bash
+npm run setup   # configs, secrets, backend venv + deps, frontend deps
+npm run db:up   # Postgres + Redis in Docker (or use a native Postgres + pgvector)
+npm run dev     # migrate, then backend :8000 + frontend :3000
+```
+
+Or with `make` ([README.md:74-86](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/README.md#L74-L86)):
 
 ```bash
 # Install dependencies
