@@ -10,6 +10,11 @@ import httpx
 from app.net import RetryingTransport
 
 
+def _is_local(base_url: str) -> bool:
+    """Local OpenAI-compatible servers (LM Studio, vLLM, ...) don't need an API key."""
+    return any(h in base_url for h in ("localhost", "127.0.0.1", "host.docker.internal"))
+
+
 class OpenAIProvider:
     """LLM provider backed by the OpenAI API (or any compatible endpoint)."""
 
@@ -36,7 +41,7 @@ class OpenAIProvider:
 
     async def embed(self, texts: list[str], **kwargs: Any) -> list[list[float]]:
         """Generate embeddings via the OpenAI embeddings endpoint."""
-        if not self.api_key and "localhost" not in self.base_url and "host.docker.internal" not in self.base_url:
+        if not self.api_key and not _is_local(self.base_url):
             raise RuntimeError(
                 f"No API key configured for {self.provider_name} embed provider. "
                 "Set the key in Settings → LLM Providers."
@@ -56,7 +61,7 @@ class OpenAIProvider:
 
     async def complete(self, messages: list[dict[str, Any]], **kwargs: Any) -> AsyncIterator[str]:
         """Stream a chat completion from the OpenAI API."""
-        if not self.api_key and "localhost" not in self.base_url and "host.docker.internal" not in self.base_url:
+        if not self.api_key and not _is_local(self.base_url):
             raise RuntimeError(
                 f"No API key configured for {self.provider_name}. "
                 "Set the key in Settings → LLM Providers."

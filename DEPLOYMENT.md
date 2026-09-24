@@ -21,7 +21,7 @@ copy-pasteable, non-interactive command.
 
 ```bash
 git clone https://github.com/SilentJMA/DieKG.git
-cd DieKG/cerebras-knowledge
+cd DieKG
 ./setup.sh                 # build, start, migrate, bootstrap admin
 docker compose logs backend | grep "API key"   # copy the admin API key
 open http://localhost:3000  # paste the key on the setup page
@@ -63,6 +63,13 @@ All four declare healthchecks; `frontend` waits for `backend` to be healthy, and
 `backend` waits for `postgres` and `redis`. Postgres data, Redis data, and
 user-uploaded files persist in named volumes (`postgres_data`, `redis_data`,
 `backend_uploads`).
+
+> **Upgrade note — Redis is now actually used.** The backend reads `REDIS_URL`
+> (compose sets `redis://redis:6379/0`). Older builds ignored it, dialed
+> `localhost:6379` inside the container, and silently fell back to in-process
+> mode: per-worker caches, and **no rate limits or token budgets**. After
+> upgrading, the `rate_limits` tiers and `cost_caps` in `config.yaml` are
+> enforced, so review them before rolling out.
 
 ---
 
@@ -304,7 +311,7 @@ schema automatically. Take a database backup before upgrading production.
 Fully non-interactive sequence for an automation agent on a fresh clone:
 
 ```bash
-cd cerebras-knowledge
+cd DieKG
 ./setup.sh                                             # idempotent; generates secrets, builds, migrates, bootstraps admin
 curl -fsS http://localhost:8000/api/health              # -> {"status":"ok"}
 curl -fsS http://localhost:8000/api/setup/status        # -> {"has_users":true,"app_name":"Nexus"}

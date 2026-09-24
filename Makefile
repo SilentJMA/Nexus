@@ -46,7 +46,7 @@ db-shell:
 # Migrations run automatically when the backend container boots (see
 # backend/entrypoint.sh). This target is for local, non-Docker development.
 migrate:
-	cd backend && PYTHONPATH=$$(pwd) alembic upgrade head
+	set -a; [ -f .env ] && . ./.env; set +a; cd backend && PYTHONPATH=$$(pwd) alembic upgrade head
 
 migrate-new:
 	cd backend && PYTHONPATH=$$(pwd) alembic revision --autogenerate -m "$(name)"

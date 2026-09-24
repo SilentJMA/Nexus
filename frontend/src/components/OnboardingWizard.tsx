@@ -1,8 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { createProject, createSource, syncSource } from "@/lib/api";
+import {
+  addSourceToProject,
+  createProject,
+  createSource,
+  fetchProviderStatus,
+  syncSource,
+  type ProviderStatus,
+  type SourceConfig,
+} from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 
 type Step = "welcome" | "project" | "source" | "sync" | "done";
@@ -17,8 +25,45 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
   const [sourceType, setSourceType] = useState<"code" | "slack" | "wiki" | "custom">("code");
   const [sourceName, setSourceName] = useState("");
   const [createdSourceId, setCreatedSourceId] = useState("");
+  // Connection details, one set per source type (the full form at /sources/add has more options).
+  const [repos, setRepos] = useState("");
+  const [token, setToken] = useState("");
+  const [channels, setChannels] = useState("");
+  const [urls, setUrls] = useState("");
+  const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  // Syncing needs an embed model (and distill for Slack); check before offering the sync.
+  useEffect(() => {
+    if (step === "sync") fetchProviderStatus().then(setProviderStatus);
+  }, [step]);
+
+  const syncBlockers = providerStatus
+    ? ["embed", ...(sourceType === "slack" ? ["distill"] : [])]
+        .map((c) => providerStatus.problems[c])
+        .filter(Boolean)
+    : [];
+
+  const splitList = (v: string) => v.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
+
+  function buildConfig(): SourceConfig {
+    if (sourceType === "code") {
+      const config: SourceConfig = { repos: splitList(repos) };
+      if (token.trim()) config.token = token.trim();
+      return config;
+    }
+    if (sourceType === "slack") return { bot_token: token.trim(), channels: splitList(channels) };
+    if (sourceType === "wiki") return { urls: splitList(urls) };
+    return { provider: "url", urls: splitList(urls) };
+  }
+
+  function sourceIsValid() {
+    if (!sourceName.trim()) return false;
+    if (sourceType === "code") return splitList(repos).length > 0;
+    if (sourceType === "slack") return token.trim() !== "" && splitList(channels).length > 0;
+    return splitList(urls).length > 0;
+  }
 
   async function handleCreateProject() {
     if (!projectName.trim()) return;
@@ -36,12 +81,19 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
   }
 
   async function handleCreateSource() {
-    if (!sourceName.trim()) return;
+    if (!sourceIsValid()) return;
     setSaving(true);
     setError("");
     try {
-      const source = await createSource({ name: sourceName, type: sourceType, config: {} });
+      const source = await createSource({ name: sourceName.trim(), type: sourceType, config: buildConfig() });
       setCreatedSourceId(source.id);
+      if (createdProjectId) {
+        try {
+          await addSourceToProject(createdProjectId, source.id);
+        } catch {
+          /* best-effort: the source still exists and can be linked from Projects */
+        }
+      }
       setStep("sync");
     } catch (e: any) {
       setError(e.message || t("srcs.err.create"));
@@ -57,8 +109,8 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
       await syncSource(createdSourceId);
       setStep("done");
     } catch (e: any) {
+      // Stay on this step so the reason (e.g. providers not set up) is visible.
       setError(e.message || t("onb.errSync"));
-      setStep("done");
     } finally {
       setSaving(false);
     }
@@ -76,6 +128,11 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
       localStorage.setItem("nexus-onboarding-complete", "true");
     } catch {}
     onComplete();
+  }
+
+  function leaveTo(path: string) {
+    handleFinish();
+    router.push(path);
   }
 
   return (
@@ -179,18 +236,63 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
                 className="form-input w-full"
               />
             </div>
+
+            {sourceType === "code" && (
+              <>
+                <Field label={t("srcs.gh.repo")} hint={t("srcs.gh.repoHint")}>
+                  <input type="text" value={repos} onChange={(e) => setRepos(e.target.value)} placeholder={t("srcs.gh.repoPlaceholder")} className="form-input w-full" />
+                </Field>
+                <Field label={t("srcs.gh.token")} note={t("srcs.gh.tokenOptional")}>
+                  <input type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" className="form-input w-full" />
+                </Field>
+              </>
+            )}
+            {sourceType === "slack" && (
+              <>
+                <Field label={t("srcs.sl.botToken")}>
+                  <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="xoxb-..." autoComplete="off" className="form-input w-full" />
+                </Field>
+                <Field label={t("srcs.sl.channels")} note={t("srcs.sl.commaSep")} hint={t("srcs.sl.channelHint")}>
+                  <input type="text" value={channels} onChange={(e) => setChannels(e.target.value)} placeholder="C0123456789" className="form-input w-full" />
+                </Field>
+              </>
+            )}
+            {(sourceType === "wiki" || sourceType === "custom") && (
+              <Field label={t(sourceType === "wiki" ? "srcs.wiki.urls" : "srcs.custom.urls")} note={t("srcs.onePerLine")}>
+                <textarea
+                  value={urls}
+                  onChange={(e) => setUrls(e.target.value)}
+                  rows={3}
+                  placeholder={"https://docs.example.com/guide\nhttps://example.com/faq"}
+                  className="form-input w-full font-mono text-2sm"
+                />
+              </Field>
+            )}
+
+            <p className="text-2xs text-muted-foreground">
+              {t("onb.moreOptions")}{" "}
+              <button onClick={() => leaveTo("/sources/add")} className="font-medium text-primary hover:underline">
+                {t("onb.openFullForm")}
+              </button>
+            </p>
+
             {error && <p className="text-2sm text-destructive">{error}</p>}
-            <div className="flex justify-between pt-2">
+            <div className="flex items-center justify-between pt-2">
               <button onClick={() => setStep("project")} className="text-2sm font-medium text-muted-foreground hover:text-foreground">
                 {t("common.back")}
               </button>
-              <button
-                onClick={handleCreateSource}
-                disabled={!sourceName.trim() || saving}
-                className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-              >
-                {saving ? t("onb.creating") : t("onb.nextSync")}
-              </button>
+              <div className="flex items-center gap-3">
+                <button onClick={() => setStep("done")} className="text-2sm font-medium text-muted-foreground hover:text-foreground">
+                  {t("onb.skipStep")}
+                </button>
+                <button
+                  onClick={handleCreateSource}
+                  disabled={!sourceIsValid() || saving}
+                  className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                >
+                  {saving ? t("onb.creating") : t("onb.nextSync")}
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -210,6 +312,21 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
                 <span className="font-medium">{t("onb.typeColon")}</span> {t("onb.label." + sourceType)}
               </p>
             </div>
+            {syncBlockers.length > 0 && (
+              <div className="space-y-2 rounded-lg border border-warning/40 bg-warning/10 p-4">
+                <p className="text-2sm font-medium text-foreground">{t("onb.providersTitle")}</p>
+                <p className="text-2xs text-muted-foreground">{t("onb.providersBody")}</p>
+                <ul className="list-disc ps-5 text-2xs text-muted-foreground">
+                  {syncBlockers.map((p) => <li key={p}>{p}</li>)}
+                </ul>
+                <button
+                  onClick={() => leaveTo("/settings?tab=providers")}
+                  className="rounded-lg bg-primary px-3 py-1.5 text-2xs font-medium text-primary-foreground hover:bg-primary/90"
+                >
+                  {t("prov.configure")}
+                </button>
+              </div>
+            )}
             {error && <p className="text-2sm text-destructive">{error}</p>}
             <div className="flex justify-between pt-2">
               <button onClick={() => { setStep("done"); handleFinish(); }} className="text-2sm font-medium text-muted-foreground hover:text-foreground">
@@ -217,7 +334,7 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
               </button>
               <button
                 onClick={handleSync}
-                disabled={saving}
+                disabled={saving || !providerStatus || syncBlockers.length > 0}
                 className="rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               >
                 {saving ? t("onb.startingSync") : t("onb.startSync")}
@@ -243,6 +360,19 @@ export default function OnboardingWizard({ onComplete }: { onComplete: () => voi
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+function Field({ label, note, hint, children }: { label: string; note?: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label className="mb-1 block text-2sm font-medium text-card-foreground">
+        {label}
+        {note && <span className="ms-1 text-2xs font-normal text-muted-foreground">{note}</span>}
+      </label>
+      {children}
+      {hint && <p className="mt-1 text-2xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }

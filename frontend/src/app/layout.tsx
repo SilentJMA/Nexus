@@ -7,6 +7,7 @@ import "./globals.css";
 import Sidebar from "@/components/Sidebar";
 import Header from "@/components/Header";
 import UpdateBanner from "@/components/UpdateBanner";
+import ProviderSetupBanner from "@/components/ProviderSetupBanner";
 import { I18nProvider } from "@/lib/i18n";
 
 const inter = Inter({
@@ -88,7 +89,10 @@ export default function RootLayout({
   if (isPublicPath) {
     return (
       <html lang="en" className={inter.variable} suppressHydrationWarning>
-        <body className="min-h-screen bg-background font-sans text-foreground antialiased">
+        <body
+          className="min-h-screen bg-background font-sans text-foreground antialiased"
+          suppressHydrationWarning
+        >
           <I18nProvider>{children}</I18nProvider>
         </body>
       </html>
@@ -98,14 +102,20 @@ export default function RootLayout({
   if (!authChecked) {
     return (
       <html lang="en" className={inter.variable} suppressHydrationWarning>
-        <body className="min-h-screen bg-background font-sans text-foreground antialiased" />
+        <body
+          className="min-h-screen bg-background font-sans text-foreground antialiased"
+          suppressHydrationWarning
+        />
       </html>
     );
   }
 
   return (
     <html lang="en" className={inter.variable} suppressHydrationWarning>
-      <body className="min-h-screen bg-background font-sans text-foreground antialiased">
+      <body
+        className="min-h-screen bg-background font-sans text-foreground antialiased"
+        suppressHydrationWarning
+      >
         <I18nProvider>
           <Sidebar
             collapsed={sidebarCollapsed}
@@ -126,6 +136,7 @@ export default function RootLayout({
             />
             <div className="pt-[72px]">
               <UpdateBanner />
+              <ProviderSetupBanner />
             </div>
             <main className="px-4 pt-3.5 pb-8 lg:px-6">{children}</main>
           </div>

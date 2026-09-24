@@ -177,8 +177,13 @@ Each table shares this schema:
 The initial migration creates three indexes per embedding table ([001_initial_schema.py:116-139](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/alembic/versions/001_initial_schema.py#L116-L139)):
 
 1. **HNSW index** on `embedding` column using cosine distance (`vector_cosine_ops`) with `m=16, ef_construction=64` for approximate nearest neighbor search
-2. **GIN index** on `content` using `gin_trgm_ops` for trigram-based fuzzy text matching
-3. **GIN index** on `to_tsvector('english', content)` for PostgreSQL full-text search
+2. **GIN index** on the `metadata` JSONB column
+
+> **Note:** no migration creates a full-text (`tsvector`) or trigram index on
+> the embedding tables. The `fulltext` / `slack_fts` retrievers compute
+> `to_tsvector('english', content)` per row at query time, so their cost grows
+> linearly with the corpus. The only trigram index is `ix_entities_name_trgm`
+> (migration 009).
 
 ### Unified VIEW
 
@@ -202,7 +207,19 @@ make migrate
 
 # Or directly via Alembic
 cd backend && alembic upgrade head
+
+# Cross-platform (Windows included); reads DATABASE_URL from .env
+npm run migrate
 ```
+
+`alembic/env.py` uses `CK_DATABASE_URL` when set and otherwise `DATABASE_URL`
+(the app's own variable), so local runs need no extra export. Containers run
+`alembic upgrade head` on every boot (`backend/entrypoint.sh`).
+
+Migrations create the extensions they depend on (`vector` in 001, `pg_trgm` in
+009), so a native PostgreSQL 17 + pgvector works without
+`docker/postgres/init.sql`; the database user needs permission to create
+extensions.
 
 ### Initial Migration (001)
 
@@ -212,7 +229,7 @@ The initial migration ([001_initial_schema.py:12-169](https://github.com/SilentJ
 2. Core tables: `users`, `projects`, `project_members`, `project_sources`, `data_sources`, `api_keys`, `audit_log`, `term_stats`
    (later migrations add `conversations`, `conversation_messages`, and `invitations`)
 3. Four embedding tables via `_create_embedding_table()` helper
-4. HNSW, trigram GIN, and tsvector GIN indexes on each embedding table
+4. HNSW (vector) and metadata-JSONB GIN indexes on each embedding table
 5. The `embeddings_unified` VIEW
 
 ### Migration 006 — invitations
@@ -230,6 +247,8 @@ Migration `008_content_hash_dedup` adds a `content_hash` column and a unique `(s
 ### Migration 009 — graph-augmented retrieval
 
 Migration `009_graph_retrieval` adds three tables that back the optional post-graph-rag pipeline:
+
+It first runs `CREATE EXTENSION IF NOT EXISTS pg_trgm` (the trigram index on `entities.name` needs it; previously only the Docker init script enabled it, so migrations failed on a native Postgres).
 
 - **`entities`** — canonical named entities extracted from documents. Columns include `name`, `entity_type`, `description`, `attributes` (JSONB), `mention_count`, `first_seen_at`, `last_seen_at`, and a `name_embedding` `vector(<dim>)` column. HNSW cosine index on `name_embedding`, GIN on `attributes`, trigram GIN on `name`, unique on `(source_id, name, entity_type)`.
 - **`relations`** — subject-predicate-object edges. `subject_id` / `object_id` FK into `entities` (cascade); `predicate` is a short snake_case verb; `fact` carries the natural-language statement; `fact_embedding` is HNSW-indexed. **Bi-temporal**: `valid_from` and `valid_to` bracket the fact's validity, and `superseded_by` (self-FK on `relations`) points at the newer row when the same subject/predicate/object recurs with a different fact — old rows are kept as history, not deleted.

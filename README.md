@@ -6,8 +6,8 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across up to seven pa
 
 ## Key Features
 
-- **Hybrid Search** — Combines vector similarity (pgvector HNSW), full-text search (GIN/tsvector), IDF scoring, and configurable age decay into a single ranked result set via RRF fusion (K=60)
-- **Pluggable LLM Providers** — Four capabilities (embed, distill, rerank, synthesize) independently routable to Anthropic, OpenAI, or local models (Ollama/vLLM) through YAML configuration
+- **Hybrid Search** — Combines vector similarity (pgvector HNSW), Postgres full-text search (`tsvector`, computed at query time), IDF scoring, and configurable age decay into a single ranked result set via RRF fusion (K=60)
+- **Pluggable LLM Providers** — Four capabilities (embed, distill, rerank, synthesize) independently routable to Anthropic, OpenAI, OpenRouter, or local models (Ollama, LM Studio, any OpenAI-compatible server such as vLLM) through YAML configuration or Settings → LLM Providers. A readiness check (`GET /api/providers/status`) drives an in-app banner until every capability is usable, and syncs are refused with an actionable message instead of failing mid-way
 - **Multi-Source Ingestion** — Built-in connectors for Slack (Socket Mode), GitHub, Confluence, Notion, Google Drive (service-account auth, folder traversal with Docs/Sheets/Slides export), Jira Cloud (REST v3, issues + comments), Linear (GraphQL, issues + comments), and arbitrary URLs, plus a unified web ingestion pipeline that auto-routes to the best extraction engine (trafilatura for static HTML/feeds/sitemaps, crawl4ai for JS-heavy pages/PDFs/deep crawls)
 - **Graph-Augmented Retrieval** — Optional post-graph-rag pipeline: LLM extracts entities and relations from every synced chunk into Postgres tables, with bi-temporal relations (`valid_from` / `valid_to` / `superseded_by`) so newer facts supersede older ones without deleting history. A `_graph_search` retriever seeds top-K entities by name-embedding similarity, expands 1-2 hops through live relations, and joins evidence back through `embeddings_unified`. Community detection (NetworkX greedy modularity) with LLM summaries seeds broad questions. Feature-flagged via `graph.enabled`; A/B measurable with `python -m eval.runner --compare-graph`
 - **Conversational Chat** — Persisted conversation history with history-aware follow-ups, rename/delete, Markdown answers with clickable numbered citations, and search across one, several, or all projects at once
@@ -20,12 +20,13 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across up to seven pa
 - **Secret Vault** — Source credentials (Slack/Jira/GDrive/Linear/GitHub/Wiki tokens and JSON blobs) are Fernet-encrypted at rest in the `data_sources.config` JSONB via `app/secrets/vault.py`. `MultiFernet` rotation via `ENCRYPTION_KEYS`. UI receives `"***"` for every configured secret — never plaintext or ciphertext. Migration 010 seals existing rows idempotently
 - **Web-tier Hardening** — `SecurityHeadersMiddleware` stamps CSP, X-Frame-Options DENY, Permissions-Policy, Referrer-Policy on every response; HSTS gated on `X-Forwarded-Proto: https` so `./dev.sh` over plain HTTP doesn't lock browsers into HTTPS. `SessionMiddleware` wired to `SESSION_SECRET` for OIDC callback state. Frontend `next.config.ts` mirrors the header set for the Next.js bundle
 - **Update Notifications** — Admins see a dismissible banner when a new version is available on GitHub, with a link to the release page. Polls the GitHub Releases API with a 1-hour cache
-- **Self-service Settings** — Every config section (instance, providers, search, auth, server) editable in the UI and hot-reloaded, with live provider connection tests and an equivalent-YAML preview. The Search tab tunes the full pipeline including context shaping and the answer cache (threshold, TTL, per-project opt-in)
+- **Self-service Settings** — Every config section (instance, providers, search, auth, server) editable in the UI and hot-reloaded (the sync scheduler and query path pick up provider changes without a restart), with live provider connection tests and an equivalent-YAML preview. The Search tab tunes the full pipeline including context shaping and the answer cache (threshold, TTL, per-project opt-in)
 - **Operations Built In** — Derived notifications (sync failures, stale sources) with per-user preferences, analytics from the query log, retention purge, and a watchdog that resets syncs stuck in `running`
 - **Multilingual UI (i18n)** — The entire web interface ships in **English, French, Spanish, German, and Arabic**, chosen per user in Settings → Language (or the header switcher) and persisted in the browser. Arabic switches the whole app to right-to-left. A lightweight client-side dictionary with English fallback means untranslated strings degrade gracefully rather than break
 - **Three Interfaces** — Web UI, CLI, and MCP server for integration with Claude Code, Cursor, or any MCP-compatible client
 - **Project Scoping** — Organize sources into projects with role-based access (admin/member/viewer) and per-project API keys
 - **User & Invitation Management** — Admin **Members & roles** page with full user CRUD (last-admin protection) plus an email invitation flow — multi-recipient invites with per-role assignment, copy/resend/revoke on pending invites, a configurable link-expiry window and email-domain allow-list, and a public accept page (`/invite/<token>`) that provisions the account
+- **Guided First Run** — The onboarding wizard creates a project, connects a first source with its real connection details (repos + token, Slack token + channels, or URLs) and links it to the project; every step can be skipped, and the sync step warns when LLM providers aren't configured yet
 - **SSE Streaming** — Real-time query pipeline streams search results and synthesized answers token by token
 
 ## Architecture
@@ -33,7 +34,7 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across up to seven pa
 ```
 ┌─────────────┐     ┌─────────────┐     ┌──────────────────────────────┐
 │   Next.js    │────▶│   FastAPI    │────▶│  Postgres + pgvector (pg17)  │
-│   Frontend   │     │   Backend    │     │  + GIN full-text indexes     │
+│   Frontend   │     │   Backend    │     │  + full-text search (FTS)    │
 └─────────────┘     └──────┬──────┘     └──────────────────────────────┘
                            │
                     ┌──────┴──────┐
@@ -55,10 +56,10 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across up to seven pa
 
 ### Prerequisites
 
-- Docker and Docker Compose
-- Node.js 18+ (for frontend development)
-- Python 3.12+ (for backend development)
-- At least one LLM provider API key (Anthropic or OpenAI)
+- Docker and Docker Compose (for the container stack; for local development only Postgres needs it, and a native PostgreSQL 17 + pgvector works too)
+- Node.js 18+ (frontend, and the cross-platform `npm run …` dev scripts)
+- Python 3.12 recommended (3.11+) for backend development
+- An LLM: a hosted provider key (Anthropic, OpenAI or OpenRouter) **or** a local server (Ollama, LM Studio) — no key needed for local models
 
 ### Quick Start
 
@@ -66,7 +67,7 @@ One command from a fresh clone to a running stack — no seed data required:
 
 ```bash
 git clone https://github.com/SilentJMA/DieKG.git
-cd DieKG/cerebras-knowledge
+cd DieKG
 
 ./setup.sh               # build, start, migrate, bootstrap admin
 ```
@@ -124,7 +125,7 @@ Once you have a VPS with DNS pointing at it:
 
 ```bash
 git clone https://github.com/SilentJMA/DieKG.git
-cd DieKG/cerebras-knowledge
+cd DieKG
 
 # Set at least one cloud LLM provider key in .env before running:
 echo "ANTHROPIC_API_KEY=..." >> .env
@@ -157,7 +158,7 @@ AI coding agents (Claude Code, Cursor, Aider, etc.) can bootstrap Nexus end-to-e
 ```bash
 # 1. Clone and run setup (zero interaction required)
 git clone https://github.com/SilentJMA/DieKG.git
-cd DieKG/cerebras-knowledge
+cd DieKG
 ./setup.sh --seed
 
 # 2. Wait for health
@@ -213,7 +214,29 @@ See [AGENTS.md](AGENTS.md) for full agent instructions including codebase conven
 For production hardening (public URLs, TLS/reverse proxy, backups, upgrades), see
 **[DEPLOYMENT.md](DEPLOYMENT.md)**.
 
-### Development Mode
+### Development Mode (npm — Windows, macOS, Linux)
+
+Cross-platform scripts at the repo root; no `make` or Bash needed, and no
+extra dependencies (just Node 18+ and Python 3.11+):
+
+```bash
+npm run setup     # create .env + config.yaml, generate secrets, install backend + frontend deps
+npm run db:up     # start Postgres + Redis in Docker (skip if you run Postgres natively)
+npm run dev       # apply migrations, then run backend :8000 + frontend :3000 (Ctrl+C stops both)
+```
+
+Also: `npm run migrate`, `npm run dev:backend`, `npm run dev:frontend`, `npm run db:down`.
+
+**Running without Docker at all.** The only hard requirement is PostgreSQL 17
+with the [pgvector](https://github.com/pgvector/pgvector) extension; point
+`DATABASE_URL` in `.env` at it and skip `npm run db:up` (migrations create the
+`vector` and `pg_trgm` extensions, so the database user needs permission to
+create extensions). pgvector is packaged for Homebrew and apt
+(`postgresql-17-pgvector`); on Windows it has to be built from source (see the
+pgvector README). **Redis is optional**: without it, caches are per-process and
+rate limits are not enforced.
+
+### Development Mode (make)
 
 ```bash
 # Install dependencies
@@ -369,6 +392,10 @@ All LLM provider HTTP clients use connection pooling (200 max connections, 50 ke
 |----------|-------------|
 | `ANTHROPIC_API_KEY` | Anthropic API key for Claude models |
 | `OPENAI_API_KEY` | OpenAI API key for embeddings/reranking |
+| `OPENROUTER_API_KEY` | OpenRouter API key |
+| `DATABASE_URL` | Postgres connection string used by the app **and** migrations (`CK_DATABASE_URL` still overrides it for Alembic) |
+| `REDIS_URL` | Redis connection string (default `redis://localhost:6379/0`; docker-compose sets `redis://redis:6379/0`). Redis is optional: without it caches are per-process and rate limits are off |
+| `POSTGRES_PORT` | Host port for the Docker Postgres (change it if another Postgres already uses 5432) |
 | `OIDC_CLIENT_ID` | OAuth client ID for SSO |
 | `OIDC_CLIENT_SECRET` | OAuth client secret |
 | `SESSION_SECRET` | Session signing secret (auto-generated by `setup.sh`) |
@@ -377,6 +404,19 @@ All LLM provider HTTP clients use connection pooling (200 max connections, 50 ke
 | `SLACK_BOT_TOKEN` | Slack bot token |
 | `UVICORN_WORKERS` | Number of backend workers (default: 4) |
 | `UVICORN_LIMIT_CONCURRENCY` | Max concurrent connections per worker (default: 500) |
+
+A key left as an unresolved `${VAR}` in `config.yaml` (the variable isn't set) counts as **not configured**, not as a literal key.
+
+## Troubleshooting Local Installs
+
+| Symptom | Cause and fix |
+|---------|---------------|
+| Banner "LLM providers aren't set up yet", or *No API key configured for openai embed provider* | A capability still points at a hosted provider without a key. Set every capability in **Settings → LLM Providers** (local LM Studio / Ollama need no key). `GET /api/providers/status` lists what's missing |
+| Sync fails with a vector dimension error after switching embed model | `providers.embedding_dim` must match the model (e.g. 1536 for `text-embedding-3-small`, 768 for `nomic-embed-text`). Change it in **Settings → LLM Providers**, which resizes the columns (and clears existing embeddings) |
+| *password authentication failed* for `ck_user` | Another Postgres is answering on the same port (common on Windows, where `localhost` may resolve to `::1`). Set `POSTGRES_PORT` to a free port and use `127.0.0.1:<port>` in `DATABASE_URL` |
+| UI says *Cannot reach the backend* while `/api/health` is OK | The backend is up but the request failed: check the backend log for a 500, and make sure `NEXT_PUBLIC_API_URL` matches the backend origin (it's also added to the frontend CSP `connect-src`) |
+| Old behaviour persists after a restart (Windows) | A previous backend is still listening on :8000. `npm run dev` and `./dev.sh` stop their whole process trees; check with `netstat -ano \| findstr :8000` |
+| `npm run setup` says *No module named pip* | The venv was created by `uv`; setup bootstraps pip automatically on re-run |
 
 ## MCP Server
 
@@ -543,6 +583,9 @@ The optional graph pipeline adds three more (migration 009): `entities` (canonic
 | `make migrate` | Run Alembic migrations (local dev; containers migrate on boot) |
 | `make migrate-new name="..."` | Create a new migration |
 | `make clean` | Stop services and remove volumes |
+
+On Windows (no `make`), use the npm equivalents: `npm run setup`, `npm run db:up`,
+`npm run migrate`, `npm run dev` — see [Development Mode (npm)](#development-mode-npm--windows-macos-linux).
 
 For production deployment, see **[DEPLOYMENT.md](DEPLOYMENT.md)**.
 

@@ -394,6 +394,17 @@ export async function fetchSettings(): Promise<AppSettings | null> {
   return request<AppSettings | null>("/api/settings", { fallback: null });
 }
 
+export interface ProviderStatus {
+  ready: boolean;
+  /** capability (embed/distill/rerank/synthesize) -> why it can't run yet */
+  problems: Record<string, string>;
+}
+
+/** Null when the backend can't be reached, so callers don't warn about providers on a network error. */
+export async function fetchProviderStatus(): Promise<ProviderStatus | null> {
+  return request<ProviderStatus | null>("/api/providers/status", { fallback: null });
+}
+
 // ---------------------------------------------------------------------------
 // Uploads
 // ---------------------------------------------------------------------------

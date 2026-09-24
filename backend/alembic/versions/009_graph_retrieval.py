@@ -70,6 +70,9 @@ def upgrade() -> None:
         "USING hnsw (name_embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)"
     )
     op.execute("CREATE INDEX ix_entities_attributes_gin ON entities USING gin (attributes)")
+    # docker/postgres/init.sql enables pg_trgm, but a native Postgres install
+    # (no Docker) only gets what the migrations create.
+    op.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
     op.execute("CREATE INDEX ix_entities_name_trgm ON entities USING gin (name gin_trgm_ops)")
     op.create_index("ix_entities_source_id", "entities", ["source_id"])
     op.create_index("ix_entities_entity_type", "entities", ["entity_type"])

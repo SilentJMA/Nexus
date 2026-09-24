@@ -30,6 +30,13 @@ def _substitute_env_vars(value: Any) -> Any:
     return value
 
 
+def _unset_if_placeholder(value: Any) -> Any:
+    """An unresolved ``${VAR}`` (env var not set) means "not configured", not a literal value."""
+    if isinstance(value, str) and value.startswith("${"):
+        return ""
+    return value
+
+
 class ProviderModelConfig(BaseModel):
     model_config = {"extra": "ignore"}
 
@@ -235,6 +242,9 @@ class Settings(BaseSettings):
     rate_limits: RateLimitsConfig = Field(default_factory=RateLimitsConfig)
     cost_caps: CostCapsConfig = Field(default_factory=CostCapsConfig)
     sync: SyncConfig = Field(default_factory=SyncConfig)
+    # REDIS_URL is what docker-compose sets; without it every container would
+    # dial its own localhost and silently fall back to in-process caching.
+    redis_url: str = Field(default_factory=lambda: os.environ.get("REDIS_URL", "redis://localhost:6379/0"))
 
     model_config = {"env_prefix": "CK_"}
 
@@ -252,10 +262,10 @@ def load_settings() -> Settings:
         raw = _substitute_env_vars(raw)
 
     provider_creds: dict[str, dict[str, str]] = {}
-    for name in ("anthropic", "openai", "ollama"):
+    for name in ("anthropic", "openai", "openrouter", "ollama", "lmstudio"):
         section = raw.pop(name, None)
         if isinstance(section, dict):
-            provider_creds[name] = section
+            provider_creds[name] = {k: _unset_if_placeholder(v) for k, v in section.items()}
 
     raw.pop("encryption", None)
 
@@ -276,6 +286,8 @@ def load_settings() -> Settings:
     if isinstance(providers, dict):
         for cap_cfg in providers.values():
             if isinstance(cap_cfg, dict):
+                for key in ("api_key", "base_url"):
+                    cap_cfg[key] = _unset_if_placeholder(cap_cfg.get(key, ""))
                 prov_name = cap_cfg.get("provider", "")
                 creds = provider_creds.get(prov_name, {})
                 if creds.get("api_key") and not cap_cfg.get("api_key"):

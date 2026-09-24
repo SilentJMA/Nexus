@@ -82,6 +82,10 @@ Key behaviors:
 - **Instance caching**: Providers are cached by `{provider}:{model}:{base_url}` key, so identical configurations share a single HTTP client
 - **Capability lookup**: `registry.get_provider("embed")` returns the provider instance assigned to the `embed` capability
 - **Lazy instantiation**: Provider instances are created on first use, not at registration time
+- **Readiness check**: `provider_readiness(config)` / `capability_problem(capability, pmc)` return, per capability, why it can't run yet: no provider/model, unknown provider, Anthropic used for `embed`, or a hosted provider (`anthropic`, `openai`, `openrouter`) without an API key. OpenAI-compatible URLs on `localhost`, `127.0.0.1` or `host.docker.internal` need no key. It backs `GET /api/providers/status`, the 409 on `POST /api/sources/{id}/sync` (which needs `embed`, plus `distill` for Slack), the same check in scheduled syncs, and the in-app provider banner
+- **Hot reload**: saving providers in Settings builds a new registry and repoints the sync scheduler and the query orchestrator at it, so provider changes apply without a restart
+
+**Credentials** come from the capability's own `api_key` / `base_url`, falling back to the provider-level sections in `config.yaml` (`anthropic`, `openai`, `openrouter`, `ollama`, `lmstudio`). An unresolved `${VAR}` placeholder (the variable isn't set) is treated as empty, not as a literal key.
 
 Sources: [base.py:8-32](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/base.py#L8-L32), [registry.py:21-64](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/registry.py#L21-L64)
 <!-- END:AUTOGEN diekg_05_providers_architecture -->
@@ -97,9 +101,9 @@ Uses the Anthropic Messages API for text generation ([anthropic.py:30-62](https:
 
 | Method | Implementation | Status |
 |--------|---------------|--------|
-| `embed()` | Returns zero vectors (1536 dims) | Stub — Anthropic has no embedding API |
+| `embed()` | Raises `NotImplementedError` | Anthropic has no embedding API; route `embed` elsewhere (the readiness check reports this) |
 | `complete()` | Streaming Messages API via `httpx` | Implemented |
-| `rerank()` | Returns original index order | Stub |
+| `rerank()` | LLM scores each document 0-10 (`app/providers/rerank.py`) | Implemented |
 
 Streaming uses `httpx.AsyncClient.stream()` with SSE parsing. The `content_block_delta` events yield individual text tokens ([anthropic.py:45-60](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/anthropic.py#L45-L60)).
 
@@ -111,7 +115,7 @@ Provides both embeddings and chat completions ([openai_provider.py:1-85](https:/
 |--------|---------------|--------|
 | `embed()` | OpenAI Embeddings API (`text-embedding-3-small`) | Implemented |
 | `complete()` | Streaming Chat Completions API | Implemented |
-| `rerank()` | Returns original index order | Stub |
+| `rerank()` | LLM scores each document 0-10 (`app/providers/rerank.py`) | Implemented |
 
 The embed method batches texts and returns vectors matching the configured dimension ([openai_provider.py:28-44](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/openai_provider.py#L28-L44)).
 
@@ -123,9 +127,22 @@ Targets locally-hosted models via the Ollama HTTP API ([ollama.py:1-69](https://
 |--------|---------------|--------|
 | `embed()` | `/api/embeddings` endpoint | Implemented |
 | `complete()` | Streaming `/api/chat` endpoint | Implemented |
-| `rerank()` | Returns original index order | Stub |
+| `rerank()` | LLM scores each document 0-10 (`app/providers/rerank.py`) | Implemented |
 
 Ollama's `base_url` defaults to `http://localhost:11434`, configurable via `config.yaml` ([ollama.py:12-16](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/providers/ollama.py#L12-L16)).
+
+### OpenRouter and LM Studio
+
+Both subclass `OpenAIProvider` (same embeddings / chat-completions / rerank code):
+
+| Provider | Default `base_url` | Key |
+|----------|--------------------|-----|
+| `openrouter` | `https://openrouter.ai/api/v1` | Required (`OPENROUTER_API_KEY` via the `openrouter:` section) |
+| `lmstudio` | `http://localhost:1234/v1` | Not needed (sends a placeholder); `supports_stream_usage = False` because older builds reject unknown request fields |
+
+When the backend runs in Docker, point local servers at `host.docker.internal`
+instead of `localhost`. Set `providers.embedding_dim` to the embed model's
+output size (e.g. 768 for `nomic-embed-text`).
 
 ### Prompt caching & token accounting
 

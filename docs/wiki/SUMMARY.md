@@ -17,6 +17,12 @@ Manually updated: 2026-09-16 — production-readiness map ([wayfinder #118](http
   - **Observability** — Prometheus `/metrics` (9 `nexus_`-prefixed metrics), Grafana dashboard with 5 baked-in alerts, JSON logs via `LOG_FORMAT=json`. `docker compose --profile observability up`.
   - **Backups** — `docker/backup/` container: pg_dump + `age` encryption + rclone S3 push + GFS retention (7/4/6). `docker compose --profile backup up -d`, `make backup`, `make restore FROM=<file>`.
   - **Load-test harness** — k6 script under `backend/tests/load/` (300 VUs ramp + hold + burst). `make load-test`.
+Manually updated: 2026-09-24 — first-run and local-install fixes ([PR on `fix/local-dev-setup`](https://github.com/SilentJMA/DieKG/tree/fix/local-dev-setup)):
+  - **Cross-platform dev scripts** — root `package.json` + dependency-free `scripts/nexus.mjs`: `npm run setup / db:up / migrate / dev` for Windows, macOS and Linux, plus how to run with a native PostgreSQL 17 + pgvector (Redis optional). See `10_development.md`.
+  - **Provider readiness** — `GET /api/providers/status`, 409 from `POST /api/sources/{id}/sync` when `embed`/`distill` can't run, `ProviderSetupBanner`, `/settings?tab=providers` deep link; provider changes now reach the sync scheduler and query orchestrator without a restart. See `05_providers.md`, `07_api.md`.
+  - **Onboarding wizard** — the source step collects real connection details, links the source to the new project, and can be skipped. See `08_frontend.md`.
+  - **Install fixes** — `REDIS_URL` is honoured (containers previously ran without Redis), Alembic falls back to `DATABASE_URL`, migration 009 creates `pg_trgm`, unresolved `${VAR}` keys count as unset, `OPENROUTER_API_KEY` is read, `dev.sh` stops its process trees on Windows. See `03_database.md`, `09_configuration.md`.
+  - **Corrections** — embedding-table indexes (no full-text/trigram GIN index exists; FTS computes `to_tsvector` per row), provider method status (all providers implement LLM rerank; Anthropic `embed` raises), `nexus-` localStorage keys, compose defaults.
 Repository: DieKG
 Commit: `819c9f7`
 

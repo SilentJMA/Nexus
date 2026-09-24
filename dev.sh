@@ -26,6 +26,8 @@ FRONTEND_PORT="${FRONTEND_PORT:-3000}"
 
 if [ -x "backend/.venv/bin/uvicorn" ]; then
   UVICORN=".venv/bin/uvicorn"   # resolved from inside backend/
+elif [ -x "backend/.venv/Scripts/uvicorn.exe" ]; then
+  UVICORN=".venv/Scripts/uvicorn.exe"   # Windows venv layout
 else
   UVICORN="uvicorn"
 fi
@@ -35,16 +37,28 @@ prefix() { sed -u "s/^/[$1] /" 2>/dev/null || sed "s/^/[$1] /"; }
 # Recursively terminate a process and all of its descendants.
 kill_tree() {
   local pid=$1 child
+  # Git Bash on Windows has no pgrep, and uvicorn's reloader/workers are native
+  # Windows processes; let taskkill walk the real process tree instead.
+  if [ -r "/proc/$pid/winpid" ] && command -v taskkill >/dev/null 2>&1; then
+    taskkill //F //T //PID "$(cat "/proc/$pid/winpid")" >/dev/null 2>&1 || true
+    return
+  fi
   for child in $(pgrep -P "$pid" 2>/dev/null); do kill_tree "$child"; done
   kill -TERM "$pid" 2>/dev/null || true
 }
 
 pids=()
+# Each service writes its own PID before exec'ing. $! is not reliable here:
+# with `> >(prefix ...)` some bash builds (Git Bash) report the log-prefixer's
+# PID, so Ctrl+C would kill the prefixer and orphan the server.
+piddir="$(mktemp -d)"
 cleanup() {
   trap '' INT TERM
   echo ""
   echo "[dev] shutting down both services..."
+  for f in "$piddir"/*.pid; do [ -f "$f" ] && kill_tree "$(cat "$f")"; done
   for pid in "${pids[@]}"; do kill_tree "$pid"; done
+  rm -rf "$piddir"
   wait 2>/dev/null || true
   exit 0
 }
@@ -56,10 +70,10 @@ echo "[dev] press Ctrl+C to stop both"
 
 # Process substitution keeps $! pointing at the real service subshell,
 # so kill_tree can reach uvicorn/npm and their children.
-( cd backend && export PYTHONPATH="${PWD}:${PYTHONPATH:-}" && exec "${UVICORN}" app.main:app --reload --host 0.0.0.0 --port "${BACKEND_PORT}" ) > >(prefix "backend") 2>&1 &
+( echo "$BASHPID" > "$piddir/backend.pid"; cd backend && export PYTHONPATH="${PWD}:${PYTHONPATH:-}" && exec "${UVICORN}" app.main:app --reload --host 0.0.0.0 --port "${BACKEND_PORT}" ) > >(prefix "backend") 2>&1 &
 pids+=($!)
 
-( cd frontend && exec npm run dev -- --port "${FRONTEND_PORT}" ) > >(prefix "frontend") 2>&1 &
+( echo "$BASHPID" > "$piddir/frontend.pid"; cd frontend && exec npm run dev -- --port "${FRONTEND_PORT}" ) > >(prefix "frontend") 2>&1 &
 pids+=($!)
 
 wait
