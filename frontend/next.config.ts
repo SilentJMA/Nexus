@@ -4,12 +4,16 @@ import type { NextConfig } from "next";
 // from its own process, so those responses need the same headers as the
 // FastAPI backend. Caddy (setup.sh --prod) adds them at the edge too;
 // belt-and-braces so `./dev.sh` (no proxy) still ships them.
+// The browser calls the API directly (cross-origin in `./dev.sh`), so its
+// origin must be allowed in connect-src.
+const API_ORIGIN = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
 const CSP_POLICY = [
   "default-src 'self'",
   "img-src 'self' data: https:",
   // Next.js dev mode uses websockets for HMR; in prod builds these still
   // hit the same-origin backend proxied through the reverse proxy.
-  "connect-src 'self' ws: wss:",
+  `connect-src 'self' ${API_ORIGIN} ws: wss:`,
   // Next.js needs 'unsafe-inline' for style hydration today; nonce-based
   // CSP is deferred to a follow-up ticket.
   "style-src 'self' 'unsafe-inline'",

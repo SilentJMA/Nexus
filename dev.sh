@@ -26,6 +26,8 @@ FRONTEND_PORT="${FRONTEND_PORT:-3000}"
 
 if [ -x "backend/.venv/bin/uvicorn" ]; then
   UVICORN=".venv/bin/uvicorn"   # resolved from inside backend/
+elif [ -x "backend/.venv/Scripts/uvicorn.exe" ]; then
+  UVICORN=".venv/Scripts/uvicorn.exe"   # Windows venv layout
 else
   UVICORN="uvicorn"
 fi

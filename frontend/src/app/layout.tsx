@@ -88,7 +88,10 @@ export default function RootLayout({
   if (isPublicPath) {
     return (
       <html lang="en" className={inter.variable} suppressHydrationWarning>
-        <body className="min-h-screen bg-background font-sans text-foreground antialiased">
+        <body
+          className="min-h-screen bg-background font-sans text-foreground antialiased"
+          suppressHydrationWarning
+        >
           <I18nProvider>{children}</I18nProvider>
         </body>
       </html>
@@ -98,14 +101,20 @@ export default function RootLayout({
   if (!authChecked) {
     return (
       <html lang="en" className={inter.variable} suppressHydrationWarning>
-        <body className="min-h-screen bg-background font-sans text-foreground antialiased" />
+        <body
+          className="min-h-screen bg-background font-sans text-foreground antialiased"
+          suppressHydrationWarning
+        />
       </html>
     );
   }
 
   return (
     <html lang="en" className={inter.variable} suppressHydrationWarning>
-      <body className="min-h-screen bg-background font-sans text-foreground antialiased">
+      <body
+        className="min-h-screen bg-background font-sans text-foreground antialiased"
+        suppressHydrationWarning
+      >
         <I18nProvider>
           <Sidebar
             collapsed={sidebarCollapsed}

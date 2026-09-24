@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from pathlib import Path
 
@@ -1082,6 +1082,11 @@ async def update_settings(
         new_registry = ProviderRegistry(new_settings.providers)
         old_registry = request.app.state.provider_registry
         request.app.state.provider_registry = new_registry
+        # Long-lived components captured the startup registry; repoint them so
+        # provider changes apply without a restart.
+        request.app.state.scheduler._registry = new_registry
+        request.app.state.query_orchestrator._registry = new_registry
+        request.app.state.query_orchestrator._settings = new_settings
         session_factory = request.app.state.session_factory
         request.app.state.search_pipeline_factory = lambda db: __import__(
             "app.search.pipeline", fromlist=["SearchPipeline"]
