@@ -23,6 +23,14 @@ Manually updated: 2026-09-24 — first-run and local-install fixes ([PR on `fix/
   - **Onboarding wizard** — the source step collects real connection details, links the source to the new project, and can be skipped. See `08_frontend.md`.
   - **Install fixes** — `REDIS_URL` is honoured (containers previously ran without Redis), Alembic falls back to `DATABASE_URL`, migration 009 creates `pg_trgm`, unresolved `${VAR}` keys count as unset, `OPENROUTER_API_KEY` is read, `dev.sh` stops its process trees on Windows. See `03_database.md`, `09_configuration.md`.
   - **Corrections** — embedding-table indexes (no full-text/trigram GIN index exists; FTS computes `to_tsvector` per row), provider method status (all providers implement LLM rerank; Anthropic `embed` raises), `nexus-` localStorage keys, compose defaults.
+Manually updated: 2026-09-26 — **v0.2.0-beta.1** (pre-release):
+  - **Ingestion policy** — `app/ingest_policy.py`: public-only `http(s)` by default, per-hop redirect checks through `GuardedTransport`, link-local always blocked, `ingestion.allowed_internal_hosts` / `ingestion.local_path_roots`. Wiki, Jira, the web pipeline, custom `paths` and test-connection go through it. See `06_connectors.md`, `09_configuration.md`.
+  - **Permissions** — viewers read-only on every write endpoint (incl. uploads); project edits need project membership (`ProjectAccessDeniedError`, 403) with `can_edit` on `GET /api/projects`; provider test endpoints admin-only; re-pointing a wiki/Jira `base_url` requires re-entering the credential; wiki `api_token` joins the vault's secret fields. See `07_api.md`.
+  - **Frontend** — `useCurrentUser()` hides write controls from viewers and from projects the user can't edit.
+  - **Chunking** — `chunk_markdown` (heading paths, whole tables/fences). See `04_search-pipeline.md`, `06_connectors.md`.
+  - **Full-text search** — migration 013 stores `content_tsv` with a GIN index per embedding table. See `03_database.md`.
+  - **Chat / MCP** — turn-based history budget (`search.synthesis_max_history_chars`); MCP `search` honours `top_k`; `mcp` pinned `>=1.2,<1.13`.
+  - **Docs fixes** — health endpoint is `/api/health`; MCP launch is `python -m app.mcp`; how to run the backend tests (`10_development.md`).
 Repository: DieKG
 Commit: `819c9f7`
 

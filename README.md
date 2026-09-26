@@ -4,9 +4,21 @@
 
 Nexus implements hybrid search with Reciprocal Rank Fusion across up to seven parallel retrieval strategies (vector, full-text, code, Slack full-text, Slack thread summary, wiki vector, and an optional entity/relation graph retriever), pluggable LLM providers, and real-time source ingestion from Slack, code repos, wikis, Google Drive, Jira, and Linear.
 
+## What's New in 0.2.0-beta.1
+
+A pre-release: try it on a staging copy first. Upgrade notes are in
+[Upgrading to 0.2.0-beta.1](#upgrading-to-020-beta1).
+
+- **Sources can only reach the public internet by default.** Internal hosts (an intranet Confluence, a self-hosted Jira) must be listed in `ingestion.allowed_internal_hosts`; cloud-metadata addresses are always refused; redirects are re-checked hop by hop. Local-file ingestion for custom sources is off unless `ingestion.local_path_roots` names folders — see [Ingestion Safety](#ingestion-safety-configyaml)
+- **Project edits need project membership.** Members can change only projects they belong to (creators are enrolled automatically); instance admins can change any project. The UI hides add / edit / delete / sync controls from viewers and from projects the user can't change
+- **Credential hardening.** Confluence and Notion `api_token` values are now encrypted and masked like every other source secret; re-pointing a wiki or Jira source at a new server requires re-entering its credential; provider test endpoints are admin-only
+- **Structure-aware markdown chunking.** Wiki, Drive, Linear, GitHub docs, custom URLs and uploads are chunked along headings, with the heading path (`Guide > Install > Linux`) at the top of every chunk; tables and code blocks stay whole
+- **Faster full-text search.** Migration 013 stores a GIN-indexed `tsvector` per embedding table instead of tokenising every row per query
+- **Chat follow-ups keep whole turns** within `search.synthesis_max_history_chars`, and the MCP server's `search` tool honours `top_k`
+
 ## Key Features
 
-- **Hybrid Search** — Combines vector similarity (pgvector HNSW), Postgres full-text search (`tsvector`, computed at query time), IDF scoring, and configurable age decay into a single ranked result set via RRF fusion (K=60)
+- **Hybrid Search** — Combines vector similarity (pgvector HNSW), Postgres full-text search (stored `tsvector` column, GIN-indexed per embedding table), IDF scoring, and configurable age decay into a single ranked result set via RRF fusion (K=60)
 - **Pluggable LLM Providers** — Four capabilities (embed, distill, rerank, synthesize) independently routable to Anthropic, OpenAI, OpenRouter, or local models (Ollama, LM Studio, any OpenAI-compatible server such as vLLM) through YAML configuration or Settings → LLM Providers. A readiness check (`GET /api/providers/status`) drives an in-app banner until every capability is usable, and syncs are refused with an actionable message instead of failing mid-way
 - **Multi-Source Ingestion** — Built-in connectors for Slack (Socket Mode), GitHub, Confluence, Notion, Google Drive (service-account auth, folder traversal with Docs/Sheets/Slides export), Jira Cloud (REST v3, issues + comments), Linear (GraphQL, issues + comments), and arbitrary URLs, plus a unified web ingestion pipeline that auto-routes to the best extraction engine (trafilatura for static HTML/feeds/sitemaps, crawl4ai for JS-heavy pages/PDFs/deep crawls)
 - **Graph-Augmented Retrieval** — Optional post-graph-rag pipeline: LLM extracts entities and relations from every synced chunk into Postgres tables, with bi-temporal relations (`valid_from` / `valid_to` / `superseded_by`) so newer facts supersede older ones without deleting history. A `_graph_search` retriever seeds top-K entities by name-embedding similarity, expands 1-2 hops through live relations, and joins evidence back through `embeddings_unified`. Community detection (NetworkX greedy modularity) with LLM summaries seeds broad questions. Feature-flagged via `graph.enabled`; A/B measurable with `python -m eval.runner --compare-graph`
@@ -23,8 +35,10 @@ Nexus implements hybrid search with Reciprocal Rank Fusion across up to seven pa
 - **Self-service Settings** — Every config section (instance, providers, search, auth, server) editable in the UI and hot-reloaded (the sync scheduler and query path pick up provider changes without a restart), with live provider connection tests and an equivalent-YAML preview. The Search tab tunes the full pipeline including context shaping and the answer cache (threshold, TTL, per-project opt-in)
 - **Operations Built In** — Derived notifications (sync failures, stale sources) with per-user preferences, analytics from the query log, retention purge, and a watchdog that resets syncs stuck in `running`
 - **Multilingual UI (i18n)** — The entire web interface ships in **English, French, Spanish, German, and Arabic**, chosen per user in Settings → Language (or the header switcher) and persisted in the browser. Arabic switches the whole app to right-to-left. A lightweight client-side dictionary with English fallback means untranslated strings degrade gracefully rather than break
-- **Three Interfaces** — Web UI, CLI, and MCP server for integration with Claude Code, Cursor, or any MCP-compatible client
-- **Project Scoping** — Organize sources into projects with role-based access (admin/member/viewer) and per-project API keys
+- **Three Interfaces** — Web UI, REST API, and an MCP server for integration with Claude Code, Cursor, or any MCP-compatible client
+- **Project Scoping** — Organize sources into projects with role-based access (admin/member/viewer) and per-project API keys. Viewers are read-only; members change only the projects they belong to
+- **Ingestion Guardrails** — Every URL a source fetches is checked against an allow-list policy (public `http(s)` only by default, redirects re-checked, cloud metadata always blocked), and local-file ingestion is confined to configured folders
+- **Structure-Aware Chunking** — Markdown is split along its headings with the heading path prefixed to each chunk; tables and code fences stay intact, oversized tables split by rows with the header repeated
 - **User & Invitation Management** — Admin **Members & roles** page with full user CRUD (last-admin protection) plus an email invitation flow — multi-recipient invites with per-role assignment, copy/resend/revoke on pending invites, a configurable link-expiry window and email-domain allow-list, and a public accept page (`/invite/<token>`) that provisions the account
 - **Guided First Run** — The onboarding wizard creates a project, connects a first source with its real connection details (repos + token, Slack token + channels, or URLs) and links it to the project; every step can be skipped, and the sync step warns when LLM providers aren't configured yet
 - **SSE Streaming** — Real-time query pipeline streams search results and synthesized answers token by token
@@ -162,14 +176,14 @@ cd DieKG
 ./setup.sh --seed
 
 # 2. Wait for health
-until curl -fsS http://localhost:8000/health >/dev/null 2>&1; do sleep 2; done
+until curl -fsS http://localhost:8000/api/health >/dev/null 2>&1; do sleep 2; done
 
 # 3. Configure LLM providers via config.yaml
 #    Edit config.yaml to set provider routing, then restart:
 docker compose restart backend
 
 # 4. Verify the stack
-curl -s http://localhost:8000/health          # {"status":"ok"}
+curl -s http://localhost:8000/api/health      # {"status":"ok"}
 curl -s http://localhost:3000 -o /dev/null -w "%{http_code}"  # 200
 ```
 
@@ -190,24 +204,12 @@ curl -s http://localhost:3000 -o /dev/null -w "%{http_code}"  # 200
 | Provider keys | Edit `.env` | Add `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY` |
 | Provider routing | Edit `config.yaml` | Set `providers.embed`, `providers.synthesize`, etc. |
 | Apply config | `docker compose restart backend` | Hot-reloads config on restart |
-| Health check | `curl http://localhost:8000/health` | Confirms backend is ready |
+| Health check | `curl http://localhost:8000/api/health` | Confirms backend is ready |
 | Seed data | `make seed` | Loads demo sources and projects (optional) |
 | Add sources | `POST /api/sources` | Create sources via API with `DK-API-Key` header |
 | Trigger sync | `POST /api/sources/{id}/sync` | Start ingestion for a source |
 
-**For MCP integration** (use Nexus as a tool from your agent):
-
-```json
-{
-  "mcpServers": {
-    "nexus": {
-      "command": "nexus",
-      "args": ["mcp"],
-      "env": { "DK_API_KEY": "dk_..." }
-    }
-  }
-}
-```
+**For MCP integration** (use Nexus as a tool from your agent), see [MCP Server](#mcp-server).
 
 See [AGENTS.md](AGENTS.md) for full agent instructions including codebase conventions, architecture details, and the complete API reference.
 
@@ -251,6 +253,40 @@ make dev
 make backend-dev    # backend only, port 8000
 make frontend-dev   # frontend only, port 3000
 ```
+
+### Running the Tests
+
+The backend suite runs against a real Postgres with pgvector. It truncates its
+tables, so point it at a **throwaway** database, never the one holding your data:
+
+```bash
+docker run -d --name nexus-testdb -p 5433:5432 \
+  -e POSTGRES_USER=ck_user -e POSTGRES_PASSWORD=ck_password -e POSTGRES_DB=nexus \
+  pgvector/pgvector:pg17
+
+cd backend
+export TEST_DB=postgresql+asyncpg://ck_user:ck_password@localhost:5433/nexus
+.venv/bin/python -m pip install "pytest>=8.0" "pytest-asyncio>=0.24"   # Windows: .venv\Scripts\python.exe
+DATABASE_URL=$TEST_DB .venv/bin/python -m alembic upgrade head          # the suite expects a migrated schema
+TEST_DATABASE_URL=$TEST_DB .venv/bin/python -m pytest -q
+```
+
+`TEST_DATABASE_URL` defaults to `postgresql+asyncpg://ck_user:ck_password@localhost:5432/nexus`.
+The suite needs no LLM keys. `test_mcp_server.py` is skipped unless the optional
+MCP dependency is installed, and `tests/eval/` is skipped without `deepeval`.
+
+Frontend checks: `cd frontend && npx tsc --noEmit && npm run build`.
+
+### Upgrading to 0.2.0-beta.1
+
+Back up the database first. Then pull, and restart (Docker: `docker compose up -d --build`;
+npm: `npm run migrate`, then `npm run dev`). Expect:
+
+- **Migration 013** rewrites every embedding table to add the stored `tsvector` (tables grow ~50%, roughly 20–30 s per 100 MB, with search and sync blocked meanwhile). On a large corpus, use a maintenance window — see [DEPLOYMENT.md](DEPLOYMENT.md#upgrades).
+- **Syncs from internal URLs stop** until their hosts are listed in `ingestion.allowed_internal_hosts`; custom sources using `paths` need `ingestion.local_path_roots`. The sync error names the setting to change.
+- **Members lose edit rights on projects they aren't members of.** There is no API or UI yet to add someone to a project; creators and instance admins can still edit.
+- **Multi-chunk markdown documents are re-embedded on their next sync** (new chunk boundaries) — a one-time embedding cost.
+- **Confluence/Notion `api_token` values saved before the upgrade** are masked immediately but stay unencrypted in the database until each source is saved again.
 
 ## Configuration
 
@@ -303,6 +339,7 @@ search:
   context_expansion_top_n: 10      # only expand the top-N hits (one batched query)
   synthesis_max_chars_per_item: 2000  # cap each evidence item sent to the synthesizer
   synthesis_max_total_chars: 14000    # cap the whole evidence block (UI keeps full text)
+  synthesis_max_history_chars: 8000  # cap prior chat turns sent with a follow-up (newest kept)
   age_decay:
     slack_half_life_days: 90    # Slack messages lose relevance faster
     wiki_half_life_days: 365    # Wiki pages stay relevant longer
@@ -368,6 +405,29 @@ app:
 
 All of the above — plus authentication and server settings — can be edited from **Settings** in the web UI (admins only); the UI writes `config.yaml` and hot-reloads the backend. See `config.example.yaml` for the fully commented reference.
 
+### Ingestion Safety (`config.yaml`)
+
+Sources fetch only public `http(s)` URLs. Loopback, private (10/8, 172.16/12,
+192.168/16), CGNAT and IPv6 ULA addresses are refused unless allow-listed, every
+redirect hop is re-checked, and link-local addresses (169.254.0.0/16, where cloud
+metadata lives) are refused even when listed. LLM provider URLs are not affected,
+so a local LM Studio or Ollama keeps working.
+
+```yaml
+ingestion:
+  allowed_internal_hosts:
+    - wiki.corp.example      # exact host
+    - "*.corp.example"       # any subdomain
+    - 10.20.0.0/16           # a network
+  local_path_roots:          # custom sources' `paths` must resolve inside one of these;
+    - /srv/nexus/docs        # empty (the default) turns local-file ingestion off
+```
+
+Known limits: the check resolves DNS before connecting, so a hostile DNS server
+could still rebind a name between check and connect; crawl4ai's headless browser
+has only its start and final URLs checked; trafilatura fetches nested sitemaps
+itself (the page URLs it finds are still checked before download).
+
 ### Production Scaling
 
 The backend is configured for production concurrency out of the box:
@@ -417,24 +477,48 @@ A key left as an unresolved `${VAR}` in `config.yaml` (the variable isn't set) c
 | UI says *Cannot reach the backend* while `/api/health` is OK | The backend is up but the request failed: check the backend log for a 500, and make sure `NEXT_PUBLIC_API_URL` matches the backend origin (it's also added to the frontend CSP `connect-src`) |
 | Old behaviour persists after a restart (Windows) | A previous backend is still listening on :8000. `npm run dev` and `./dev.sh` stop their whole process trees; check with `netstat -ano \| findstr :8000` |
 | `npm run setup` says *No module named pip* | The venv was created by `uv`; setup bootstraps pip automatically on re-run |
+| Sync or *Test connection* fails with *resolves to internal address …* | The source points at a private or loopback host. Add it to `ingestion.allowed_internal_hosts` (see [Ingestion Safety](#ingestion-safety-configyaml)) and save any Settings section or restart |
+| Backend won't import after installing the optional extras (FastAPI / Starlette version error) | `requirements-optional.txt` was installed on its own and pip upgraded Starlette. Reinstall both files in one command: `pip install -r requirements.txt -r requirements-optional.txt` |
 
 ## MCP Server
 
-Use Nexus as a tool from Claude Code, Cursor, or any MCP client:
+Use Nexus as a tool from Claude Code, Cursor, or any MCP client. The server
+speaks MCP over stdio and runs from the backend's virtualenv (`python -m app.mcp`).
+Install the optional dependency **together with** the pinned requirements, so
+pip keeps FastAPI's Starlette pin:
+
+```bash
+cd backend
+.venv/bin/python -m pip install -r requirements.txt -r requirements-optional.txt   # Windows: .venv\Scripts\python.exe
+```
+
+(`requirements-optional.txt` also pulls crawl4ai and the OCR models; to add only
+MCP, run `pip install -r requirements.txt "mcp>=1.2,<1.13"`.) Then register it
+with your client, using absolute paths:
 
 ```json
 {
   "mcpServers": {
     "nexus": {
-      "command": "nexus",
-      "args": ["mcp"],
-      "env": { "DK_API_KEY": "dk_..." }
+      "command": "/path/to/DieKG/backend/.venv/bin/python",
+      "args": ["-m", "app.mcp"],
+      "env": {
+        "PYTHONPATH": "/path/to/DieKG/backend",
+        "DK_CONFIG_PATH": "/path/to/DieKG/config.yaml",
+        "DATABASE_URL": "postgresql+asyncpg://ck_user:<password>@localhost:5432/nexus",
+        "OPENAI_API_KEY": "<the key config.yaml's embed provider uses, if any>"
+      }
     }
   }
 }
 ```
 
-**Available tools:** `search`, `search_slack`, `search_code`, `recent_prs`, `who_knows`, `subsystem_index`
+The server reads `config.yaml` for provider routing (query embeddings) and
+connects straight to Postgres, so it bypasses API-key auth and project scoping:
+it can search **every** project. Only give it to people who could read the
+database anyway.
+
+**Available tools:** `search`, `search_slack`, `search_code`, `search_wiki`, `who_knows`, `recent_prs`, `ripgrep_code`
 
 ## Chat & History
 
@@ -538,12 +622,14 @@ The optional graph pipeline adds three more (migration 009): `entities` (canonic
 ├── backend/
 │   ├── app/
 │   │   ├── api/            # FastAPI routes + auth middleware
-│   │   ├── connectors/     # Source connectors + web ingestion pipeline
+│   │   ├── connectors/     # Source connectors, web ingestion pipeline, chunking
+│   │   ├── mcp/            # MCP server (python -m app.mcp)
 │   │   ├── models/         # SQLAlchemy models (users, projects, sources, embeddings)
 │   │   ├── repositories/   # Per-aggregate data access + domain invariants (thin handlers)
 │   │   ├── providers/      # LLM provider abstraction (Anthropic, OpenAI, Ollama)
 │   │   ├── search/         # Hybrid search pipeline (RRF fusion, reranking)
 │   │   ├── cache.py        # Query-path cache: embeddings, rerank scores, answer cache
+│   │   ├── ingest_policy.py  # Which URLs / local paths sources may reach
 │   │   └── synthesis_prompt.py  # Cacheable synthesis system prompt (stable prefix)
 │   ├── alembic/            # Database migrations
 │   ├── scripts/            # bootstrap.py (first-run admin), seed_showcase_data.py

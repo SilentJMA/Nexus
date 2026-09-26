@@ -55,7 +55,8 @@ class SecretVaultUnavailable(RuntimeError):
 SECRET_FIELDS: dict[tuple[str, str | None], frozenset[str]] = {
     ("slack", None): frozenset({"bot_token", "user_token"}),
     ("code", None): frozenset({"token"}),
-    ("wiki", None): frozenset({"token", "api_key"}),
+    # The connector reads Confluence/Notion credentials from api_token.
+    ("wiki", None): frozenset({"token", "api_key", "api_token"}),
     ("custom", "url"): frozenset(),
     ("custom", "google_drive"): frozenset({"service_account_json"}),
     ("custom", "jira"): frozenset({"api_token"}),
@@ -63,10 +64,54 @@ SECRET_FIELDS: dict[tuple[str, str | None], frozenset[str]] = {
 }
 
 
-def _fields_for(source_type: str, provider: str | None) -> frozenset[str]:
+# Fields that decide where a source's credential is sent. Only sources whose
+# server is operator-supplied appear here; the rest talk to fixed SaaS hosts.
+ENDPOINT_FIELDS: dict[tuple[str, str | None], frozenset[str]] = {
+    ("wiki", None): frozenset({"base_url"}),
+    ("custom", "jira"): frozenset({"base_url"}),
+}
+
+
+def _fields_for(
+    source_type: str,
+    provider: str | None,
+    table: dict[tuple[str, str | None], frozenset[str]] = SECRET_FIELDS,
+) -> frozenset[str]:
     if source_type == "custom":
-        return SECRET_FIELDS.get(("custom", provider or "url"), frozenset())
-    return SECRET_FIELDS.get((source_type, None), frozenset())
+        return table.get(("custom", provider or "url"), frozenset())
+    return table.get((source_type, None), frozenset())
+
+
+def _normalize_endpoint(value: Any) -> str:
+    return str(value or "").strip().rstrip("/")
+
+
+def reuses_secret_at_new_endpoint(
+    incoming: dict,
+    existing: dict,
+    source_type: str,
+    provider: str | None = None,
+) -> bool:
+    """Would this update send a *stored* secret to a *different* server?
+
+    Keeping a secret via the redaction sentinel is only safe while the endpoint
+    it authenticates against is unchanged; otherwise anyone who may edit the
+    source could repoint it at their own host and harvest the credential on the
+    next sync. Callers should demand the secret be re-entered instead.
+    """
+    provider = provider or _provider_of(source_type, incoming)
+    endpoints = _fields_for(source_type, provider, ENDPOINT_FIELDS)
+    moved = any(
+        key in incoming
+        and _normalize_endpoint(incoming[key]) != _normalize_endpoint((existing or {}).get(key))
+        for key in endpoints
+    )
+    if not moved:
+        return False
+    return any(
+        is_redacted_sentinel(incoming.get(key)) and (existing or {}).get(key) is not None
+        for key in _fields_for(source_type, provider)
+    )
 
 
 def is_encrypted_marker(value: Any) -> bool:

@@ -17,8 +17,8 @@ from uuid import UUID
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.schema import Project, ProjectMember, ProjectSource
-from app.repositories.errors import ProjectNotFoundError
+from app.models.schema import Project, ProjectMember, ProjectMemberRole, ProjectSource, User, UserRole
+from app.repositories.errors import ProjectAccessDeniedError, ProjectNotFoundError
 
 
 @dataclass(frozen=True)
@@ -74,6 +74,38 @@ class ProjectsRepository:
         if project is None:
             raise ProjectNotFoundError()
         return await self._with_counts(project)
+
+    async def editable_project_ids(self, user: User) -> set[UUID] | None:
+        """Projects ``user`` may change; ``None`` means every project (instance admins)."""
+        if user.role == UserRole.admin:
+            return None
+        if user.role == UserRole.viewer:
+            return set()
+        rows = await self._db.scalars(
+            select(ProjectMember.project_id).where(
+                ProjectMember.user_id == user.id,
+                ProjectMember.role.in_((ProjectMemberRole.admin, ProjectMemberRole.member)),
+            )
+        )
+        return set(rows)
+
+    async def ensure_editable_by(self, project_id: UUID, user: User) -> None:
+        """Raise unless ``user`` may change this project.
+
+        Instance admins may change any project; anyone else needs an admin or
+        member row in ``project_members`` (creators are enrolled on create).
+        """
+        if await self.get(project_id) is None:
+            raise ProjectNotFoundError()
+        if user.role == UserRole.admin:
+            return
+        role = await self._db.scalar(
+            select(ProjectMember.role).where(
+                ProjectMember.project_id == project_id, ProjectMember.user_id == user.id
+            )
+        )
+        if role not in (ProjectMemberRole.admin, ProjectMemberRole.member):
+            raise ProjectAccessDeniedError()
 
     # --- mutations ---------------------------------------------------------
 

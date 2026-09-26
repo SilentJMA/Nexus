@@ -9,8 +9,9 @@ from typing import Any, AsyncIterator
 from uuid import UUID
 
 from app.connectors.base import EmbeddingRow, RawDocument
-from app.connectors.chunking import chunk_text, chunks_to_rows
+from app.connectors.chunking import chunk_markdown, chunks_to_rows
 from app.connectors.web_pipeline import CrawlConfig, ingest_url
+from app.ingest_policy import BlockedDestinationError, check_local_path
 
 logger = logging.getLogger(__name__)
 MAX_FILE_SIZE = 500_000
@@ -63,8 +64,8 @@ class CustomConnector:
     async def _fetch_path(
         self, path_str: str, since: datetime | None
     ) -> AsyncIterator[RawDocument]:
-        """Fetch documents from a local file or directory."""
-        path = Path(path_str)
+        """Fetch documents from a local file or directory under ``ingestion.local_path_roots``."""
+        path = check_local_path(path_str)  # raises: a disallowed path fails the sync
         if not path.exists():
             logger.warning("Path does not exist: %s", path_str)
             return
@@ -73,6 +74,11 @@ class CustomConnector:
 
         for file in files:
             if not file.is_file():
+                continue
+            try:
+                check_local_path(file)  # a symlink inside the root may point outside it
+            except BlockedDestinationError as exc:
+                logger.warning("Skipping %s: %s", file, exc)
                 continue
             if file.stat().st_size > MAX_FILE_SIZE:
                 continue
@@ -104,7 +110,7 @@ class CustomConnector:
             )
 
     async def transform(self, doc: RawDocument) -> list[EmbeddingRow]:
-        chunks = chunk_text(doc.content)
+        chunks = chunk_markdown(doc.content)
         return chunks_to_rows(doc, chunks, self._source_id)
 
     def get_watermark(self) -> dict[str, Any]:

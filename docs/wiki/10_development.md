@@ -179,6 +179,32 @@ Sources: [Makefile:1-46](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc
 | UI says *Cannot reach the backend* while `/api/health` is OK | The request failed server-side (check the backend log for a 500) or `NEXT_PUBLIC_API_URL` doesn't match the backend origin |
 | Old code still answers after a restart (Windows) | A previous backend is still listening on :8000; `npm run dev` / `./dev.sh` now stop their whole process trees |
 | *cached statement plan is invalid* | The schema changed under a running backend (e.g. an embedding-dim resize); restart the backend |
+| Sync or *Test connection* fails with *resolves to internal address …* | The source points at a private or loopback host; list it in `ingestion.allowed_internal_hosts` (see `09_configuration.md`) |
+| FastAPI / Starlette version error after installing the optional extras | `requirements-optional.txt` installed on its own lets pip upgrade Starlette past FastAPI's pin. Install both files in one command: `pip install -r requirements.txt -r requirements-optional.txt` |
+
+### Running the tests
+
+The backend suite (`backend/tests/`, ~270 tests) runs against a real Postgres with
+pgvector and a migrated schema. It truncates `users`, `projects` and
+`data_sources` (cascading), so use a throwaway database:
+
+```bash
+docker run -d --name nexus-testdb -p 5433:5432 \
+  -e POSTGRES_USER=ck_user -e POSTGRES_PASSWORD=ck_password -e POSTGRES_DB=nexus \
+  pgvector/pgvector:pg17
+
+cd backend
+export TEST_DB=postgresql+asyncpg://ck_user:ck_password@localhost:5433/nexus
+.venv/bin/python -m pip install "pytest>=8.0" "pytest-asyncio>=0.24"   # Windows: .venv\Scripts\python.exe
+DATABASE_URL=$TEST_DB .venv/bin/python -m alembic upgrade head
+TEST_DATABASE_URL=$TEST_DB .venv/bin/python -m pytest -q
+```
+
+- `TEST_DATABASE_URL` defaults to `postgresql+asyncpg://ck_user:ck_password@localhost:5432/nexus`; `DK_CONFIG_PATH` defaults to the repo's `config.yaml` (only its `embedding_dim` matters — tests read the column dimension from the schema).
+- No LLM keys are needed: tests that reach the query pipeline stub the embedder.
+- Every async test and fixture runs on one session-scoped event loop (`pytest_collection_modifyitems` in `conftest.py`), because asyncpg connections are bound to the loop that opened them.
+- Skips: `test_mcp_server.py` without the optional `mcp` package, `tests/eval/` without `deepeval`.
+- Frontend: `cd frontend && npx tsc --noEmit && npm run build`; Playwright E2E via `npx playwright test`.
 <!-- END:AUTOGEN diekg_10_development_commands -->
 
 ---
@@ -223,7 +249,7 @@ Sources: [Makefile:1-46](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc
 
 | Component | Status | Details |
 |-----------|--------|---------|
-| Database schema | Complete | 14 tables (incl. `conversations`, `conversation_messages`), 4 enums, 4 embedding tables, unified VIEW; migrations 001–005 |
+| Database schema | Complete | 14 tables (incl. `conversations`, `conversation_messages`), 4 enums, 4 embedding tables, unified VIEW; migrations 001–013 |
 | FastAPI application | Complete | Lifespan, per-request session middleware, CORS, rate limiting, hourly retention purge |
 | Provider abstraction | Complete | Protocol + Anthropic, OpenAI, OpenRouter, Ollama, LM Studio; live connection test endpoint |
 | Search pipeline | Complete | Source-type-aware planning, cached query embedding, concurrent retrievers, RRF fusion, age decay, diversity cap, bounded LLM rerank, context expansion |
@@ -235,7 +261,9 @@ Sources: [Makefile:1-46](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc
 | Users | Complete | `/api/me` profile + JSONB preferences, derived notifications with read tracking |
 | API key auth | Complete | SHA-256 hashing, database lookup, role checking, admin-configurable policy |
 | Frontend pages | Complete | Dashboard, Knowledge Base, Sources, Projects, Analytics, Settings, Profile — all on live data |
-| MCP server | Complete | search, search_slack, search_code, search_wiki, who_knows, recent_prs, ripgrep_code |
+| MCP server | Complete | `python -m app.mcp` (stdio): search, search_slack, search_code, search_wiki, who_knows, recent_prs, ripgrep_code. Connects straight to Postgres — no API-key auth or project scoping |
+| Ingestion policy | Complete | `app/ingest_policy.py`: public-only URLs by default, per-hop redirect checks, `ingestion.allowed_internal_hosts`, local paths confined to `ingestion.local_path_roots` |
+| Project permissions | Complete | Members change only projects they belong to; `can_edit` per project drives the UI; viewer UI is read-only |
 | Dark mode / responsive | Complete | CSS variables, class-based toggle, collapsible sidebar |
 
 ### Stubbed / Planned
@@ -251,7 +279,8 @@ Sources: [Makefile:1-46](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc
 | WAL streaming for RPO<24h | Low | Backup baseline is nightly `pg_dump` (RPO ≈ 24h). WAL streaming to a hot standby is out of scope for the single-box target; documented as an appendix in `DEPLOYMENT.md` |
 | Notification delivery | Medium | Notifications are in-app only; email/Slack delivery and the weekly report are not sent |
 | CLI tool | Low | Not started — need Click/Typer CLI for terminal-based queries |
-| Test suite | Medium | Playwright E2E for the frontend exists; backend needs pytest coverage |
+| Test suite | Low | Backend pytest suite (~270 tests, real Postgres) and frontend Playwright E2E exist; no CI workflow runs them yet |
+| Project member management UI | Medium | Project roles are enforced, but there is no API or UI to add or remove project members — creators and instance admins are the only editors until one lands |
 
 Sources: [Makefile:1-46](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/Makefile#L1-L46), [package.json:1-24](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/frontend/package.json#L1-L24)
 <!-- END:AUTOGEN diekg_10_development_project-status -->

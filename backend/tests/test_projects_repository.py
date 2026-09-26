@@ -17,12 +17,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.schema import (
     DataSource,
     ProjectMember,
+    ProjectMemberRole,
     ProjectSource,
     SourceType,
     User,
     UserRole,
 )
-from app.repositories.errors import ProjectNotFoundError
+from app.repositories.errors import ProjectAccessDeniedError, ProjectNotFoundError
 from app.repositories.projects import ProjectsRepository
 
 
@@ -32,8 +33,8 @@ async def _clean(db: AsyncSession) -> None:
     await db.flush()
 
 
-async def _user(db: AsyncSession) -> User:
-    u = User(email=f"{uuid.uuid4().hex}@ex.com", name="U", role=UserRole.admin)
+async def _user(db: AsyncSession, role: UserRole = UserRole.admin) -> User:
+    u = User(email=f"{uuid.uuid4().hex}@ex.com", name="U", role=role)
     db.add(u)
     await db.flush()
     return u
@@ -179,3 +180,50 @@ async def test_set_sources_missing_project_raises(db: AsyncSession) -> None:
     await _clean(db)
     with pytest.raises(ProjectNotFoundError):
         await ProjectsRepository(db).set_sources(uuid.uuid4(), [])
+
+
+# --- edit permission -------------------------------------------------------
+
+
+async def test_instance_admin_may_edit_any_project(db: AsyncSession) -> None:
+    await _clean(db)
+    owner = await _user(db, UserRole.member)
+    admin = await _user(db)
+    repo = ProjectsRepository(db)
+    project = await repo.create(name="P", description="", created_by=owner.id)
+
+    await repo.ensure_editable_by(project.id, admin)
+    assert await repo.editable_project_ids(admin) is None
+
+
+async def test_member_may_edit_only_projects_they_belong_to(db: AsyncSession) -> None:
+    await _clean(db)
+    owner = await _user(db, UserRole.member)
+    outsider = await _user(db, UserRole.member)
+    repo = ProjectsRepository(db)
+    project = await repo.create(name="P", description="", created_by=owner.id)
+
+    await repo.ensure_editable_by(project.id, owner)  # creator is enrolled
+    with pytest.raises(ProjectAccessDeniedError):
+        await repo.ensure_editable_by(project.id, outsider)
+    assert await repo.editable_project_ids(owner) == {project.id}
+    assert await repo.editable_project_ids(outsider) == set()
+
+
+async def test_project_viewer_membership_does_not_grant_edit(db: AsyncSession) -> None:
+    await _clean(db)
+    owner = await _user(db, UserRole.member)
+    reader = await _user(db, UserRole.member)
+    repo = ProjectsRepository(db)
+    project = await repo.create(name="P", description="", created_by=owner.id)
+    db.add(ProjectMember(user_id=reader.id, project_id=project.id, role=ProjectMemberRole.viewer))
+    await db.flush()
+
+    with pytest.raises(ProjectAccessDeniedError):
+        await repo.ensure_editable_by(project.id, reader)
+
+
+async def test_edit_check_on_missing_project_is_not_found(db: AsyncSession) -> None:
+    await _clean(db)
+    with pytest.raises(ProjectNotFoundError):
+        await ProjectsRepository(db).ensure_editable_by(uuid.uuid4(), await _user(db))

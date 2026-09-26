@@ -2,7 +2,9 @@
 # They are NOT required for the app to start and run.
 
 # MCP server (for Claude Code / Cursor integration)
-mcp>=1.0.0
+# >=1.2 ships FastMCP. <1.13: newer releases need newer pydantic/starlette than
+# requirements.txt pins (and 2.x renamed FastMCP).
+mcp>=1.2,<1.13
 
 # Headless browser crawling (JS-heavy sites, deep crawls)
 crawl4ai>=0.6.0

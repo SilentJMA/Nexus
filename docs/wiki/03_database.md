@@ -165,6 +165,7 @@ Each table shares this schema:
 | `id` | UUID (PK) | Auto-generated |
 | `source_id` | UUID (FK) | Reference to `data_sources.id` |
 | `content` | Text | Raw document text |
+| `content_tsv` | tsvector | `GENERATED ALWAYS AS (to_tsvector('english', content)) STORED` — maintained by Postgres (migration 013), read by the full-text retrievers; never written by the app |
 | `embedding` | Vector(1536) | Dense embedding vector |
 | `metadata` | JSONB | Source-specific metadata (author, channel, path) |
 | `document_id` | String | External document identifier |
@@ -179,10 +180,25 @@ The initial migration creates three indexes per embedding table ([001_initial_sc
 1. **HNSW index** on `embedding` column using cosine distance (`vector_cosine_ops`) with `m=16, ef_construction=64` for approximate nearest neighbor search
 2. **GIN index** on the `metadata` JSONB column
 
-> **Note:** no migration creates a full-text (`tsvector`) or trigram index on
-> the embedding tables. The `fulltext` / `slack_fts` retrievers compute
-> `to_tsvector('english', content)` per row at query time, so their cost grows
-> linearly with the corpus. The only trigram index is `ix_entities_name_trgm`
+Migration 013 adds a third:
+
+3. **GIN full-text index** `ix_<table>_content_fts` on the stored `content_tsv` column
+
+Retriever SQL must reference `content_tsv` (never `to_tsvector('english', content)`)
+to use the index and skip per-row tokenising. Postgres pushes the predicate
+through the `embeddings_unified` VIEW into each `UNION ALL` branch, so queries
+against the view use the per-table indexes too.
+
+> **Note:** `slack_fts` and any pure `@@` predicate use the index (bitmap
+> index scan, ~100× faster at 40k rows/table). The cross-source `fulltext`
+> retriever still scans every row: its `WHERE` is `content_tsv @@ q OR similarity(content, q) > 0.1`,
+> and no index is selective for the trigram arm at that threshold (a
+> `gin_trgm_ops` pre-check passes essentially every prose chunk). The stored
+> column halves its per-row cost (no re-tokenising); making it index-driven
+> would require changing the fallback, which changes ranking. It also sets
+> `SET LOCAL parallel_setup_cost = 0` for its one statement — with `content`
+> TOASTed next to the tsvector the heap looks small and the planner otherwise
+> drops the parallel scan. The only trigram index is `ix_entities_name_trgm`
 > (migration 009).
 
 ### Unified VIEW
@@ -267,6 +283,15 @@ Migration `011_user_rate_limit_overrides` adds two nullable integer columns to `
 ### Migration 012 — durable token usage table
 
 Migration `012_token_usage` adds `token_usage` — one row per LLM call, with `provider`, `model`, `user_id` (FK to users, `ON DELETE SET NULL` so history survives user deletion), token totals by kind (`input`, `output`, `cache_read`, `cache_write`), and derived `cost_usd` as `Numeric(12,6)`. Indexed on `occurred_at`, `user_id`, `provider`. Written by a fire-and-forget task from the query handler using a `contextvars`-based per-request accumulator (`app/usage.py`). Backs the instance-wide daily $ ceiling check + `GET /api/analytics/cost` dashboard. Purged by the hourly retention loop per `cost_caps.usage_retention_days` (default 90).
+
+### Migration 013 — stored tsvector + full-text indexes on embedding content
+
+Migration `013_content_fts_indexes` adds `content_tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED` and a GIN index `ix_<table>_content_fts` on it to all four embedding tables, and recreates `embeddings_unified` with `content_tsv` appended (downgrade reverses all three). The retrievers' results are unchanged — the stored value is exactly what the old per-row expression computed.
+
+- **Lock impact:** adding a STORED generated column rewrites the table under an **ACCESS EXCLUSIVE** lock, so both searches and sync writes on that table block. Alembic runs the upgrade in one transaction, so the locks stay held on every table until the migration commits; neither the rewrite nor the index build can run `CONCURRENTLY`. Measured: 18 s rewrite for 70 MB of embedding tables. On a large corpus, run it in a maintenance window.
+- **Storage:** tables grow ~50% (the stored tsvector), plus the GIN indexes (~70% of the pre-migration table size).
+- **Ongoing cost:** Postgres computes `content_tsv` on every insert/update of `content`, plus GIN maintenance (buffered by the `fastupdate` pending list).
+- **Keeping the view in sync:** `_resize_embedding_columns` in `app/api/routes.py` rebuilds `embeddings_unified` and must keep `content_tsv` in it, or the full-text retrievers fail.
 
 ### Creating New Migrations
 

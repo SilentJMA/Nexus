@@ -10,6 +10,8 @@ export interface Project {
   description?: string;
   memberCount: number;
   sourceCount: number;
+  /** Whether the current user may rename/delete it or change its sources. */
+  canEdit: boolean;
 }
 
 export interface Citation {
@@ -214,6 +216,7 @@ function mapProject(p: any): Project {
     description: p.description,
     memberCount: p.member_count || 0,
     sourceCount: p.source_count || 0,
+    canEdit: p.can_edit ?? true,
   };
 }
 

@@ -15,9 +15,9 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import get_current_user
+from app.api.auth import get_current_user, require_role
 from app.config import load_settings
-from app.connectors.chunking import chunk_text as _chunk_text, CHUNK_SIZE, CHUNK_OVERLAP
+from app.connectors.chunking import chunk_markdown, CHUNK_SIZE, CHUNK_OVERLAP
 from app.ingest.document_parser import DocumentParser
 from app.models.schema import CustomEmbedding, DataSource, SourceType, SyncStatus, User
 
@@ -68,7 +68,7 @@ def _extract_text(file_path: Path) -> str:
 @router.post("/uploads", status_code=status.HTTP_201_CREATED)
 async def upload_file(
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role("admin", "member")),
 ) -> UploadedFileResponse:
     """Accept a multipart file upload, store on disk, chunk, embed into custom_embeddings."""
     form = await request.form()
@@ -120,7 +120,7 @@ async def upload_file(
     await db.flush()
 
     text = _extract_text(dest)
-    chunks = _chunk_text(text, CHUNK_SIZE, CHUNK_OVERLAP)
+    chunks = chunk_markdown(text, CHUNK_SIZE, CHUNK_OVERLAP)
 
     registry = request.app.state.provider_registry
     embed_provider = registry.get_embed_provider()
@@ -210,7 +210,7 @@ async def list_uploads(
 async def delete_upload(
     upload_id: str,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role("admin", "member")),
 ) -> None:
     """Delete an uploaded file and its embeddings."""
     db: AsyncSession = request.state.db

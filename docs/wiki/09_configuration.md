@@ -95,6 +95,7 @@ search:
   context_expansion_top_n: 10          # only expand the top-N hits (one batched query)
   synthesis_max_chars_per_item: 2000   # cap each evidence item sent to the synthesizer
   synthesis_max_total_chars: 14000     # cap the whole evidence block (UI keeps full text)
+  synthesis_max_history_chars: 8000    # cap prior chat turns sent with a follow-up (newest kept)
   age_decay: { slack_half_life_days: 90, wiki_half_life_days: 365, code_half_life_days: 180, custom_half_life_days: 365 }
   answer_cache:                        # opt-in semantic answer cache (default off)
     enabled: false
@@ -118,9 +119,10 @@ The configuration is validated via Pydantic models in `backend/app/config.py`:
 | `ProviderModelConfig` | `provider`, `model`, `api_key`, `base_url` | Per-capability provider settings |
 | `ProvidersConfig` | `embed`, `distill`, `rerank`, `synthesize` | All 4 capability mappings |
 | `AuthConfig` | `oidc_provider`, `oidc_client_id`, `oidc_client_secret`, `oidc_issuer`, `oidc_audience`, `oidc_jwks_url`, `default_role`, `allow_api_keys`, `require_project_scope`, `invite_expiry_days`, `invite_allowed_domains` | `auth.oidc.*` is flattened into these fields; unresolved `${VAR}` values become empty. `invite_*` control the invitation link TTL and email-domain allow-list, edited under Settings → Authentication → Invitations |
-| `SearchConfig` | `rrf_k`, `retriever_weights`, `rerank_enabled`, `rerank_top_n`, `rerank_timeout_s`, `max_results_per_source`, `context_expansion_chunks`, `context_expansion_top_n`, `synthesis_max_chars_per_item`, `synthesis_max_total_chars`, `age_decay`, `answer_cache` | Pipeline tuning + context shaping |
+| `SearchConfig` | `rrf_k`, `retriever_weights`, `rerank_enabled`, `rerank_top_n`, `rerank_timeout_s`, `max_results_per_source`, `context_expansion_chunks`, `context_expansion_top_n`, `synthesis_max_chars_per_item`, `synthesis_max_total_chars`, `synthesis_max_history_chars`, `age_decay`, `answer_cache` | Pipeline tuning + context shaping |
 | `AnswerCacheConfig` | `enabled`, `project_ids`, `similarity_threshold`, `ttl_seconds`, `max_entries_per_scope` | Opt-in per-project semantic answer cache (default off) |
 | `RateLimitsConfig` | `enabled`, `admin`, `member`, `viewer` (each a `RateLimitTier` — `requests_per_hour` + `daily_token_budget`), `anon_requests_per_minute` | Per-role rate-limit tiers; per-user overrides live on the `users` row (`rate_limit_override` / `token_budget_override`). Anonymous IP bucket applied to `/setup/*` and `/invitations/{lookup,accept}` |
+| `IngestionConfig` | `enable_ocr`, `allowed_internal_hosts`, `local_path_roots` | OCR for uploads; which internal hosts sources may fetch from (hostnames, `*.domain`, CIDRs — everything non-public is refused otherwise, link-local always); folders custom sources may read via `paths` (empty = disabled) |
 | `CostCapsConfig` | `enabled`, `daily_usd_ceiling`, `warn_at_fraction`, `usage_retention_days` | Instance-wide daily $ ceiling for LLM spend. Hard 429 at 100%, warn header at 80%. Backing table `token_usage` (migration 012), purged after `usage_retention_days` |
 | `SyncConfig` | `max_concurrent_scheduled`, `max_concurrent_manual` | Two-semaphore concurrency for the sync scheduler so scheduled polls can't starve user-triggered "Sync now" clicks |
 | `GraphConfig` | `enabled`, `min_chunk_chars`, `max_chunks_per_sync`, `extraction_batch_size`, `community_min_size` | Optional graph-augmented retrieval — LLM entity/relation extraction during sync (migration 009) |
@@ -204,7 +206,7 @@ graph TD
 |---------|-------|-------|---------|-------------|
 | `postgres` | `pgvector/pgvector:pg17` | `5432:5432` | `pgdata:/var/lib/postgresql/data`, `./docker/postgres/init.sql` | `pg_isready` |
 | `redis` | `redis:7-alpine` | `6379:6379` | `redis-data:/data` | `redis-cli ping` |
-| `backend` | Built from `./backend` | `8000:8000` | `./config.yaml:/app/config.yaml:ro`, `backend_uploads:/app/uploads` | `curl /health` |
+| `backend` | Built from `./backend` | `8000:8000` | `./config.yaml:/app/config.yaml:ro`, `backend_uploads:/app/uploads` | `curl /api/health` |
 | `frontend` | Built from `./frontend` | `3000:3000` | — | (waits on backend health) |
 
 All four services declare `restart: unless-stopped`.
@@ -216,7 +218,7 @@ The `depends_on` + healthcheck configuration ensures services start in order:
 2. Redis starts in parallel with PostgreSQL
 3. Backend waits for PostgreSQL and Redis health checks, then **runs
    `alembic upgrade head` on boot** (`backend/entrypoint.sh`) before serving
-4. Frontend waits until the backend reports healthy (`/health`)
+4. Frontend waits until the backend reports healthy (`/api/health`)
 
 > **One-command bootstrap:** `./setup.sh` scaffolds `.env`/`config.yaml`,
 > generates `SESSION_SECRET` + `ENCRYPTION_KEY`, builds, starts, and waits for

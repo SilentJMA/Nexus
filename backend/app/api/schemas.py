@@ -117,6 +117,8 @@ class ProjectResponse(BaseModel):
     created_at: str
     member_count: int
     source_count: int
+    # Whether the caller may rename/delete it or change its sources.
+    can_edit: bool = True
 
     model_config = {"from_attributes": True}
 

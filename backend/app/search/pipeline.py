@@ -350,7 +350,14 @@ class SearchPipeline:
         ]
 
     async def _fulltext_search(self, query: str, project_ids: list[str], db: AsyncSession, filters: SearchFilters | None = None) -> list[EvidenceRow]:
+        # Scans every row: the `OR similarity(...) > 0.1` fallback has no selective
+        # index at that threshold (dropping/replacing it would change ranking).
+        # `content_tsv` (migration 013) at least removes per-row tokenising. With
+        # `content` TOASTed next to the stored tsvector the heap looks small, so the
+        # planner stops choosing a parallel scan; zero the setup cost for this one
+        # statement (min_parallel_table_scan_size still keeps small tables serial).
         f_sql, f_params = _build_filter_clauses(filters, "eu", "ds")
+        await db.execute(text("SET LOCAL parallel_setup_cost = 0"))
         result = await db.execute(
             text(f"""
                 WITH query_idf AS (
@@ -373,7 +380,7 @@ class SearchPipeline:
                     ds.name AS source_name,
                     (
                         ts_rank_cd(
-                            to_tsvector('english', eu.content),
+                            eu.content_tsv,
                             plainto_tsquery('english', :query)
                         )
                         * COALESCE((SELECT AVG(idf) FROM query_idf), 1.0)
@@ -386,7 +393,7 @@ class SearchPipeline:
                 LEFT JOIN project_sources ps ON ps.source_id = ds.id
                 WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
                   AND (
-                      to_tsvector('english', eu.content) @@ plainto_tsquery('english', :query)
+                      eu.content_tsv @@ plainto_tsquery('english', :query)
                       OR similarity(eu.content, :query) > 0.1
                   ){f_sql}
                 ORDER BY rank_score DESC
@@ -399,8 +406,9 @@ class SearchPipeline:
                 **f_params,
             },
         )
-
         rows = result.fetchall()
+        # A failed query aborts the transaction, and the rollback discards SET LOCAL.
+        await db.execute(text("SET LOCAL parallel_setup_cost TO DEFAULT"))
         return [
             EvidenceRow(
                 content=row.content,
@@ -513,7 +521,7 @@ class SearchPipeline:
                     se.source_ref,
                     ds.name AS source_name,
                     ts_rank_cd(
-                        to_tsvector('english', se.content),
+                        se.content_tsv,
                         plainto_tsquery('english', :query)
                     ) AS rank_score,
                     se.metadata,
@@ -522,7 +530,7 @@ class SearchPipeline:
                 JOIN data_sources ds ON ds.id = se.source_id
                 LEFT JOIN project_sources ps ON ps.source_id = ds.id
                 WHERE (:no_filter OR ps.project_id = ANY(CAST(:project_ids AS uuid[])))
-                  AND to_tsvector('english', se.content) @@ plainto_tsquery('english', :query){f_sql}
+                  AND se.content_tsv @@ plainto_tsquery('english', :query){f_sql}
                 ORDER BY rank_score DESC
                 LIMIT :top_k
             """),

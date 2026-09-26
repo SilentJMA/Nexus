@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import os
 import uuid
@@ -15,34 +14,58 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-DB_URL = "postgresql+asyncpg://ck_user:ck_password@localhost:5432/nexus"
+# Point at a disposable database: the session fixtures TRUNCATE users, projects
+# and data_sources. Override with TEST_DATABASE_URL (e.g. the dev compose
+# Postgres on 5433) -- DATABASE_URL is deliberately not read, so a dev .env can't
+# aim the suite at real data by accident.
+DB_URL = os.environ.get(
+    "TEST_DATABASE_URL",
+    "postgresql+asyncpg://ck_user:ck_password@localhost:5432/nexus",
+)
 
 TEST_USER_EMAIL = "testuser@nexuskb.dev"
 TEST_USER_NAME = "Test User"
 TEST_API_KEY = "dk-test-key-e2e-0000000000000000"
 
 os.environ["DATABASE_URL"] = DB_URL
-os.environ["DK_CONFIG_PATH"] = os.path.join(
+os.environ.setdefault("DK_CONFIG_PATH", os.path.join(
     os.path.dirname(__file__), "..", "..", "config.yaml"
-)
+))
 
 
-@pytest.fixture(scope="session")
-def event_loop():
-    loop = asyncio.new_event_loop()
-    yield loop
-    if not loop.is_closed():
-        loop.close()
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Run every async test in the single session-wide event loop.
+
+    The engine, the seeded data and the app lifespan are session-scoped, and an
+    asyncpg connection is bound to the loop that opened it. Running tests in
+    per-function loops (pytest-asyncio's default) hands pooled connections to a
+    foreign loop -> "another operation is in progress" / "Event loop is closed".
+    """
+    session_loop = pytest.mark.asyncio(loop_scope="session")
+    for item in items:
+        if pytest_asyncio.is_async_test(item):
+            item.add_marker(session_loop, append=False)
 
 
-@pytest_asyncio.fixture(scope="session")
+# Wipes users, projects and sources plus every row that references them.
+# CASCADE follows the foreign keys (api_keys, audit_log, conversations,
+# invitations, embeddings, ...), so a new FK to users doesn't break the reset.
+RESET_SQL = text("TRUNCATE users, projects, data_sources CASCADE")
+
+
+async def _reset_tables(session) -> None:
+    await session.execute(RESET_SQL)
+    await session.commit()
+
+
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def engine():
     eng = create_async_engine(DB_URL, echo=False)
     yield eng
     await eng.dispose()
 
 
-@pytest_asyncio.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def setup_test_data(engine):
     """Seed a test user and API key, clean up after all tests."""
     from app.models.schema import ApiKey, User, UserRole
@@ -52,13 +75,7 @@ async def setup_test_data(engine):
     key_hash = hashlib.sha256(TEST_API_KEY.encode()).hexdigest()
 
     async with session_factory() as session:
-        await session.execute(text("DELETE FROM api_keys"))
-        await session.execute(text("DELETE FROM project_sources"))
-        await session.execute(text("DELETE FROM project_members"))
-        await session.execute(text("DELETE FROM projects"))
-        await session.execute(text("DELETE FROM data_sources"))
-        await session.execute(text("DELETE FROM users"))
-        await session.commit()
+        await _reset_tables(session)
 
         user = User(
             id=user_id,
@@ -80,16 +97,10 @@ async def setup_test_data(engine):
     yield {"user_id": user_id, "api_key": TEST_API_KEY}
 
     async with session_factory() as session:
-        await session.execute(text("DELETE FROM api_keys"))
-        await session.execute(text("DELETE FROM project_sources"))
-        await session.execute(text("DELETE FROM project_members"))
-        await session.execute(text("DELETE FROM projects"))
-        await session.execute(text("DELETE FROM data_sources"))
-        await session.execute(text("DELETE FROM users"))
-        await session.commit()
+        await _reset_tables(session)
 
 
-@pytest_asyncio.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def client(setup_test_data) -> AsyncIterator[AsyncClient]:
     """Async HTTP client wired to the FastAPI app with proper lifespan."""
     from app.main import create_app
@@ -112,19 +123,22 @@ def auth_headers(setup_test_data):
     return {"DK-API-Key": setup_test_data["api_key"]}
 
 
-@pytest_asyncio.fixture
+@pytest_asyncio.fixture(loop_scope="session")
 async def db(engine) -> AsyncIterator["AsyncSession"]:
     """A function-scoped session for repository unit tests.
 
     Repositories flush but never commit, so rolling back on teardown discards
     everything the test wrote -- each test gets a clean slate with no HTTP or
-    ASGI in the loop.
+    ASGI in the loop. The slate starts empty: rows committed by the e2e tests
+    (or left by an aborted run) are truncated inside the same transaction, so
+    the rollback restores them too.
     """
     from sqlalchemy.ext.asyncio import AsyncSession
 
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     async with session_factory() as session:
         try:
+            await session.execute(RESET_SQL)
             yield session
         finally:
             await session.rollback()

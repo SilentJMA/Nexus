@@ -50,6 +50,8 @@ The `require_role()` dependency enforces role-based access on endpoints ([auth.p
 | `member` | Read/write access to assigned projects |
 | `viewer` | Read-only access to assigned projects |
 
+Creating, updating, syncing or deleting sources, projects and uploads requires `member` or `admin`. Changing an existing project (rename, delete, linking sources) additionally requires being an `admin` or `member` of that project in `project_members` — creators are enrolled automatically; instance admins may change any project. `GET /api/projects` returns `can_edit` per project so the UI can hide what the caller may not change. Instance settings — including `POST /api/settings/test-provider` and `/api/settings/provider-models`, which can send the stored LLM keys to the given `base_url` — are admin-only. Changing a wiki or Jira source's `base_url` requires re-entering its credential (the `***` placeholder is rejected with `400`), so a stored token is never sent to a new server.
+
 Sources: [auth.py:1-88](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/auth.py#L1-L88)
 <!-- END:AUTOGEN diekg_07_api_authentication -->
 

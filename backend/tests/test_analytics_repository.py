@@ -16,7 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.schema import AuditLog, DataSource, SlackEmbedding, CodeEmbedding, SourceType, User, UserRole
 from app.repositories.analytics import AnalyticsRepository
 
-_ZERO_VEC = [0.0] * 1536
+# Sized from the model: the column dimension follows config (providers.embedding_dim).
+_ZERO_VEC = [0.0] * SlackEmbedding.__table__.c.embedding.type.dim
 
 
 async def _clean(db: AsyncSession) -> None:
@@ -93,8 +94,8 @@ async def test_source_usage_sums_across_tables(db: AsyncSession) -> None:
     db.add(source)
     await db.flush()
     db.add(SlackEmbedding(source_id=source.id, source_ref="r", embedding=_ZERO_VEC, content="c"))
-    db.add(CodeEmbedding(source_id=source.id, source_ref="r", embedding=_ZERO_VEC, content="c"))
-    db.add(CodeEmbedding(source_id=source.id, source_ref="r", embedding=_ZERO_VEC, content="c"))
+    db.add(CodeEmbedding(source_id=source.id, source_ref="r1", embedding=_ZERO_VEC, content="c"))
+    db.add(CodeEmbedding(source_id=source.id, source_ref="r2", embedding=_ZERO_VEC, content="c"))
     await db.flush()
 
     usage = await AnalyticsRepository(db).source_usage()

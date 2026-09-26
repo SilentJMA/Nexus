@@ -10,10 +10,11 @@ from uuid import UUID
 
 import httpx
 
+from app.ingest_policy import GuardedTransport
 from app.net import RetryingTransport
 
 from app.connectors.base import EmbeddingRow, RawDocument
-from app.connectors.chunking import chunk_text, chunks_to_rows
+from app.connectors.chunking import chunk_markdown, chunks_to_rows
 from app.connectors.web_pipeline import CrawlConfig, ingest_url
 
 logger = logging.getLogger(__name__)
@@ -42,7 +43,8 @@ class WikiConnector:
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(60.0, connect=15.0),
             follow_redirects=True,
-            transport=RetryingTransport(),
+            # base_url is source-supplied (self-hosted Confluence): policy-checked.
+            transport=GuardedTransport(RetryingTransport()),
         )
 
     async def fetch(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:
@@ -257,7 +259,7 @@ class WikiConnector:
     # ------------------------------------------------------------------
 
     async def transform(self, doc: RawDocument) -> list[EmbeddingRow]:
-        chunks = chunk_text(doc.content)
+        chunks = chunk_markdown(doc.content)
         return chunks_to_rows(doc, chunks, self._source_id)
 
     def get_watermark(self) -> dict[str, Any]:

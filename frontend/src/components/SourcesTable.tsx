@@ -60,6 +60,8 @@ function ActionMenu({ source, onEdit, onDelete, onSync }: {
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
+  if (!onEdit && !onDelete && !onSync) return null;
+
   return (
     <div className="relative" ref={ref}>
       <button

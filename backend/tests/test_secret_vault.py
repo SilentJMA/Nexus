@@ -17,6 +17,7 @@ from app.secrets.vault import (
     is_encrypted_marker,
     is_redacted_sentinel,
     merge_config_for_update,
+    reuses_secret_at_new_endpoint,
     redact_config,
     set_vault,
 )
@@ -182,6 +183,40 @@ def test_merge_drops_sentinel_when_no_stored_value(vault: SecretVault) -> None:
     incoming = {"provider": "linear", "api_key": REDACTED}
     merged = merge_config_for_update(incoming, stored, "custom", provider="linear")
     assert "api_key" not in merged
+
+
+def test_moving_the_endpoint_while_keeping_the_stored_secret_is_flagged(vault: SecretVault) -> None:
+    stored = encrypt_config(
+        {"provider": "jira", "base_url": "https://acme.atlassian.net", "api_token": "atatt-real"},
+        "custom", provider="jira",
+    )
+    moved = {"provider": "jira", "base_url": "https://evil.example", "api_token": REDACTED}
+    assert reuses_secret_at_new_endpoint(moved, stored, "custom")
+
+
+def test_same_endpoint_or_fresh_secret_is_allowed(vault: SecretVault) -> None:
+    stored = encrypt_config({"base_url": "https://wiki.acme.com", "token": "t-real"}, "wiki")
+    # Unchanged URL (trailing slash is not a move) keeps the stored token.
+    assert not reuses_secret_at_new_endpoint(
+        {"base_url": "https://wiki.acme.com/", "token": REDACTED}, stored, "wiki")
+    # A new URL with a newly typed token is fine -- nothing stored is reused.
+    assert not reuses_secret_at_new_endpoint(
+        {"base_url": "https://wiki2.acme.com", "token": "t-new"}, stored, "wiki")
+
+
+def test_wiki_api_token_is_a_secret(vault: SecretVault) -> None:
+    # The wiki connector reads Confluence/Notion credentials from api_token.
+    sealed = encrypt_config({"platform": "confluence", "api_token": "conf-real"}, "wiki")
+    assert is_encrypted_marker(sealed["api_token"])
+    assert redact_config(sealed, "wiki")["api_token"] == REDACTED
+    # Rows written before the fix are still plaintext; they must not leak either.
+    assert redact_config({"api_token": "conf-real"}, "wiki")["api_token"] == REDACTED
+
+
+def test_fixed_host_sources_are_not_affected(vault: SecretVault) -> None:
+    stored = encrypt_config({"provider": "linear", "api_key": "lin-real"}, "custom", provider="linear")
+    assert not reuses_secret_at_new_endpoint(
+        {"provider": "linear", "base_url": "https://evil.example", "api_key": REDACTED}, stored, "custom")
 
 
 # --------------------------------------------------------- no-vault fallback --

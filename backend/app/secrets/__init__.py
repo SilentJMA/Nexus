@@ -16,6 +16,7 @@ from app.secrets.vault import (
     load_vault_from_env,
     merge_config_for_update,
     redact_config,
+    reuses_secret_at_new_endpoint,
     set_vault,
 )
 
@@ -30,5 +31,6 @@ __all__ = [
     "load_vault_from_env",
     "merge_config_for_update",
     "redact_config",
+    "reuses_secret_at_new_endpoint",
     "set_vault",
 ]

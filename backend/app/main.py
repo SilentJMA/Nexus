@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app import ingest_policy
 from app.api.routes import router
 from app.api.uploads import router as uploads_router
 from app.config import load_settings
@@ -28,6 +29,7 @@ configure_logging()
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Initialize shared resources on startup and clean up on shutdown."""
     settings = load_settings()
+    ingest_policy.configure(settings.ingestion)
 
     # Database engine and session factory
     engine = create_async_engine(
@@ -141,7 +143,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="Nexus",
         description="Nexus — Enterprise knowledge base API",
-        version="0.1.0",
+        version="0.2.0-beta.1",
         lifespan=lifespan,
     )
 

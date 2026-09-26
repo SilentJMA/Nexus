@@ -116,6 +116,12 @@ class AnswerCacheConfig(BaseModel):
 
 class IngestionConfig(BaseModel):
     enable_ocr: bool = False
+    # Internal hosts sources may fetch from (hostnames, "*.corp.example", or CIDRs
+    # like "10.0.0.0/8"). Everything non-public is refused otherwise; link-local
+    # (cloud metadata) always is. See app/ingest_policy.py.
+    allowed_internal_hosts: list[str] = Field(default_factory=list)
+    # Folders a custom source may ingest via `paths`; empty disables local files.
+    local_path_roots: list[str] = Field(default_factory=list)
 
 
 class SearchConfig(BaseModel):
@@ -136,6 +142,10 @@ class SearchConfig(BaseModel):
     # The UI/citations still receive the full content; only the LLM input is clipped.
     synthesis_max_chars_per_item: int = 2_000
     synthesis_max_total_chars: int = 14_000
+    # Budget for prior conversation turns sent with a follow-up (characters). The
+    # newest turns are kept; older ones are dropped once it is spent, so a long
+    # chat can't overflow a small-context model.
+    synthesis_max_history_chars: int = 8_000
     age_decay: AgeDecayConfig = Field(default_factory=AgeDecayConfig)
     answer_cache: AnswerCacheConfig = Field(default_factory=AnswerCacheConfig)
 

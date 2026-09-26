@@ -20,10 +20,12 @@ import {
   type TestConnectionResult,
 } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { useCurrentUser } from "@/lib/useCurrentUser";
 
 export default function SourcesPage() {
   const { t } = useI18n();
   const router = useRouter();
+  const { canWrite } = useCurrentUser();
   const [sources, setSources] = useState<Source[]>([]);
   const [loading, setLoading] = useState(true);
   const [editTarget, setEditTarget] = useState<Source | null>(null);
@@ -152,16 +154,18 @@ export default function SourcesPage() {
             </svg>
             {t("srcs.refresh")}
           </button>
-          <button
-            type="button"
-            onClick={() => router.push("/sources/add")}
-            className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90"
-          >
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-            </svg>
-            {t("dash.addSource")}
-          </button>
+          {canWrite && (
+            <button
+              type="button"
+              onClick={() => router.push("/sources/add")}
+              className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-2sm font-medium text-primary-foreground hover:bg-primary/90"
+            >
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+              </svg>
+              {t("dash.addSource")}
+            </button>
+          )}
         </div>
       </div>
 
@@ -226,25 +230,27 @@ export default function SourcesPage() {
           </svg>
           <p className="mt-4 text-sm font-semibold text-foreground">{t("srcs.emptyTitle")}</p>
           <p className="mt-1.5 text-2sm text-muted-foreground">{t("srcs.emptySubtitle")}</p>
-          <button
-            onClick={() => router.push("/sources/add")}
-            className="mt-5 inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-2sm font-medium text-primary-foreground hover:bg-primary/90"
-          >
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-            </svg>
-            {t("srcs.addFirst")}
-          </button>
+          {canWrite && (
+            <button
+              onClick={() => router.push("/sources/add")}
+              className="mt-5 inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-2sm font-medium text-primary-foreground hover:bg-primary/90"
+            >
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+              </svg>
+              {t("srcs.addFirst")}
+            </button>
+          )}
         </div>
       ) : (
         <SourcesTable
           sources={sources}
           projects={projects}
-          onEdit={(source) => setEditTarget(source)}
-          onDelete={(source) => setDeleteTarget(source)}
-          onSync={handleSync}
-          onBulkSync={handleBulkSync}
-          onBulkDelete={handleBulkDelete}
+          onEdit={canWrite ? (source) => setEditTarget(source) : undefined}
+          onDelete={canWrite ? (source) => setDeleteTarget(source) : undefined}
+          onSync={canWrite ? handleSync : undefined}
+          onBulkSync={canWrite ? handleBulkSync : undefined}
+          onBulkDelete={canWrite ? handleBulkDelete : undefined}
           statusFilter={statusFilter}
           onStatusFilterChange={setStatusFilter}
         />

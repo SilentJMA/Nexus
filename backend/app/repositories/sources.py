@@ -27,8 +27,8 @@ from app.models.schema import (
     SourceType,
     WikiEmbedding,
 )
-from app.secrets import encrypt_config, merge_config_for_update
-from app.repositories.errors import SourceNotFoundError
+from app.secrets import encrypt_config, merge_config_for_update, reuses_secret_at_new_endpoint
+from app.repositories.errors import CredentialReentryRequiredError, SourceNotFoundError
 
 # The four per-type embedding tables share an identical schema; a source's
 # documents may live in any of them.
@@ -151,6 +151,8 @@ class SourcesRepository:
             # ("***") for secrets the operator hasn't changed. Merge those
             # against the stored (already encrypted) config so we don't
             # overwrite a live secret with the sentinel string.
+            if reuses_secret_at_new_endpoint(config, source.config or {}, source.type.value):
+                raise CredentialReentryRequiredError()
             merged = merge_config_for_update(config, source.config or {}, source.type.value)
             source.config = encrypt_config(merged, source.type.value)
         if sync_schedule is not None:

@@ -14,12 +14,14 @@ import {
   type TestConnectionResult,
 } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { useCurrentUser } from "@/lib/useCurrentUser";
 
 type SourceType = Source["type"];
 
 export default function AddSourcePage() {
   const { t } = useI18n();
   const router = useRouter();
+  const { canWrite } = useCurrentUser();
 
   const [name, setName] = useState("");
   const [type, setType] = useState<SourceType>("code");
@@ -202,6 +204,17 @@ export default function AddSourcePage() {
       setSaving(false);
     }
   };
+
+  if (!canWrite) {
+    return (
+      <div className="mx-auto max-w-3xl rounded-xl border border-border bg-card px-5 py-12 text-center">
+        <p className="text-sm text-muted-foreground">{t("srca.readOnly")}</p>
+        <button onClick={() => router.push("/sources")} className="mt-3 text-2sm font-medium text-primary hover:underline">
+          {t("dash.panel.dataSources")}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-3xl">
