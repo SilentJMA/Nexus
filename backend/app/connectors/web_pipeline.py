@@ -22,10 +22,12 @@ from urllib.parse import urlparse
 import httpx
 
 from app.connectors.base import RawDocument
+from app.ingest_policy import BlockedDestinationError, check_url, guarded_client
 
 logger = logging.getLogger(__name__)
 
 MAX_CONTENT_SIZE = 500_000
+MAX_DOWNLOAD_SIZE = 10_000_000
 _MIN_CONTENT_LENGTH = 200
 
 
@@ -67,7 +69,7 @@ async def detect_strategy(url: str) -> Strategy:
         return Strategy.SITEMAP
 
     try:
-        async with httpx.AsyncClient(
+        async with guarded_client(
             timeout=httpx.Timeout(15.0, connect=5.0),
             follow_redirects=True,
         ) as client:
@@ -87,6 +89,46 @@ async def detect_strategy(url: str) -> Strategy:
         pass
 
     return Strategy.TRAFILATURA
+
+
+async def _fetch_page(url: str) -> str | None:
+    """Download a page through the ingestion policy (every redirect hop is checked).
+
+    Replaces ``trafilatura.fetch_url``, whose own urllib3 client would follow
+    redirects to internal hosts; trafilatura is still used for extraction.
+    """
+    try:
+        async with guarded_client(timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=True) as client:
+            async with client.stream("GET", url, headers={"User-Agent": "NexusBot/1.0"}) as resp:
+                if resp.status_code >= 400:
+                    logger.warning("fetch %s -> HTTP %d", url, resp.status_code)
+                    return None
+                body = bytearray()
+                async for part in resp.aiter_bytes():
+                    body.extend(part)
+                    if len(body) > MAX_DOWNLOAD_SIZE:
+                        logger.warning("fetch %s: larger than %d bytes, skipped", url, MAX_DOWNLOAD_SIZE)
+                        return None
+                return bytes(body).decode(resp.encoding or "utf-8", errors="replace")
+    except BlockedDestinationError as exc:
+        logger.warning("Skipping %s: %s", url, exc)
+        return None
+    except httpx.HTTPError as exc:
+        logger.warning("fetch %s failed: %s", url, exc)
+        return None
+
+
+async def _landed_publicly(result: Any) -> bool:
+    """For a crawl4ai result: did the browser end up somewhere the policy allows?"""
+    final = getattr(result, "redirected_url", None) or getattr(result, "url", None)
+    if not final:
+        return True
+    try:
+        await check_url(final)
+    except BlockedDestinationError as exc:
+        logger.warning("Dropping crawled page %s: %s", final, exc)
+        return False
+    return True
 
 
 async def _resolve_frameset_from_url(url: str) -> str | None:
@@ -157,9 +199,7 @@ async def _extract_with_trafilatura(url: str) -> RawDocument | None:
             logger.info("Resolved frameset %s → %s", url, resolved_url)
             url = resolved_url
 
-        downloaded = await asyncio.to_thread(
-            trafilatura.fetch_url, url
-        )
+        downloaded = await _fetch_page(url)
         if not downloaded:
             logger.warning("trafilatura: failed to fetch %s", url)
             return None
@@ -221,7 +261,7 @@ async def _extract_feed(url: str) -> AsyncIterator[RawDocument]:
         return
 
     try:
-        downloaded = await asyncio.to_thread(trafilatura.fetch_url, url)
+        downloaded = await _fetch_page(url)
         if not downloaded:
             return
 
@@ -290,6 +330,8 @@ async def _extract_with_crawl4ai(url: str) -> RawDocument | None:
             if not result.success:
                 logger.warning("crawl4ai: failed to crawl %s — %s", url, result.error_message)
                 return None
+            if not await _landed_publicly(result):
+                return None
 
             content = result.markdown.fit_markdown or result.markdown.raw_markdown or ""
             if not content or len(content.strip()) < 50:
@@ -332,6 +374,8 @@ async def _extract_pdf(url: str) -> RawDocument | None:
 
             if not result.success:
                 logger.warning("crawl4ai: failed to extract PDF %s", url)
+                return None
+            if not await _landed_publicly(result):
                 return None
 
             content = result.markdown.raw_markdown or ""
@@ -388,7 +432,7 @@ async def _deep_crawl(
             for result in results:
                 if count >= max_pages:
                     break
-                if not result.success:
+                if not result.success or not await _landed_publicly(result):
                     continue
 
                 content = result.markdown.fit_markdown or result.markdown.raw_markdown or ""
@@ -422,6 +466,9 @@ async def ingest_url(
     (a feed or sitemap yields multiple; a single page yields one).
     """
     cfg = config or CrawlConfig()
+    # Refuse a blocked start URL loudly (the sync fails with the reason); links
+    # discovered later are checked per fetch and skipped with a warning.
+    await check_url(url)
 
     if cfg.deep_crawl and force_strategy is None:
         async for doc in _deep_crawl(

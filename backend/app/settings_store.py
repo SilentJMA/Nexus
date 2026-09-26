@@ -106,6 +106,7 @@ class SettingsStore:
                 "context_expansion_top_n": settings.search.context_expansion_top_n,
                 "synthesis_max_chars_per_item": settings.search.synthesis_max_chars_per_item,
                 "synthesis_max_total_chars": settings.search.synthesis_max_total_chars,
+                "synthesis_max_history_chars": settings.search.synthesis_max_history_chars,
                 "retriever_weights": weights,
                 "age_decay": settings.search.age_decay.model_dump(),
                 "answer_cache": settings.search.answer_cache.model_dump(),
@@ -177,6 +178,7 @@ class SettingsStore:
             for key in (
                 "rrf_k", "rerank_top_n", "max_results_per_source", "context_expansion_chunks",
                 "context_expansion_top_n", "synthesis_max_chars_per_item", "synthesis_max_total_chars",
+                "synthesis_max_history_chars",
             ):
                 if key in body.search:
                     existing_search[key] = int(body.search[key])

@@ -1,6 +1,7 @@
 """MCP server exposing Nexus retrieval tools over stdio transport."""
 
-from __future__ import annotations
+# No `from __future__ import annotations`: FastMCP (<1.13) inspects tool
+# parameter annotations with issubclass(), which fails on string annotations.
 
 import asyncio
 import hashlib
@@ -78,7 +79,7 @@ def _create_mcp_server() -> FastMCP:
         async with session_factory() as db:
             pipeline = SearchPipeline(db, registry, settings.search)
             results = await pipeline.search(query, [project_id] if project_id else None, tools=["vector", "fulltext"], filters=filters)
-            return _format_results(results[:top_k])
+            return _format_results(results.evidence[:top_k])
 
     # ------------------------------------------------------------------
     # Tool: search_slack
@@ -92,7 +93,7 @@ def _create_mcp_server() -> FastMCP:
         async with session_factory() as db:
             pipeline = SearchPipeline(db, registry, settings.search)
             results = await pipeline.search(query, [project_id] if project_id else None, tools=["slack_fts", "thread_summary"])
-            return _format_results(results[:top_k])
+            return _format_results(results.evidence[:top_k])
 
     # ------------------------------------------------------------------
     # Tool: search_code
@@ -106,7 +107,7 @@ def _create_mcp_server() -> FastMCP:
         async with session_factory() as db:
             pipeline = SearchPipeline(db, registry, settings.search)
             results = await pipeline.search(query, [project_id] if project_id else None, tools=["code"])
-            return _format_results(results[:top_k])
+            return _format_results(results.evidence[:top_k])
 
     # ------------------------------------------------------------------
     # Tool: search_wiki
@@ -120,7 +121,7 @@ def _create_mcp_server() -> FastMCP:
         async with session_factory() as db:
             pipeline = SearchPipeline(db, registry, settings.search)
             results = await pipeline.search(query, [project_id] if project_id else None, tools=["wiki_vector"])
-            return _format_results(results[:top_k])
+            return _format_results(results.evidence[:top_k])
 
     # ------------------------------------------------------------------
     # Tool: who_knows
@@ -331,9 +332,11 @@ async def _ripgrep_search(
         "--max-columns", "200",
     ]
     if file_glob:
-        cmd.extend(["--glob", file_glob])
-    cmd.append(pattern)
-    cmd.append(repos_dir)
+        cmd.append(f"--glob={file_glob}")
+    # The pattern is model-supplied (and so steerable by indexed content): pass
+    # it via -e and end option parsing, so "--pre=<cmd>" is searched for rather
+    # than parsed as a flag that makes rg execute a program per file.
+    cmd.extend(["-e", pattern, "--", repos_dir])
 
     try:
         proc = await asyncio.create_subprocess_exec(

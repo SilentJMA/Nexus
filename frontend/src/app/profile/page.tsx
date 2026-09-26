@@ -53,7 +53,7 @@ function formatTimestamp(isoDate: string, t: TFunc): string {
 }
 
 function actionLabel(action: string, t: TFunc): string {
-  const known = ["query","create_source","create_project","update_settings","create_key","revoke_key","delete_source","delete_project"];
+  const known = ["query","create_source","create_project","update_settings","create_key","revoke_key","delete_source","delete_project","update_source","sync_source"];
   return known.includes(action) ? t("prof.action." + action) : action.replace(/_/g, " ");
 }
 

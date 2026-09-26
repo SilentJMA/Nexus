@@ -290,6 +290,14 @@ docker compose up -d          # backend re-runs `alembic upgrade head` on boot
 Migrations are forward-only and idempotent, so a rolling `up -d` applies any new
 schema automatically. Take a database backup before upgrading production.
 
+**Migration 013 (stored tsvector + full-text indexes)** rewrites every
+embedding table during boot to add a generated `content_tsv` column, then
+indexes it. The rewrite holds an exclusive lock, so search *and* sync are
+blocked on those tables until the migration commits, and the backend isn't
+ready until then (measured: ~18 s per 70 MB of embedding data). Tables grow
+~50%. On a large corpus, upgrade in a maintenance window; see
+[Migration 013](docs/wiki/03_database.md#migration-013--stored-tsvector--full-text-indexes-on-embedding-content).
+
 ---
 
 ## Troubleshooting

@@ -171,8 +171,7 @@ class QueryOrchestrator:
             search_cfg = self._settings.search
 
             messages: list[dict[str, str]] = [{"role": "system", "content": SYNTHESIS_PROMPT}]
-            for m in hist:
-                messages.append({"role": m["role"], "content": m["content"]})
+            messages.extend(_budget_history(hist, search_cfg.synthesis_max_history_chars))
 
             if evidence:
                 numbered = _shape_evidence(
@@ -275,6 +274,52 @@ def _clip(text_: str, limit: int) -> str:
     if cut == -1:
         cut = limit
     return text_[:cut].rstrip() + " …"
+
+
+def _budget_history(history: list[dict[str, str]], total: int) -> list[dict[str, str]]:
+    """Keep the newest turns that fit in ``total`` characters, oldest dropped first.
+
+    A turn is a user message plus the replies that follow it. Older turns are kept
+    whole or not at all; the newest is clipped when it alone exceeds the budget, so
+    a follow-up to one long answer still sees it. A leading reply with no question
+    is dropped: providers such as Anthropic reject a conversation that opens with
+    the assistant.
+    """
+    if total <= 0:
+        return []
+    turns: list[list[dict[str, str]]] = []
+    for m in history:
+        if m["role"] == "user" or not turns:
+            turns.append([])
+        turns[-1].append(m)
+    turns = [t for t in turns if t[0]["role"] == "user"]
+
+    kept: list[list[dict[str, str]]] = []
+    used = 0
+    for turn in reversed(turns):
+        size = sum(len(m["content"]) for m in turn)
+        if used + size <= total:
+            kept.append(turn)
+            used += size
+            continue
+        if not kept:
+            kept.append(_clip_turn(turn, total))
+        break
+    return [m for turn in reversed(kept) for m in turn]
+
+
+def _clip_turn(turn: list[dict[str, str]], total: int) -> list[dict[str, str]]:
+    """Fit one turn into ``total`` characters: question to at most a quarter, replies share the rest."""
+    question = _clip(turn[0]["content"], max(total // 4, total - sum(len(m["content"]) for m in turn[1:])))
+    remaining = total - len(question)
+    clipped = [{"role": turn[0]["role"], "content": question}]
+    for m in turn[1:]:
+        content = _clip(m["content"], remaining)
+        if not content:
+            break
+        clipped.append({"role": m["role"], "content": content})
+        remaining -= len(content)
+    return clipped
 
 
 def _shape_evidence(evidence: list[dict[str, Any]], *, per_item: int, total: int) -> str:

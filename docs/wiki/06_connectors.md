@@ -146,6 +146,10 @@ Per-source crawl settings passed to `ingest_url()`:
 
 **crawl4ai** — Playwright-based headless browser. Produces `fit_markdown` (BM25-filtered clean markdown). Handles JavaScript-rendered pages, PDFs, and deep crawls with BFS/DFS strategies and checkpoint recovery.
 
+### What sources may reach
+
+Every URL a source supplies goes through `app/ingest_policy.py`: only public `http(s)` destinations are fetched, each redirect hop is re-checked, and link-local addresses (cloud metadata) are always refused. Internal hosts — an intranet Confluence, a self-hosted Jira — must be listed in `ingestion.allowed_internal_hosts` (hostnames, `*.domain` wildcards, or CIDRs). Pages are downloaded through that policy and handed to trafilatura for extraction only; crawl4ai results are dropped when the browser lands on a disallowed host. Custom sources' local `paths` are off unless `ingestion.local_path_roots` names folders, and every file (symlinks included) must resolve inside one. LLM provider URLs are not subject to this — local models on `localhost` keep working.
+
 ### Fallback Behavior
 
 For static HTML pages, the pipeline tries trafilatura first. If trafilatura returns insufficient content (< 50 characters), it automatically falls back to crawl4ai's headless browser extraction.

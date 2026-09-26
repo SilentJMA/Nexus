@@ -4,11 +4,8 @@ from __future__ import annotations
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
 
 pytestmark = pytest.mark.asyncio
-
-DB_URL = "postgresql+asyncpg://ck_user:ck_password@localhost:5432/nexus"
 
 
 # ---------------------------------------------------------------------------
@@ -129,7 +126,10 @@ class TestSources:
     async def test_source_response_shape(self, client, auth_headers):
         resp = await client.get("/api/sources", headers=auth_headers)
         source = resp.json()[0]
-        assert set(source.keys()) == {"id", "name", "type", "sync_status", "last_sync_at", "last_error"}
+        assert set(source.keys()) == {
+            "id", "name", "type", "sync_status", "last_sync_at", "last_error",
+            "document_count", "project_ids", "config", "sync_schedule",
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -176,7 +176,9 @@ class TestProjects:
     async def test_project_response_shape(self, client, auth_headers):
         resp = await client.get("/api/projects", headers=auth_headers)
         project = resp.json()[0]
-        assert set(project.keys()) == {"id", "name", "description", "created_at"}
+        assert set(project.keys()) == {
+            "id", "name", "description", "created_at", "member_count", "source_count", "can_edit",
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -191,10 +193,22 @@ class TestQuery:
         )
         assert resp.status_code in (401, 403)
 
-    async def test_query_streams_sse(self, client, auth_headers):
+    async def test_query_streams_sse(self, client, auth_headers, monkeypatch):
         """The query endpoint returns SSE events. With no LLM API keys configured,
         the synthesis step emits an error event, but the pipeline stages before
         it (search + evidence) work correctly."""
+        # Stub the embedder so search doesn't depend on the machine's config.yaml
+        # (the default embeds with OpenAI, which refuses to run without a key).
+        from app.models.schema import SlackEmbedding
+        from app.providers.registry import ProviderRegistry
+
+        dim = SlackEmbedding.__table__.c.embedding.type.dim
+
+        class _ZeroEmbedder:
+            async def embed(self, texts, **kwargs):
+                return [[0.0] * dim for _ in texts]
+
+        monkeypatch.setattr(ProviderRegistry, "get_embed_provider", lambda self: _ZeroEmbedder())
         resp = await client.post(
             "/api/query",
             headers=auth_headers,
@@ -212,7 +226,7 @@ class TestQuery:
         resp = await client.post(
             "/api/query",
             headers=auth_headers,
-            json={"query": "test"},
+            json={"project_ids": []},
         )
         assert resp.status_code == 422
 
@@ -233,90 +247,66 @@ class TestQuery:
 
 
 # ---------------------------------------------------------------------------
-# Database integrity (uses its own engine to avoid event loop conflicts)
+# Database integrity
 # ---------------------------------------------------------------------------
 
 class TestDatabaseIntegrity:
-    async def test_pgvector_extension_loaded(self):
-        engine = create_async_engine(DB_URL, echo=False)
-        try:
-            async with engine.connect() as conn:
-                result = await conn.execute(
-                    text("SELECT extname FROM pg_extension WHERE extname = 'vector'")
-                )
-                row = result.fetchone()
-                assert row is not None
-                assert row[0] == "vector"
-        finally:
-            await engine.dispose()
+    async def test_pgvector_extension_loaded(self, engine):
+        async with engine.connect() as conn:
+            result = await conn.execute(
+                text("SELECT extname FROM pg_extension WHERE extname = 'vector'")
+            )
+            row = result.fetchone()
+            assert row is not None
+            assert row[0] == "vector"
 
-    async def test_pg_trgm_extension_loaded(self):
-        engine = create_async_engine(DB_URL, echo=False)
-        try:
-            async with engine.connect() as conn:
-                result = await conn.execute(
-                    text("SELECT extname FROM pg_extension WHERE extname = 'pg_trgm'")
-                )
-                row = result.fetchone()
-                assert row is not None
-        finally:
-            await engine.dispose()
+    async def test_pg_trgm_extension_loaded(self, engine):
+        async with engine.connect() as conn:
+            result = await conn.execute(
+                text("SELECT extname FROM pg_extension WHERE extname = 'pg_trgm'")
+            )
+            row = result.fetchone()
+            assert row is not None
 
-    async def test_embeddings_unified_view_exists(self):
-        engine = create_async_engine(DB_URL, echo=False)
-        try:
-            async with engine.connect() as conn:
-                result = await conn.execute(
-                    text("SELECT table_name FROM information_schema.views WHERE table_name = 'embeddings_unified'")
-                )
-                assert result.fetchone() is not None
-        finally:
-            await engine.dispose()
+    async def test_embeddings_unified_view_exists(self, engine):
+        async with engine.connect() as conn:
+            result = await conn.execute(
+                text("SELECT table_name FROM information_schema.views WHERE table_name = 'embeddings_unified'")
+            )
+            assert result.fetchone() is not None
 
-    async def test_all_tables_exist(self):
+    async def test_all_tables_exist(self, engine):
         expected = {
             "users", "projects", "project_sources", "project_members",
             "data_sources", "api_keys", "audit_log", "term_stats",
             "slack_embeddings", "code_embeddings", "wiki_embeddings", "custom_embeddings",
         }
-        engine = create_async_engine(DB_URL, echo=False)
-        try:
-            async with engine.connect() as conn:
-                result = await conn.execute(
-                    text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-                )
-                tables = {row[0] for row in result.fetchall()}
-            assert expected.issubset(tables), f"Missing: {expected - tables}"
-        finally:
-            await engine.dispose()
+        async with engine.connect() as conn:
+            result = await conn.execute(
+                text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+            )
+            tables = {row[0] for row in result.fetchall()}
+        assert expected.issubset(tables), f"Missing: {expected - tables}"
 
-    async def test_embedding_table_has_vector_column(self):
-        engine = create_async_engine(DB_URL, echo=False)
-        try:
-            async with engine.connect() as conn:
-                result = await conn.execute(
-                    text(
-                        "SELECT data_type FROM information_schema.columns "
-                        "WHERE table_name = 'slack_embeddings' AND column_name = 'embedding'"
-                    )
+    async def test_embedding_table_has_vector_column(self, engine):
+        async with engine.connect() as conn:
+            result = await conn.execute(
+                text(
+                    "SELECT data_type FROM information_schema.columns "
+                    "WHERE table_name = 'slack_embeddings' AND column_name = 'embedding'"
                 )
-                row = result.fetchone()
-                assert row is not None
-                assert row[0] == "USER-DEFINED"
-        finally:
-            await engine.dispose()
+            )
+            row = result.fetchone()
+            assert row is not None
+            assert row[0] == "USER-DEFINED"
 
-    async def test_hnsw_indexes_exist(self):
-        engine = create_async_engine(DB_URL, echo=False)
-        try:
-            async with engine.connect() as conn:
-                result = await conn.execute(
-                    text(
-                        "SELECT indexname FROM pg_indexes "
-                        "WHERE tablename = 'slack_embeddings' AND indexname LIKE '%hnsw%'"
-                    )
+    async def test_hnsw_indexes_exist(self, engine):
+        async with engine.connect() as conn:
+            result = await conn.execute(
+                text(
+                    "SELECT indexname FROM pg_indexes "
+                    "WHERE tablename = 'slack_embeddings' AND indexname LIKE '%hnsw%'"
                 )
-                row = result.fetchone()
-                assert row is not None
-        finally:
-            await engine.dispose()
+            )
+            row = result.fetchone()
+            assert row is not None

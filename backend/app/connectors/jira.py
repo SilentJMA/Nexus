@@ -27,6 +27,7 @@ from uuid import UUID
 
 import httpx
 
+from app.ingest_policy import GuardedTransport
 from app.net import RetryingTransport
 
 from app.connectors.base import EmbeddingRow, RawDocument
@@ -65,7 +66,8 @@ class JiraConnector:
         self._projects = [str(p).strip() for p in config.get("projects", []) if p]
         self._extra_jql = str(config.get("jql") or "").strip()
         self._tags = dict(config.get("tags") or {})
-        self._client = httpx.AsyncClient(timeout=30.0, transport=RetryingTransport())
+        # base_url is source-supplied (Jira Server/DC may be internal): policy-checked.
+        self._client = httpx.AsyncClient(timeout=30.0, transport=GuardedTransport(RetryingTransport()))
 
     async def fetch(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:
         since_iso: str | None = None

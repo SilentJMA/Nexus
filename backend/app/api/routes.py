@@ -17,6 +17,7 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from pathlib import Path
 
+from app import ingest_policy
 from app.query.orchestrator import HISTORY_TURNS
 from app import cache as answer_cache
 from app.api.auth import get_current_user, require_role, _hash_key
@@ -94,6 +95,10 @@ from app.models.schema import (
 
 router = APIRouter(prefix="/api")
 
+# Viewers are read-only (docs/wiki/07_api.md): anything that creates, changes,
+# syncs or deletes shared sources/projects/uploads needs member or admin.
+require_writer = require_role("admin", "member")
+
 
 def _source_response(details: SourceWithDetails) -> SourceResponse:
     from app.secrets import redact_config
@@ -126,7 +131,7 @@ async def health_check() -> dict[str, str]:
     return {"status": "ok"}
 
 
-NEXUS_VERSION = "0.1.0"
+NEXUS_VERSION = "0.2.0-beta.1"
 GITHUB_REPO = "SilentJMA/DieKG"
 _update_cache: dict[str, Any] = {"data": None, "checked_at": 0.0}
 
@@ -588,7 +593,7 @@ async def list_sources(
 async def create_source(
     body: SourceCreateRequest,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_writer),
 ) -> SourceResponse:
     db: AsyncSession = request.state.db
     source = await SourcesRepository(db).create(
@@ -605,11 +610,14 @@ async def update_source(
     source_id: UUID,
     body: SourceUpdateRequest,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_writer),
 ) -> SourceResponse:
     db: AsyncSession = request.state.db
     repo = SourcesRepository(db)
     await repo.update(source_id, name=body.name, config=body.config, sync_schedule=body.sync_schedule)
+    # Field names only -- config values may hold credentials.
+    changed = [f for f in ("name", "config", "sync_schedule") if getattr(body, f) is not None]
+    await _record_audit(db, user.id, "update_source", f"sources/{source_id}", {"fields": changed})
     await db.commit()
     return _source_response(await repo.get_with_details(source_id))
 
@@ -618,7 +626,7 @@ async def update_source(
 async def sync_source(
     source_id: UUID,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_writer),
 ) -> dict[str, str]:
     db: AsyncSession = request.state.db
     source = await SourcesRepository(db).get(source_id)
@@ -638,6 +646,9 @@ async def sync_source(
             + " Configure them in Settings → LLM Providers before syncing.",
         )
 
+    await _record_audit(db, user.id, "sync_source", f"sources/{source.id}", {"name": source.name})
+    await db.commit()
+
     scheduler: "SyncScheduler" = request.app.state.scheduler
     import asyncio
     asyncio.create_task(scheduler._sync_source(source.id, source.type.value, trigger="manual"))
@@ -648,7 +659,7 @@ async def sync_source(
 async def test_source_connection(
     body: TestConnectionRequest,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_writer),
 ) -> dict[str, Any]:
     """Test a source connection before saving."""
     import httpx as _httpx
@@ -731,10 +742,11 @@ async def test_source_connection(
 
         from app.connectors.web_pipeline import detect_strategy
 
-        async with _httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+        async with ingest_policy.guarded_client(timeout=10.0, follow_redirects=True) as client:
             url_results = []
             for url in urls[:5]:
                 try:
+                    await ingest_policy.check_url(url)
                     resp = await client.head(url)
                     strategy = await detect_strategy(url)
                     url_results.append({
@@ -756,10 +768,11 @@ async def test_source_connection(
 async def delete_source(
     source_id: UUID,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_writer),
 ) -> None:
     db: AsyncSession = request.state.db
-    await SourcesRepository(db).delete(source_id)
+    source = await SourcesRepository(db).delete(source_id)
+    await _record_audit(db, user.id, "delete_source", f"sources/{source_id}", {"name": source.name})
     await db.commit()
 
 
@@ -767,7 +780,7 @@ async def delete_source(
 # Projects
 # ---------------------------------------------------------------------------
 
-def _project_response(pwc: ProjectWithCounts) -> ProjectResponse:
+def _project_response(pwc: ProjectWithCounts, *, can_edit: bool = True) -> ProjectResponse:
     p = pwc.project
     return ProjectResponse(
         id=str(p.id),
@@ -776,6 +789,7 @@ def _project_response(pwc: ProjectWithCounts) -> ProjectResponse:
         created_at=p.created_at.isoformat() if p.created_at else "",
         member_count=pwc.member_count,
         source_count=pwc.source_count,
+        can_edit=can_edit,
     )
 
 
@@ -784,20 +798,25 @@ async def list_projects(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> list[ProjectResponse]:
-    projects = await ProjectsRepository(request.state.db).list_with_counts()
-    return [_project_response(p) for p in projects]
+    repo = ProjectsRepository(request.state.db)
+    editable = await repo.editable_project_ids(user)
+    return [
+        _project_response(p, can_edit=editable is None or p.project.id in editable)
+        for p in await repo.list_with_counts()
+    ]
 
 
 @router.post("/projects", status_code=status.HTTP_201_CREATED)
 async def create_project(
     body: ProjectCreateRequest,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_writer),
 ) -> ProjectResponse:
     db: AsyncSession = request.state.db
     project = await ProjectsRepository(db).create(
         name=body.name, description=body.description, created_by=user.id
     )
+    await _record_audit(db, user.id, "create_project", f"projects/{project.id}", {"name": project.name})
     await db.commit()
     await db.refresh(project)
     return _project_response(ProjectWithCounts(project=project, member_count=1, source_count=0))
@@ -808,10 +827,11 @@ async def update_project(
     project_id: UUID,
     body: ProjectUpdateRequest,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_writer),
 ) -> ProjectResponse:
     db: AsyncSession = request.state.db
     repo = ProjectsRepository(db)
+    await repo.ensure_editable_by(project_id, user)
     await repo.update(project_id, name=body.name, description=body.description)
     await db.commit()
     return _project_response(await repo.get_with_counts(project_id))
@@ -832,10 +852,12 @@ async def set_project_sources(
     project_id: UUID,
     body: ProjectSourceRequest,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_writer),
 ) -> dict[str, Any]:
     db: AsyncSession = request.state.db
-    count = await ProjectsRepository(db).set_sources(project_id, body.source_ids)
+    repo = ProjectsRepository(db)
+    await repo.ensure_editable_by(project_id, user)
+    count = await repo.set_sources(project_id, body.source_ids)
     await db.commit()
     await answer_cache.bump_project_generation([str(project_id)])
     return {"status": "ok", "source_count": count}
@@ -846,10 +868,12 @@ async def add_source_to_project(
     project_id: UUID,
     source_id: UUID,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_writer),
 ) -> dict[str, str]:
     db: AsyncSession = request.state.db
-    linked = await ProjectsRepository(db).add_source(project_id, source_id)
+    repo = ProjectsRepository(db)
+    await repo.ensure_editable_by(project_id, user)
+    linked = await repo.add_source(project_id, source_id)
     if not linked:
         return {"status": "already_linked"}
     await db.commit()
@@ -862,10 +886,12 @@ async def remove_source_from_project(
     project_id: UUID,
     source_id: UUID,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_writer),
 ) -> None:
     db: AsyncSession = request.state.db
-    await ProjectsRepository(db).remove_source(project_id, source_id)
+    repo = ProjectsRepository(db)
+    await repo.ensure_editable_by(project_id, user)
+    await repo.remove_source(project_id, source_id)
     await db.commit()
     await answer_cache.bump_project_generation([str(project_id)])
 
@@ -874,10 +900,13 @@ async def remove_source_from_project(
 async def delete_project(
     project_id: UUID,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_writer),
 ) -> None:
     db: AsyncSession = request.state.db
-    await ProjectsRepository(db).delete(project_id)
+    repo = ProjectsRepository(db)
+    await repo.ensure_editable_by(project_id, user)
+    project = await repo.delete(project_id)
+    await _record_audit(db, user.id, "delete_project", f"projects/{project_id}", {"name": project.name})
     await db.commit()
 
 
@@ -1046,7 +1075,7 @@ async def _resize_embedding_columns(engine: Any, new_dim: int) -> None:
         "CREATE VIEW embeddings_unified AS "
         + " UNION ALL ".join(
             f"SELECT id, source_id, source_ref, embedding, content, raw_summary, metadata, "
-            f"created_at, updated_at, '{t.split('_')[0]}' AS source_type FROM {t}"
+            f"created_at, updated_at, '{t.split('_')[0]}' AS source_type, content_tsv FROM {t}"
             for t in _EMBEDDING_TABLES
         )
     )
@@ -1099,6 +1128,7 @@ async def update_settings(
     old_dim = request.app.state.settings.providers.embedding_dim
     new_settings = load_settings()
     request.app.state.settings = new_settings
+    ingest_policy.configure(new_settings.ingestion)
 
     if body.providers or body.search:
         new_registry = ProviderRegistry(new_settings.providers)
@@ -1135,7 +1165,7 @@ async def update_settings(
 async def test_provider(
     body: ProviderTestRequest,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role("admin")),
 ) -> dict[str, Any]:
     """Make a tiny real call against a provider/model to verify the configuration."""
     import asyncio
@@ -1209,7 +1239,7 @@ async def test_provider(
 async def list_provider_models(
     body: ProviderModelsRequest,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role("admin")),
 ) -> dict[str, Any]:
     """Fetch the live list of models a provider exposes, so they can be picked from a list.
 

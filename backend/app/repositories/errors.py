@@ -62,11 +62,30 @@ class SyncInProgressError(ConflictError):
         super().__init__(detail)
 
 
+class CredentialReentryRequiredError(DomainError):
+    """The server URL changed but the stored credential was kept via the sentinel."""
+
+    def __init__(
+        self,
+        detail: str = "The server URL changed: re-enter the credential for the new server.",
+    ) -> None:
+        super().__init__(detail)
+
+
 # --- Project invariants ----------------------------------------------------
 
 
 class ProjectNotFoundError(NotFoundError):
     def __init__(self, detail: str = "Project not found") -> None:
+        super().__init__(detail)
+
+
+class ProjectAccessDeniedError(DomainError):
+    """A non-admin tried to change a project they aren't an editing member of."""
+
+    status_code = 403
+
+    def __init__(self, detail: str = "Only admins and members of this project can change it") -> None:
         super().__init__(detail)
 
 

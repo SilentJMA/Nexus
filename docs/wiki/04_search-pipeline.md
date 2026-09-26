@@ -74,12 +74,14 @@ DieKG runs up to seven retrievers in parallel, each targeting a different signal
 | Retriever | Index Type | Source Tables | Signal |
 |-----------|-----------|---------------|--------|
 | **Vector Similarity** | HNSW (cosine) | All embedding tables | Semantic meaning via dense embeddings |
-| **Full-Text Search** | GIN (tsvector) | All embedding tables | Keyword matching with PostgreSQL `ts_rank` |
+| **Full-Text Search** | none effective (seq scan over stored `content_tsv` — see note) | All embedding tables | Keyword matching with PostgreSQL `ts_rank_cd` × IDF, plus trigram `similarity` fallback |
 | **Thread Summary** | HNSW | `slack_embeddings` | Conversation thread context |
-| **Slack FTS** | GIN (trgm) | `slack_embeddings` | Fuzzy trigram matching on Slack messages |
+| **Slack FTS** | GIN on `content_tsv` (`ix_slack_embeddings_content_fts`) | `slack_embeddings` | `ts_rank_cd` keyword matching on Slack messages |
 | **Wiki Vector** | HNSW | `wiki_embeddings` | Documentation-specific semantic search |
 | **Code Search** | GIN (tsvector) | `code_embeddings` | Code-aware full-text with identifier matching |
 | **Graph** *(optional)* | HNSW + BFS | `entities`, `relations`, `communities` → `embeddings_unified` | Post-graph-rag entity/relation traversal; feature-flagged via `graph.enabled` |
+
+Both full-text retrievers read the stored `content_tsv` column, which has a GIN index (`ix_<table>_content_fts`, migration 013). Slack FTS uses the index. The Full-Text Search retriever's `OR similarity(content, query) > 0.1` fallback can't be served by any index, so it still scans every row, just without re-tokenising each one; see [Indexes](03_database.md#indexes).
 
 Each retriever returns a ranked list of `(document_id, score)` pairs. The retrievers query against project-scoped sources using the `project_sources` join table to filter embeddings to only those belonging to the active project.
 
@@ -177,7 +179,7 @@ The synthesizer receives the query and the top reranked evidence chunks, then ge
 
 The synthesizer receives the last 6 turns of the conversation plus numbered evidence, and is prompted to answer directly, use Markdown, and cite with `[n]` markers that the UI turns into clickable chips. Both the user question and the finished answer (with its citations) are persisted to `conversation_messages`, and a `query` audit entry is recorded for Analytics.
 
-The evidence block sent to the synthesizer is **size-budgeted** (`search.synthesis_max_chars_per_item` and `synthesis_max_total_chars`): each item is clipped at a whitespace boundary and items that no longer fit are listed header-only, keeping citations valid while bounding input tokens. The UI and stored citations always keep the full content — only the LLM input is shaped. A `synthesis timings: ttft=… stream=… total=…` line records time-to-first-token per query.
+The evidence block sent to the synthesizer is **size-budgeted** (`search.synthesis_max_chars_per_item` and `synthesis_max_total_chars`): each item is clipped at a whitespace boundary and items that no longer fit are listed header-only, keeping citations valid while bounding input tokens. The UI and stored citations always keep the full content — only the LLM input is shaped. Conversation history is budgeted the same way (`synthesis_max_history_chars`): whole question-and-answer turns are kept newest-first, the newest turn is clipped if it alone is too long, and older turns are dropped, so a long chat can't overflow a small-context model. A `synthesis timings: ttft=… stream=… total=…` line records time-to-first-token per query.
 
 Sources: [routes.py:86-118](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/api/routes.py#L86-L118)
 <!-- END:AUTOGEN diekg_04_search-pipeline_reranking-synthesis -->

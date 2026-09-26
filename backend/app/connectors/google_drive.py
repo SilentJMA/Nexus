@@ -32,7 +32,7 @@ from app.net import RetryingTransport
 from jose import jwt
 
 from app.connectors.base import EmbeddingRow, RawDocument
-from app.connectors.chunking import chunk_text, chunks_to_rows
+from app.connectors.chunking import chunk_markdown, chunks_to_rows
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +126,7 @@ class GoogleDriveConnector:
                 )
 
     async def transform(self, doc: RawDocument) -> list[EmbeddingRow]:
-        chunks = chunk_text(doc.content)
+        chunks = chunk_markdown(doc.content)
         return chunks_to_rows(doc, chunks, self._source_id)
 
     def get_watermark(self) -> dict[str, Any]:

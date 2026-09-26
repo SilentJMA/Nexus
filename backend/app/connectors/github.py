@@ -12,7 +12,7 @@ import httpx
 from app.net import RetryingTransport
 
 from app.connectors.base import EmbeddingRow, RawDocument
-from app.connectors.chunking import chunk_code, chunk_text, chunks_to_rows, is_code_language
+from app.connectors.chunking import chunk_code, chunk_markdown, chunks_to_rows, is_code_language
 
 logger = logging.getLogger(__name__)
 
@@ -203,7 +203,7 @@ class GitHubConnector:
         if is_code_language(language):
             chunks = chunk_code(doc.content, language)
         else:
-            chunks = chunk_text(doc.content)
+            chunks = chunk_markdown(doc.content)
 
         rows: list[EmbeddingRow] = []
         multi = len(chunks) > 1

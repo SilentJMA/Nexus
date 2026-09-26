@@ -190,3 +190,22 @@ cost_caps:
 sync:
   max_concurrent_scheduled: 3       # cadence-driven polls
   max_concurrent_manual: 2          # user-triggered "Sync now" clicks
+
+# ---------------------------------------------------------------------------
+# Ingestion policy (app/ingest_policy.py)
+#
+# Sources may only fetch public http(s) URLs. Loopback, private (10/8,
+# 172.16/12, 192.168/16), CGNAT and IPv6 ULA addresses are refused unless
+# listed here -- e.g. an intranet Confluence or self-hosted Jira. Link-local
+# addresses (169.254.0.0/16, where cloud metadata lives) are always refused.
+# Custom sources can ingest local files via `paths` only inside
+# local_path_roots; leave it empty to keep local-file ingestion off.
+# Restart the backend (or save any Settings section) after editing.
+# ---------------------------------------------------------------------------
+# ingestion:
+#   allowed_internal_hosts:
+#     - wiki.corp.example             # exact host
+#     - "*.corp.example"              # any subdomain
+#     - 10.20.0.0/16                  # a network
+#   local_path_roots:
+#     - /srv/nexus/docs

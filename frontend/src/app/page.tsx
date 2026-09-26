@@ -69,7 +69,8 @@ export default function Dashboard() {
     setMe(user);
     let onboardingDone = false;
     try { onboardingDone = localStorage.getItem("nexus-onboarding-complete") === "true"; } catch {}
-    if (projects.length === 0 && sourcesData.length === 0 && !onboardingDone) setShowOnboarding(true);
+    // The wizard creates a project and a source, which viewers aren't allowed to do.
+    if (projects.length === 0 && sourcesData.length === 0 && !onboardingDone && user?.role !== "viewer") setShowOnboarding(true);
     setLoading(false);
   }, []);
 
@@ -141,7 +142,7 @@ export default function Dashboard() {
             </p>
           </div>
           <div className="flex gap-2">
-            <QuickAction label={t("dash.addSource")} onClick={() => router.push("/sources")} icon="M12 4.5v15m7.5-7.5h-15" />
+            {me?.role !== "viewer" && <QuickAction label={t("dash.addSource")} onClick={() => router.push("/sources")} icon="M12 4.5v15m7.5-7.5h-15" />}
             <QuickAction label={t("dash.projects")} onClick={() => router.push("/projects")} icon="M2.25 12.75V12A2.25 2.25 0 0 1 4.5 9.75h15A2.25 2.25 0 0 1 21.75 12v.75m-8.69-6.44-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z" />
           </div>
         </div>
@@ -303,9 +304,9 @@ export default function Dashboard() {
                         </div>
                       </td>
                       <td className="px-5 py-3 text-right">
-                        <button onClick={() => handleSync(s.id)} disabled={busy} className="rounded-md border border-border px-2.5 py-1 text-2xs font-medium text-foreground hover:bg-secondary disabled:opacity-50">
+                        {me?.role !== "viewer" && <button onClick={() => handleSync(s.id)} disabled={busy} className="rounded-md border border-border px-2.5 py-1 text-2xs font-medium text-foreground hover:bg-secondary disabled:opacity-50">
                           {busy ? t("dash.syncingBtn") : t("dash.syncNow")}
-                        </button>
+                        </button>}
                       </td>
                     </tr>
                   );

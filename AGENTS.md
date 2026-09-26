@@ -59,7 +59,7 @@ cd DieKG
 ./setup.sh --seed                         # idempotent: creates .env + config.yaml,
                                           # generates SESSION_SECRET + ENCRYPTION_KEY,
                                           # builds, starts, migrates on boot, seeds demo data
-curl -fsS http://localhost:8000/health    # -> {"status":"ok"}
+curl -fsS http://localhost:8000/api/health    # -> {"status":"ok"}
 ```
 
 **Deployment guardrails:**
@@ -88,7 +88,7 @@ cd DieKG
 
 # 2. Wait for backend health
 echo "Waiting for backend..."
-until curl -fsS http://localhost:8000/health >/dev/null 2>&1; do sleep 2; done
+until curl -fsS http://localhost:8000/api/health >/dev/null 2>&1; do sleep 2; done
 echo "Backend healthy."
 
 # 3. Configure LLM providers (edit config.yaml programmatically)
@@ -98,10 +98,10 @@ docker compose restart backend
 
 # 4. Wait for restart
 sleep 5
-until curl -fsS http://localhost:8000/health >/dev/null 2>&1; do sleep 2; done
+until curl -fsS http://localhost:8000/api/health >/dev/null 2>&1; do sleep 2; done
 
 # 5. Verify
-curl -s http://localhost:8000/health
+curl -s http://localhost:8000/api/health
 curl -s http://localhost:3000 -o /dev/null -w "Frontend: HTTP %{http_code}\n"
 echo "Nexus is ready at http://localhost:3000"
 ```

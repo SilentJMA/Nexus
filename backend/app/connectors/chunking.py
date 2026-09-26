@@ -31,6 +31,126 @@ def chunk_text(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) 
     return chunks
 
 
+_HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
+_FENCE = re.compile(r"^[ \t]*(```|~~~)")
+_TABLE_ROW = re.compile(r"^[ \t]*\|")
+_TABLE_RULE = re.compile(r"^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(\|[ \t]*:?-{3,}:?[ \t]*)*\|?[ \t]*$")
+
+
+def _markdown_blocks(text: str) -> list[tuple[list[str], str, str]]:
+    """Split markdown into ``(heading_path, kind, block)``; kind is text, table, or code.
+
+    Headings inside code fences are content, not structure.
+    """
+    blocks: list[tuple[list[str], str, str]] = []
+    path: list[tuple[int, str]] = []
+    buf: list[str] = []
+    kind = "text"
+
+    def flush() -> None:
+        nonlocal buf, kind
+        block = "\n".join(buf).strip("\n")
+        if block.strip():
+            blocks.append(([title for _, title in path], kind, block))
+        buf, kind = [], "text"
+
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if _FENCE.match(line):
+            flush()
+            marker = _FENCE.match(line).group(1)
+            buf = [line]
+            i += 1
+            while i < len(lines):
+                buf.append(lines[i])
+                if lines[i].strip().startswith(marker):
+                    break
+                i += 1
+            kind = "code"
+            flush()
+        elif (m := _HEADING.match(line)):
+            flush()
+            level = len(m.group(1))
+            path = [(lvl, title) for lvl, title in path if lvl < level] + [(level, m.group(2))]
+        elif _TABLE_ROW.match(line) and i + 1 < len(lines) and _TABLE_RULE.match(lines[i + 1]):
+            flush()
+            while i < len(lines) and _TABLE_ROW.match(lines[i]):
+                buf.append(lines[i])
+                i += 1
+            kind = "table"
+            flush()
+            continue
+        elif not line.strip():
+            flush()
+        else:
+            buf.append(line)
+        i += 1
+    flush()
+    return blocks
+
+
+def _split_table(table: str, size: int) -> list[str]:
+    """Split an oversized table by rows, repeating the header on every piece."""
+    rows = table.split("\n")
+    header, body = rows[:2], rows[2:]
+    pieces: list[str] = []
+    current = list(header)
+    for row in body:
+        if len("\n".join(current + [row])) > size and len(current) > len(header):
+            pieces.append("\n".join(current))
+            current = list(header)
+        current.append(row)
+    pieces.append("\n".join(current))
+    return pieces
+
+
+def chunk_markdown(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> list[str]:
+    """Chunk markdown along its structure.
+
+    Each chunk opens with the heading path of its content (``Guide > Install >
+    Linux``) so a passage retrieved on its own still says what it is about.
+    Tables and code fences stay whole (an oversized table is split by rows with
+    its header repeated); consecutive small sections share a chunk. Text with no
+    headings or tables falls back to :func:`chunk_text`.
+    """
+    if len(text) <= size:
+        return [text]
+    blocks = _markdown_blocks(text)
+    if not any(kind == "table" or path for path, kind, _ in blocks):
+        return chunk_text(text, size, overlap)
+
+    chunks: list[str] = []
+    current: list[str] = []
+    current_path: list[str] | None = None
+
+    def emit() -> None:
+        nonlocal current, current_path
+        if current:
+            chunks.append("\n\n".join(current))
+        current, current_path = [], None
+
+    for path, kind, block in blocks:
+        crumb = " > ".join(path)
+        body_budget = size - (len(crumb) + 2 if crumb else 0)
+        if len(block) <= body_budget:
+            pieces = [block]
+        elif kind == "table":
+            pieces = _split_table(block, body_budget)
+        else:
+            pieces = chunk_text(block, max(body_budget, size // 2), overlap)
+        for piece in pieces:
+            addition = piece if path == current_path else (f"{crumb}\n\n{piece}" if crumb else piece)
+            if current and len("\n\n".join(current + [addition])) > size:
+                emit()
+                addition = f"{crumb}\n\n{piece}" if crumb else piece
+            current.append(addition)
+            current_path = path
+    emit()
+    return chunks
+
+
 _LANGUAGE_SPLITTERS: dict[str, list[re.Pattern[str]]] = {
     "python": [
         re.compile(r"^(?=class \w)", re.MULTILINE),

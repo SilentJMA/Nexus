@@ -9,6 +9,7 @@ from datetime import datetime
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     Column,
+    Computed,
     DateTime,
     Enum,
     ForeignKey,
@@ -20,7 +21,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy import BigInteger, Float, Numeric
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -171,6 +172,11 @@ def _embedding_table(tablename: str) -> type:
         content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
         embedding: Mapped[list[float]] = mapped_column(Vector(_get_embedding_dim()))
         content: Mapped[str] = mapped_column(Text, nullable=False)
+        # Postgres-maintained (migration 013); read by the FTS retrievers, never written.
+        # Deferred so ORM loads don't pull the tsvector over the wire.
+        content_tsv: Mapped[str | None] = mapped_column(
+            TSVECTOR, Computed("to_tsvector('english', content)", persisted=True), deferred=True,
+        )
         raw_summary: Mapped[str] = mapped_column(Text, default="")
         metadata_: Mapped[dict] = mapped_column("metadata", JSONB, default=dict)
         created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))

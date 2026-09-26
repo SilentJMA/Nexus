@@ -25,7 +25,8 @@ from app.models.schema import (
 from app.repositories.errors import SourceNotFoundError
 from app.repositories.sources import SourcesRepository
 
-_ZERO_VEC = [0.0] * 1536
+# Sized from the model: the column dimension follows config (providers.embedding_dim).
+_ZERO_VEC = [0.0] * SlackEmbedding.__table__.c.embedding.type.dim
 
 
 async def _clean(db: AsyncSession) -> None:
@@ -44,7 +45,8 @@ async def _user(db: AsyncSession) -> User:
 
 
 async def _add_slack_doc(db: AsyncSession, source_id) -> None:
-    db.add(SlackEmbedding(source_id=source_id, source_ref="r", embedding=_ZERO_VEC, content="hi"))
+    # (source_id, source_ref) is unique per embedding table, so each doc gets its own ref.
+    db.add(SlackEmbedding(source_id=source_id, source_ref=uuid.uuid4().hex, embedding=_ZERO_VEC, content="hi"))
     await db.flush()
 
 
