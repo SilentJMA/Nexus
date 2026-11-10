@@ -20,7 +20,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy import BigInteger, Float, Numeric
+from sqlalchemy import BigInteger, Boolean, Float, Numeric, SmallInteger
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -439,4 +439,89 @@ class TokenUsage(Base):
         Index("ix_token_usage_occurred_at", "occurred_at"),
         Index("ix_token_usage_user_id", "user_id"),
         Index("ix_token_usage_provider", "provider"),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Answer quality (migration 013)
+# ---------------------------------------------------------------------------
+
+class QueryEvaluation(Base):
+    """One row per answered query: heuristic scores, LLM-judge scores, feedback."""
+
+    __tablename__ = "query_evaluations"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+    )
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True,
+    )
+    message_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("conversation_messages.id", ondelete="SET NULL"), nullable=True,
+    )
+    project_ids: Mapped[list] = mapped_column(JSONB, default=list)
+    query: Mapped[str | None] = mapped_column(Text, nullable=True)
+    answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    citation_coverage: Mapped[float | None] = mapped_column(Float, nullable=True)
+    citation_validity: Mapped[float | None] = mapped_column(Float, nullable=True)
+    groundedness: Mapped[float | None] = mapped_column(Float, nullable=True)
+    relevance: Mapped[float | None] = mapped_column(Float, nullable=True)
+    overall: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    evidence_count: Mapped[int] = mapped_column(Integer, default=0)
+    evidence_used: Mapped[int] = mapped_column(Integer, default=0)
+    top_evidence_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    abstained: Mapped[bool] = mapped_column(Boolean, default=False)
+    cached: Mapped[bool] = mapped_column(Boolean, default=False)
+    flags: Mapped[list] = mapped_column(JSONB, default=list)
+
+    # skipped | pending | done | failed
+    judge_status: Mapped[str] = mapped_column(String(16), default="skipped")
+    judge_model: Mapped[str] = mapped_column(String(256), default="")
+    judge_rationale: Mapped[str] = mapped_column(Text, default="")
+    unsupported_claims: Mapped[list] = mapped_column(JSONB, default=list)
+
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # User feedback: 1 = helpful, -1 = not helpful.
+    feedback: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    feedback_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+    __table_args__ = (
+        Index("ix_query_evaluations_created_at", "created_at"),
+        Index("ix_query_evaluations_user_id", "user_id"),
+        Index("ix_query_evaluations_message_id", "message_id"),
+        Index("ix_query_evaluations_overall", "overall"),
+    )
+
+
+class GuardrailEvent(Base):
+    """One row per guardrail finding (blocked, redacted or flagged)."""
+
+    __tablename__ = "guardrail_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+    )
+    evaluation_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("query_evaluations.id", ondelete="SET NULL"), nullable=True,
+    )
+    stage: Mapped[str] = mapped_column(String(16), nullable=False)
+    rule: Mapped[str] = mapped_column(String(64), nullable=False)
+    action: Mapped[str] = mapped_column(String(16), nullable=False)
+    detail: Mapped[str] = mapped_column(String(512), default="")
+    # Secret-free preview of the query that triggered the finding.
+    query_preview: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+    __table_args__ = (
+        Index("ix_guardrail_events_created_at", "created_at"),
+        Index("ix_guardrail_events_rule", "rule"),
     )

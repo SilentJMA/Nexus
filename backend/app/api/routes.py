@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -293,6 +294,34 @@ async def query(
     await check_token_budget(request, user)
     await _check_instance_cost_cap(request)
 
+    settings = request.app.state.settings
+    eval_service = request.app.state.eval_service
+
+    # Input guardrail — runs after the rate limit (so probing is throttled)
+    # and before anything is stored or sent to a provider. A refusal is an
+    # SSE `error` event, the same shape the UI already renders for provider
+    # failures; the offending text is never persisted in full.
+    from app import guardrails
+    verdict = guardrails.check_query(body.query, settings.guardrails)
+    if verdict.blocked:
+        await eval_service.record_blocked(
+            user_id=user.id, query=body.query, findings=verdict.findings,
+        )
+        rule = next((f.rule for f in verdict.findings if f.action == "block"), "guardrail")
+
+        async def _refused():
+            yield _sse_event("error", {
+                "code": "guardrail_blocked", "rule": rule, "message": verdict.message,
+            })
+            yield _sse_event("done", {"blocked": True})
+
+        return StreamingResponse(
+            _refused(),
+            media_type="text/event-stream",
+            headers=_SSE_HEADERS,
+        )
+    query_text = verdict.text
+
     # Fresh per-request accumulator — every provider `cache.record_usage`
     # call in this task lands here, so we can post the exact totals at end.
     from app import usage
@@ -304,7 +333,7 @@ async def query(
     conversation = await conversations_repo.get_or_create(
         user_id=user.id,
         conversation_id=body.conversation_id,
-        title=body.query.strip()[:80] or "New conversation",
+        title=query_text.strip()[:80] or "New conversation",
         project_ids=body.project_ids,
     )
 
@@ -313,7 +342,7 @@ async def query(
     )
     history = [{"role": m.role, "content": m.content} for m in history_rows]
 
-    await conversations_repo.add_message(conversation.id, "user", body.query)
+    await conversations_repo.add_message(conversation.id, "user", query_text)
     await db.commit()
 
     conversation_id = str(conversation.id)
@@ -325,9 +354,13 @@ async def query(
 
         answer_parts: list[str] = []
         evidence: list[dict[str, Any]] = []
+        findings: list[guardrails.Finding] = list(verdict.findings)
+        failed = False
+        cached = False
+        t_start = time.perf_counter()
 
         async for evt in orchestrator.query(
-            text=body.query,
+            text=query_text,
             project_ids=body.project_ids,
             pipeline=pipeline,
             history=history,
@@ -336,18 +369,34 @@ async def query(
             filters=body.filters,
             is_disconnected=request.is_disconnected,
         ):
+            if evt.event == "guardrail":
+                # Internal: evidence-stage findings, persisted below.
+                for f in evt.data.get("findings", []):
+                    findings.append(guardrails.Finding(
+                        f.get("stage", "evidence"), f.get("rule", ""),
+                        f.get("action", "flag"), f.get("detail", ""),
+                    ))
+                continue
             yield evt.encode()
             if evt.event == "token":
                 answer_parts.append(evt.data.get("text", ""))
             elif evt.event == "evidence":
                 evidence = evt.data.get("items", [])
+            elif evt.event == "error":
+                failed = True
+            elif evt.event == "done":
+                cached = bool(evt.data.get("cached"))
+
+        latency_ms = int((time.perf_counter() - t_start) * 1000)
+        evaluation: dict[str, Any] | None = None
+        clean_answer = ""
 
         try:
             await _record_audit(
                 db, user.id, "query", f"conversations/{conversation_id}",
-                {"query": body.query, "project_ids": body.project_ids, "results": len(evidence)},
+                {"query": query_text, "project_ids": body.project_ids, "results": len(evidence)},
             )
-            await conversations_repo.add_message(
+            assistant_msg = await conversations_repo.add_message(
                 conversation.id, "assistant", "".join(answer_parts), citations=evidence
             )
             await db.execute(
@@ -355,6 +404,42 @@ async def query(
                 .where(Conversation.id == conversation.id)
                 .values(updated_at=func.now())
             )
+
+            # Evaluate the answer: heuristics inline (free), LLM judge queued
+            # below. In a savepoint so a scoring bug can never lose the message.
+            if not failed and answer_parts:
+                from app.query.orchestrator import _extract_related
+                clean_answer, _ = _extract_related("".join(answer_parts))
+                findings.extend(guardrails.scan_output(clean_answer, settings.guardrails))
+                try:
+                    async with db.begin_nested():
+                        evaluation = await eval_service.record(
+                            db,
+                            user_id=user.id,
+                            conversation_id=conversation.id,
+                            message_id=assistant_msg.id,
+                            project_ids=body.project_ids,
+                            query=query_text,
+                            answer=clean_answer,
+                            evidence=evidence,
+                            cached=cached,
+                            latency_ms=latency_ms,
+                            findings=findings,
+                        )
+                    if evaluation is not None:
+                        # Read before commit — the row expires afterwards.
+                        evaluation = {
+                            "id": evaluation.id,
+                            "flags": list(evaluation.flags or []),
+                            "judge": evaluation.judge_status,
+                        }
+                except Exception:
+                    evaluation = None
+                    logger.warning("Answer evaluation failed", exc_info=True)
+            elif findings:
+                await eval_service.record_blocked(
+                    user_id=user.id, query=query_text, findings=findings,
+                )
             await db.commit()
 
             # Attribute this query's LLM usage to the calling user with the
@@ -386,11 +471,29 @@ async def query(
         except Exception:
             logger.exception("Failed to persist query results")
 
+        if evaluation is not None:
+            # Lets the UI attach thumbs up / down to this answer.
+            yield _sse_event("evaluation", {
+                "id": str(evaluation["id"]),
+                "flags": evaluation["flags"],
+                "judge": evaluation["judge"],
+            })
+            if evaluation["judge"] == "pending":
+                eval_service.schedule_judge(
+                    evaluation["id"], query=query_text, answer=clean_answer, evidence=evidence,
+                )
+
     return StreamingResponse(
         _stream(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers=_SSE_HEADERS,
     )
+
+
+# no-transform: tells any proxy in the path (the Next.js rewrite, Caddy, nginx)
+# not to gzip the stream — compression buffers, and a buffered SSE stream
+# arrives all at once instead of token by token.
+_SSE_HEADERS = {"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"}
 
 
 def _sse_event(event: str, data: dict[str, Any]) -> str:
@@ -434,6 +537,18 @@ async def get_conversation(
     detail = await ConversationsRepository(request.state.db).get_with_messages(conversation_id, user.id)
     conv, msgs = detail.conversation, detail.messages
     summary = _conversation_summary(conv, len(msgs))
+
+    # Attach each answer's evaluation id + the user's own rating, so the
+    # thumbs survive a reload.
+    from app.models.schema import QueryEvaluation
+    evals: dict[Any, Any] = {}
+    if msgs:
+        rows = await request.state.db.execute(
+            select(QueryEvaluation.message_id, QueryEvaluation.id, QueryEvaluation.feedback)
+            .where(QueryEvaluation.message_id.in_([m.id for m in msgs]))
+        )
+        evals = {r.message_id: r for r in rows.all()}
+
     return ConversationDetail(
         **summary.model_dump(),
         messages=[
@@ -443,25 +558,12 @@ async def get_conversation(
                 content=m.content,
                 citations=list(m.citations or []),
                 created_at=m.created_at.isoformat() if m.created_at else "",
+                evaluation_id=str(evals[m.id].id) if m.id in evals else None,
+                feedback=evals[m.id].feedback if m.id in evals else None,
             )
             for m in msgs
         ],
     )
-
-
-@router.patch("/conversations/{conversation_id}")
-async def rename_conversation(
-    conversation_id: UUID,
-    body: ConversationRenameRequest,
-    request: Request,
-    user: User = Depends(get_current_user),
-) -> ConversationSummary:
-    db: AsyncSession = request.state.db
-    repo = ConversationsRepository(db)
-    conv = await repo.rename(conversation_id, user.id, title=body.title)
-    await db.commit()
-    count = await repo.message_count(conv.id)
-    return _conversation_summary(conv, count)
 
 
 # ---------------------------------------------------------------------------
@@ -661,107 +763,43 @@ async def test_source_connection(
     request: Request,
     user: User = Depends(require_writer),
 ) -> dict[str, Any]:
-    """Test a source connection before saving."""
-    import httpx as _httpx
+    """Test a source connection before (or after) saving.
 
+    When ``source_id`` is given, redacted secrets ("***") in the submitted
+    config are filled in from the stored, decrypted credentials — so an
+    existing source can be re-validated without retyping its token.
+    """
+    from app.connectors.validate import validate_source
+    from app.secrets import decrypt_config, merge_config_for_update
+
+    config = dict(body.config or {})
     source_type = body.type
-    config = body.config
+    if body.source_id:
+        source = await SourcesRepository(request.state.db).get(UUID(body.source_id))
+        if source is None:
+            raise SourceNotFoundError()
+        source_type = source.type.value
+        stored = source.config or {}
+        merged = merge_config_for_update(config, stored, source_type) if config else stored
+        config = decrypt_config(merged, source_type)
+    return await validate_source(source_type, config)
 
-    if source_type == "slack":
-        bot_token = config.get("bot_token", "") or config.get("user_token", "")
-        channels = config.get("channels", [])
-        if not bot_token:
-            return {"ok": False, "error": "A Slack token is required (bot or user)"}
 
-        async with _httpx.AsyncClient(timeout=10.0) as client:
-            # Test auth
-            auth_resp = await client.get(
-                "https://slack.com/api/auth.test",
-                headers={"Authorization": f"Bearer {bot_token}"},
-            )
-            auth_data = auth_resp.json()
-            if not auth_data.get("ok"):
-                return {"ok": False, "error": f"Auth failed: {auth_data.get('error', 'unknown')}"}
+@router.post("/sources/{source_id}/validate")
+async def validate_saved_source(
+    source_id: UUID,
+    request: Request,
+    user: User = Depends(require_writer),
+) -> dict[str, Any]:
+    """Run the connection checks against a saved source's stored credentials."""
+    from app.connectors.validate import validate_source
+    from app.secrets import decrypt_config
 
-            team_name = auth_data.get("team", "")
-            bot_user = auth_data.get("user", "")
-
-            # Test channel access if channels provided
-            channel_results = []
-            for ch_id in channels[:5]:
-                ch_id = ch_id.strip()
-                if not ch_id:
-                    continue
-                hist_resp = await client.get(
-                    "https://slack.com/api/conversations.history",
-                    headers={"Authorization": f"Bearer {bot_token}"},
-                    params={"channel": ch_id, "limit": 1},
-                )
-                hist_data = hist_resp.json()
-                if hist_data.get("ok"):
-                    msg_count = len(hist_data.get("messages", []))
-                    channel_results.append({"channel": ch_id, "ok": True, "has_messages": msg_count > 0})
-                else:
-                    channel_results.append({"channel": ch_id, "ok": False, "error": hist_data.get("error", "unknown")})
-
-            all_channels_ok = all(c["ok"] for c in channel_results) if channel_results else True
-            return {
-                "ok": all_channels_ok,
-                "team": team_name,
-                "bot_user": bot_user,
-                "channels": channel_results,
-                "error": None if all_channels_ok else "Some channels failed — check scopes and bot membership",
-            }
-
-    elif source_type == "code":
-        repos = config.get("repos", [])
-        token = config.get("token", "")
-        if not repos:
-            return {"ok": False, "error": "At least one repository is required"}
-
-        async with _httpx.AsyncClient(timeout=10.0) as client:
-            headers = {"Accept": "application/vnd.github.v3+json"}
-            if token:
-                headers["Authorization"] = f"token {token}"
-
-            repo_results = []
-            for repo in repos[:5]:
-                resp = await client.get(f"https://api.github.com/repos/{repo}", headers=headers)
-                if resp.status_code == 200:
-                    repo_results.append({"repo": repo, "ok": True})
-                else:
-                    repo_results.append({"repo": repo, "ok": False, "error": f"HTTP {resp.status_code}"})
-
-            all_ok = all(r["ok"] for r in repo_results)
-            return {"ok": all_ok, "repos": repo_results, "error": None if all_ok else "Some repos are not accessible"}
-
-    elif source_type == "custom":
-        urls = config.get("urls", [])
-        if not urls:
-            return {"ok": True, "message": "No URLs to test (file-only source)"}
-
-        from app.connectors.web_pipeline import detect_strategy
-
-        async with ingest_policy.guarded_client(timeout=10.0, follow_redirects=True) as client:
-            url_results = []
-            for url in urls[:5]:
-                try:
-                    await ingest_policy.check_url(url)
-                    resp = await client.head(url)
-                    strategy = await detect_strategy(url)
-                    url_results.append({
-                        "url": url,
-                        "ok": resp.status_code < 400,
-                        "status": resp.status_code,
-                        "strategy": strategy.value,
-                    })
-                except Exception as exc:
-                    url_results.append({"url": url, "ok": False, "error": str(exc)})
-
-            all_ok = all(u["ok"] for u in url_results)
-            return {"ok": all_ok, "urls": url_results, "error": None if all_ok else "Some URLs are not reachable"}
-
-    return {"ok": True, "message": f"No test available for source type: {source_type}"}
+    source = await SourcesRepository(request.state.db).get(source_id)
+    if source is None:
+        raise SourceNotFoundError()
+    source_type = source.type.value
+    return await validate_source(source_type, decrypt_config(source.config or {}, source_type))
 
 
 @router.delete("/sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)

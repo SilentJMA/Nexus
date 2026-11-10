@@ -19,10 +19,27 @@ fi
 
 # Point the backend at the repo-root config.yaml so it doesn't fall back to
 # defaults when started from a subshell.
-export DK_CONFIG_PATH="${DK_CONFIG_PATH:-$(pwd)/config.yaml}"
+# A relative DK_CONFIG_PATH (e.g. "./config.yaml" in .env) is relative to this
+# folder, but the backend runs from backend/ — where it would not be found,
+# and the app would silently start with built-in defaults. Make it absolute.
+DK_CONFIG_PATH="${DK_CONFIG_PATH:-$(pwd)/config.yaml}"
+case "$DK_CONFIG_PATH" in /*) ;; *) DK_CONFIG_PATH="$(pwd)/${DK_CONFIG_PATH#./}" ;; esac
+export DK_CONFIG_PATH
+if [ ! -f "$DK_CONFIG_PATH" ]; then
+  echo "[dev] config file not found: $DK_CONFIG_PATH — run ./setup.sh --local first" >&2
+  exit 1
+fi
 
 BACKEND_PORT="${BACKEND_PORT:-8000}"
 FRONTEND_PORT="${FRONTEND_PORT:-3000}"
+
+# The UI calls /api/* on its own origin; Next.js forwards those to the backend.
+export BACKEND_INTERNAL_URL="${BACKEND_INTERNAL_URL:-http://localhost:${BACKEND_PORT}}"
+
+if [ ! -x backend/.venv/bin/uvicorn ] || [ ! -d frontend/node_modules ]; then
+  echo "[dev] Dependencies are not installed yet. Run:  ./setup.sh --local" >&2
+  exit 1
+fi
 
 if [ -x "backend/.venv/bin/uvicorn" ]; then
   UVICORN=".venv/bin/uvicorn"   # resolved from inside backend/

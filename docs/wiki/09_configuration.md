@@ -1,321 +1,210 @@
-<!-- PAGE_ID: diekg_09_configuration -->
-<details>
-<summary>📚 Relevant source files</summary>
+# 9. Install and configure
 
-The following files were used as context for generating this wiki page:
+## Install
 
-- [config.py:1-84](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/config.py#L1-L84)
-- [config.example.yaml:1-62](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/config.example.yaml#L1-L62)
-- [docker-compose.yml:1-62](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/docker-compose.yml#L1-L62)
-- [Makefile:1-46](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/Makefile#L1-L46)
-
-</details>
-
-# Configuration and Deployment
-
-> **Related Pages**: [[Project Overview|01_overview.md]], [[LLM Provider System|05_providers.md]]
-
----
-
-<!-- BEGIN:AUTOGEN diekg_09_configuration_config-yaml -->
-## config.yaml Reference
-
-DieKG's primary configuration file is `config.yaml`, loaded by `config.py` with environment variable substitution ([config.py:10-30](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/config.py#L10-L30)). The config path defaults to `../config.yaml` relative to the backend directory and can be overridden via the `DK_CONFIG_PATH` environment variable.
-
-### Environment Variable Substitution
-
-Config values support `${VAR:-default}` syntax ([config.py:12-20](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/config.py#L12-L20)):
-
-```yaml
-providers:
-  embed:
-    api_key: ${OPENAI_API_KEY}              # Required — no default
-    model: ${EMBED_MODEL:-text-embedding-3-small}  # Optional with default
-```
-
-### Full Configuration Structure
-
-The canonical, fully commented reference is `config.example.yaml` in the repository root. Every section except `database` and `encryption` can also be edited from **Settings** in the web UI (admins only); the UI writes back to `config.yaml` and hot-reloads the backend.
-
-```yaml
-# Instance (Settings → General)
-app:
-  name: Nexus
-  url: ""                              # public URL used to build links
-  default_project_id: ""               # empty = all projects
-  query_log_retention_days: 90         # Analytics data purged after this
-  audit_log_retention_days: 365
-  stale_sync_timeout_minutes: 120      # watchdog resets syncs stuck in "running"
-
-# LLM capability routing (Settings → LLM Providers)
-providers:
-  embed:      { provider: openai,    model: text-embedding-3-small }
-  distill:    { provider: anthropic, model: claude-haiku-4-5-20251001 }
-  rerank:     { provider: openai,    model: gpt-4o-mini }
-  synthesize: { provider: anthropic, model: claude-sonnet-5 }
-  # per-capability api_key / base_url override the provider-level blocks below
-
-anthropic: { api_key: ${ANTHROPIC_API_KEY} }
-openai:    { api_key: ${OPENAI_API_KEY} }
-ollama:    { base_url: http://localhost:11434 }
-
-# Authentication (Settings → Authentication)
-auth:
-  oidc: { provider: google, client_id: ${OIDC_CLIENT_ID}, client_secret: ${OIDC_CLIENT_SECRET} }
-  oidc_issuer: ""                      # setting an issuer enables OIDC bearer auth
-  oidc_audience: ""
-  oidc_jwks_url: ""
-  default_role: member
-  allow_api_keys: true
-  require_project_scope: false
-  invite_expiry_days: 7                # accept-link lifetime for member invitations (1-365)
-  invite_allowed_domains: []           # empty = any domain; else only these email domains may be invited
-
-database:
-  url: ${DATABASE_URL:-postgresql+asyncpg://ck_user:ck_password@localhost:5432/nexus}
-  pool_size: 20
-  max_overflow: 10
-
-# Server (Settings → General → Server)
-server:
-  host: 0.0.0.0
-  port: 8000
-  log_level: info
-  cors_origins: [http://localhost:3000]
-
-# Search (Settings → Search)
-search:
-  rrf_k: 60
-  retriever_weights: { vector: 1.0, fulltext: 1.0, code: 1.0, wiki_vector: 1.0, slack_fts: 1.0, thread_summary: 1.0 }
-  rerank_enabled: true
-  rerank_top_n: 10
-  rerank_timeout_s: 4.0
-  max_results_per_source: 3
-  context_expansion_chunks: 2
-  context_expansion_top_n: 10          # only expand the top-N hits (one batched query)
-  synthesis_max_chars_per_item: 2000   # cap each evidence item sent to the synthesizer
-  synthesis_max_total_chars: 14000     # cap the whole evidence block (UI keeps full text)
-  synthesis_max_history_chars: 8000    # cap prior chat turns sent with a follow-up (newest kept)
-  age_decay: { slack_half_life_days: 90, wiki_half_life_days: 365, code_half_life_days: 180, custom_half_life_days: 365 }
-  answer_cache:                        # opt-in semantic answer cache (default off)
-    enabled: false
-    project_ids: []                    # only these projects are eligible
-    similarity_threshold: 0.97         # cosine similarity for a cache hit
-    ttl_seconds: 3600
-    max_entries_per_scope: 32
-
-encryption:
-  key: ${ENCRYPTION_KEY}
-```
-
-### Pydantic Models
-
-The configuration is validated via Pydantic models in `backend/app/config.py`:
-
-| Model | Fields | Description |
-|-------|--------|-------------|
-| `Settings` | `app`, `providers`, `auth`, `database`, `server`, `search` | Top-level config container |
-| `AppConfig` | `name`, `url`, `default_project_id`, `query_log_retention_days`, `audit_log_retention_days`, `stale_sync_timeout_minutes` | Instance identity, retention and watchdog |
-| `ProviderModelConfig` | `provider`, `model`, `api_key`, `base_url` | Per-capability provider settings |
-| `ProvidersConfig` | `embed`, `distill`, `rerank`, `synthesize` | All 4 capability mappings |
-| `AuthConfig` | `oidc_provider`, `oidc_client_id`, `oidc_client_secret`, `oidc_issuer`, `oidc_audience`, `oidc_jwks_url`, `default_role`, `allow_api_keys`, `require_project_scope`, `invite_expiry_days`, `invite_allowed_domains` | `auth.oidc.*` is flattened into these fields; unresolved `${VAR}` values become empty. `invite_*` control the invitation link TTL and email-domain allow-list, edited under Settings → Authentication → Invitations |
-| `SearchConfig` | `rrf_k`, `retriever_weights`, `rerank_enabled`, `rerank_top_n`, `rerank_timeout_s`, `max_results_per_source`, `context_expansion_chunks`, `context_expansion_top_n`, `synthesis_max_chars_per_item`, `synthesis_max_total_chars`, `synthesis_max_history_chars`, `age_decay`, `answer_cache` | Pipeline tuning + context shaping |
-| `AnswerCacheConfig` | `enabled`, `project_ids`, `similarity_threshold`, `ttl_seconds`, `max_entries_per_scope` | Opt-in per-project semantic answer cache (default off) |
-| `RateLimitsConfig` | `enabled`, `admin`, `member`, `viewer` (each a `RateLimitTier` — `requests_per_hour` + `daily_token_budget`), `anon_requests_per_minute` | Per-role rate-limit tiers; per-user overrides live on the `users` row (`rate_limit_override` / `token_budget_override`). Anonymous IP bucket applied to `/setup/*` and `/invitations/{lookup,accept}` |
-| `IngestionConfig` | `enable_ocr`, `allowed_internal_hosts`, `local_path_roots` | OCR for uploads; which internal hosts sources may fetch from (hostnames, `*.domain`, CIDRs — everything non-public is refused otherwise, link-local always); folders custom sources may read via `paths` (empty = disabled) |
-| `CostCapsConfig` | `enabled`, `daily_usd_ceiling`, `warn_at_fraction`, `usage_retention_days` | Instance-wide daily $ ceiling for LLM spend. Hard 429 at 100%, warn header at 80%. Backing table `token_usage` (migration 012), purged after `usage_retention_days` |
-| `SyncConfig` | `max_concurrent_scheduled`, `max_concurrent_manual` | Two-semaphore concurrency for the sync scheduler so scheduled polls can't starve user-triggered "Sync now" clicks |
-| `GraphConfig` | `enabled`, `min_chunk_chars`, `max_chunks_per_sync`, `extraction_batch_size`, `community_min_size` | Optional graph-augmented retrieval — LLM entity/relation extraction during sync (migration 009) |
-| `DatabaseConfig` | `url`, `pool_size`, `max_overflow`, `pool_pre_ping` | Database connection |
-| `ServerConfig` | `host`, `port`, `log_level`, `cors_origins` | Server binding |
-
-Sources: [config.py:1-84](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/config.py#L1-L84), [config.example.yaml:1-62](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/config.example.yaml#L1-L62)
-<!-- END:AUTOGEN diekg_09_configuration_config-yaml -->
-
----
-
-<!-- BEGIN:AUTOGEN diekg_09_configuration_env-vars -->
-## Environment Variables
-
-### .env File
-
-The `.env` file (copied from `.env.example`) provides secrets that `config.yaml` references via `${VAR}` substitution:
-
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `ANTHROPIC_API_KEY` | If using Anthropic | Anthropic API key (`sk-ant-...`) |
-| `OPENAI_API_KEY` | If using OpenAI | OpenAI API key (`sk-...`) |
-| `OPENROUTER_API_KEY` | If using OpenRouter | Read through the `openrouter:` section of `config.yaml` |
-| `DATABASE_URL` | Yes (local dev) | PostgreSQL connection string, used by the app and by Alembic (`CK_DATABASE_URL` overrides it for migrations). Docker Compose builds it from the `POSTGRES_*` values |
-| `POSTGRES_PORT` | No | Host port of the Docker Postgres (default 5432). Change it, and `DATABASE_URL`, if another Postgres already listens there |
-| `REDIS_URL` | No | Redis connection string, default `redis://localhost:6379/0`; compose sets `redis://redis:6379/0`. Optional: without Redis, caches are per-process and rate limits / token budgets are off |
-| `SESSION_SECRET` | Yes | Session signing secret (generated by `setup.sh` / `npm run setup`) |
-| `ENCRYPTION_KEY` | Yes | Fernet key for source credentials at rest (generated by `setup.sh` / `npm run setup`) |
-| `NEXT_PUBLIC_API_URL` | No | Backend origin the browser calls (default `http://localhost:8000`); also added to the frontend CSP `connect-src` |
-| `DK_CONFIG_PATH` | No | Override config.yaml location |
-| `OIDC_CLIENT_ID` | If using OIDC | OIDC provider client ID |
-| `OIDC_CLIENT_SECRET` | If using OIDC | OIDC provider client secret |
-
-The OIDC issuer is not an environment variable: set `auth.oidc_issuer` in `config.yaml`.
-
-An unresolved `${VAR}` in `config.yaml` (the variable isn't set) is treated as empty, so a provider whose key
-variable is missing shows up as *not configured* instead of sending the literal placeholder as its key.
-
-### Docker Compose Variables
-
-The `docker-compose.yml` passes environment variables to containers ([docker-compose.yml:10-17](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/docker-compose.yml#L10-L17)):
-
-| Variable | Container | Default |
-|----------|-----------|---------|
-| `POSTGRES_USER` | postgres | `ck_user` |
-| `POSTGRES_PASSWORD` | postgres | `ck_password` (`.env.example` ships a placeholder that the setup scripts replace) |
-| `POSTGRES_DB` | postgres | `nexus` |
-| `REDIS_URL` | backend | `redis://redis:6379/0` |
-| `NEXT_PUBLIC_API_URL` | frontend | `http://localhost:8000` |
-
-Sources: [docker-compose.yml:10-17](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/docker-compose.yml#L10-L17), [config.py:10-30](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/config.py#L10-L30)
-<!-- END:AUTOGEN diekg_09_configuration_env-vars -->
-
----
-
-<!-- BEGIN:AUTOGEN diekg_09_configuration_docker -->
-## Docker Compose Setup
-
-All services are defined in `docker-compose.yml` ([docker-compose.yml:1-62](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/docker-compose.yml#L1-L62)):
+| You are on | Do this | You need |
+|---|---|---|
+| **macOS** | double-click `Nexus.command` | Homebrew — the launcher installs the rest after asking |
+| **Windows** | double-click `Nexus.bat` | Docker Desktop |
+| **Linux** | `./setup.sh` | Docker, *or* Python 3.12+, Node 20+ and PostgreSQL with pgvector |
+| **A server, for a team** | `./setup.sh --prod --hostname kb.example.com` | Linux, Docker with Compose 2.24+, DNS pointing at the server, one LLM provider key |
 
 ```mermaid
-graph TD
-    subgraph DockerNetwork
-        PG["PostgreSQL 17"]
-        RD["Redis 7"]
-        BE["Backend FastAPI"]
-        FE["Frontend Next.js"]
-    end
-
-    FE -->|"port 3000 -> 8000"| BE
-    BE -->|"port 5432"| PG
-    BE -->|"port 6379"| RD
-
-    PG --- V1["pgdata volume"]
-    RD --- V2["redis-data volume"]
+flowchart TD
+    A[Start setup] --> B[Check this machine]
+    B --> C{Anything missing?}
+    C -->|yes| D["Print each problem with the command that fixes it"] --> E[You fix it, run setup again] --> B
+    C -->|no| F[Create .env and config.yaml — never overwrite existing ones]
+    F --> G[Generate secrets and a database password]
+    G --> H{Mode}
+    H -->|local| I[Install dependencies; create database if needed]
+    H -->|docker / prod| J[Build and start containers]
+    I & J --> K[App starts and brings its database schema up to date]
+    K --> L[Open the URL → Create Admin Account]
 ```
 
-### Services
+There is **no database migration step**, on install or upgrade. The app does it itself each time
+it starts ([3. Database](03_database.md)).
 
-| Service | Image | Ports | Volumes | Health Check |
-|---------|-------|-------|---------|-------------|
-| `postgres` | `pgvector/pgvector:pg17` | `5432:5432` | `pgdata:/var/lib/postgresql/data`, `./docker/postgres/init.sql` | `pg_isready` |
-| `redis` | `redis:7-alpine` | `6379:6379` | `redis-data:/data` | `redis-cli ping` |
-| `backend` | Built from `./backend` | `8000:8000` | `./config.yaml:/app/config.yaml:ro`, `backend_uploads:/app/uploads` | `curl /api/health` |
-| `frontend` | Built from `./frontend` | `3000:3000` | — | (waits on backend health) |
+### Modes
 
-All four services declare `restart: unless-stopped`.
+| Mode | Flag | Runs | For |
+|---|---|---|---|
+| Local | `--local` (add `--start` to launch) | backend and frontend natively with hot reload; Postgres and Redis from Docker if it is running, otherwise the PostgreSQL already on the machine | trying it out, development |
+| Docker | `--docker` | everything in containers on localhost | a single machine, no toolchain |
+| Production | `--prod --hostname <fqdn>` | containers behind Caddy with automatic HTTPS; only ports 80 and 443 exposed | a team |
 
-### Startup Order
+The first run asks which mode (or pass a flag); the choice is saved as `NEXUS_MODE` in `.env`.
 
-The `depends_on` + healthcheck configuration ensures services start in order:
-1. PostgreSQL starts first (with `init.sql` running pgvector + pg_trgm extensions)
-2. Redis starts in parallel with PostgreSQL
-3. Backend waits for PostgreSQL and Redis health checks, then **runs
-   `alembic upgrade head` on boot** (`backend/entrypoint.sh`) before serving
-4. Frontend waits until the backend reports healthy (`/api/health`)
+### When something is missing
 
-> **One-command bootstrap:** `./setup.sh` scaffolds `.env`/`config.yaml`,
-> generates `SESSION_SECRET` + `ENCRYPTION_KEY`, builds, starts, and waits for
-> health. It is idempotent and non-interactive. See `DEPLOYMENT.md`.
->
-> **Local mode (Apple Silicon, no cloud keys):** `./setup.sh --local` — or
-> `make local` — runs only Postgres and Redis in Docker; the backend and
-> frontend run natively via `./dev.sh`, and all four LLM capabilities are
-> pointed at a local Ollama with sensible defaults for 36 GB of RAM. Uses
-> `config.local.example.yaml` (`embedding_dim: 768`, `nomic-embed-text` for
-> embeddings, `llama3.2:3b` for distill/rerank, `qwen2.5:7b-instruct` for
-> synthesis). Pulls the three models the first time it detects Ollama on
-> `$PATH`. Nothing else needs configuring before the first query.
->
-> **Production mode:** `./setup.sh --prod --hostname <fqdn>` — or
-> `make prod HOSTNAME=<fqdn>` — writes `config.yaml` from
-> `config.prod.example.yaml` (JSON logs, cost caps + rate-limits on),
-> refuses to boot without a cloud LLM key in `.env`, and applies
-> `docker-compose.prod.yml` — a Compose overlay that un-publishes the
-> postgres/redis/backend/frontend ports (Compose v2.24 `!reset []`) and
-> fronts everything with **Caddy** on 80/443 with auto-Let's-Encrypt.
-> Prints a "before-going-live" checklist covering the last few operator
-> decisions (cost ceiling review, OIDC issuer, `docker compose --profile
-> backup up -d`, `--profile observability up -d`, `ENCRYPTION_KEY`
-> rotation into secrets management).
->
-> **Opt-in profiles** run alongside any of the three modes:
->
-> - `docker compose --profile backup up -d` — nightly pg_dump with GFS
->   retention (7 daily / 4 weekly / 6 monthly), optional `age`
->   encryption, optional rclone push to any S3-compatible bucket.
->   `make backup` / `make restore FROM=<file>` for on-demand.
-> - `docker compose --profile observability up -d` — Prometheus + Grafana
->   pre-wired against the backend's `/metrics` endpoint. Grafana at
->   `localhost:3001` (`admin`/`admin`, override via `GRAFANA_ADMIN_PASSWORD`),
->   dashboard auto-imported with 5 baked-in alert rules.
+Setup stops and lists every problem with the fix for your system:
 
-### Named Volumes
+```
+Checking this machine for a local install:
+  ✓ Python 3.12.4 (python3.12)
+  ✗ Node.js 20 or newer is required (found v18.19.0)
+      fix: sudo apt-get install -y nodejs
+  ✗ The pgvector extension is not installed
+      fix: sudo apt-get install -y postgresql-16-pgvector
+  ! Redis is not running — the app works, but without rate limits or shared caches
+      sudo apt-get install -y redis-server && sudo systemctl enable --now redis-server
 
-| Volume | Purpose |
-|--------|---------|
-| `postgres_data` | PostgreSQL data persistence across container restarts |
-| `redis_data` | Redis AOF/RDB persistence |
-| `backend_uploads` | User-uploaded custom-source files |
+  2 problem(s) to fix first. Run the 'fix:' command under each ✗, then run this again.
+```
 
-Sources: [docker-compose.yml:1-62](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/docker-compose.yml#L1-L62)
-<!-- END:AUTOGEN diekg_09_configuration_docker -->
+`✗` blocks the install. `!` is something setup works around, or that only limits a feature. If a
+port Nexus wants (3000, 8000, 5432, 6379) is taken in Docker mode, setup picks the next free one
+and records it in `.env`.
 
----
+### Everyday commands
 
-<!-- BEGIN:AUTOGEN diekg_09_configuration_production -->
-## Production Deployment
+| macOS / Linux | Windows | Does |
+|---|---|---|
+| `./setup.sh doctor` | `Nexus.bat doctor` | check the machine and the install; changes nothing |
+| `./setup.sh status` | `Nexus.bat status` | what is running and where |
+| `./setup.sh update` | `Nexus.bat update` | get the latest version and restart on it |
+| `./setup.sh stop` | `Nexus.bat stop` | stop; data is kept |
+| `./dev.sh` | `npm run dev` | (local mode) start backend and frontend |
 
-> For step-by-step production instructions (TLS, backups, upgrades, agent
-> playbook), see the top-level **`DEPLOYMENT.md`**.
+## Production
 
-### Database Hardening
+```mermaid
+flowchart LR
+    I((Internet)) -->|443| C[Caddy — TLS, HSTS]
+    C -->|"/api/*"| B[Backend ×4 workers]
+    C -->|everything else| F[Frontend]
+    B --> P[(PostgreSQL)]
+    B --> R[(Redis)]
+    BK[Backup — nightly] --> P
+    PM[Prometheus] --> B
+    G[Grafana] --> PM
+    subgraph internal [Not reachable from outside]
+        B
+        F
+        P
+        R
+        BK
+        PM
+    end
+```
 
-- Change the default PostgreSQL password (`POSTGRES_PASSWORD` in `.env`; default user/db are `ck_user`/`nexus`)
-- Do not publish the `postgres`/`redis` ports on a public host (remove their `ports:` mappings)
-- Enable SSL connections (`sslmode=require` in connection string)
-- Set `shared_buffers`, `work_mem`, and `maintenance_work_mem` for your instance size
-- Tune HNSW index parameters (`ef_search`) for query latency vs. recall tradeoff
-- Enable WAL archiving and configure regular `pg_dump` backups
+```bash
+./setup.sh --prod --hostname kb.example.com --with-backups --with-observability
+```
 
-### Backend Hardening
+- In a terminal, setup asks for whatever is missing — hostname, a provider key, a contact email
+  for certificate notices — and writes it to `.env` on the server. With `--yes` it never prompts
+  and fails with the line to add instead.
+- Certificates are issued automatically on the first HTTPS request; DNS must already point at
+  the server.
+- `--with-backups` adds a nightly database dump with retention. Set `BACKUP_S3_*` for off-site
+  copies and `BACKUP_ENCRYPTION_KEY` to encrypt them.
+- `--with-observability` adds Prometheus and Grafana with a dashboard and alerts.
+- The production choices are saved in `.env`, so plain `docker compose logs -f backend` and
+  `./setup.sh update` act on the production stack.
 
-- Set `server.debug: false` in `config.yaml`
-- Run behind a reverse proxy (Nginx, Caddy, or cloud load balancer) with TLS
-- Configure CORS origins to your frontend domain only
-- Use a process manager (systemd, supervisord, or container orchestrator) for auto-restart
-- Set appropriate `uvicorn` worker count (`--workers` flag, typically `2 * CPU_CORES + 1`)
+**Before inviting people:** back up `ENCRYPTION_KEY`; review `cost_caps.daily_usd_ceiling` and
+`rate_limits`; create the admin account.
 
-### Authentication Hardening
+**Sizing:** about 8 vCPU / 32 GB RAM / NVMe for roughly 300 concurrent users.
+`make load-test` (k6) measures it on your hardware.
 
-- Turn on OIDC by setting `auth.oidc_issuer` in `config.yaml`; `_validate_oidc_token()` validates JWTs against the issuer's JWKS (1-hour cache) with `python-jose` (RS256/ES256), auto-provisioning first-login users by `email` claim with `auth.default_role`
-- Rotate API keys regularly via the Profile > API Keys page
-- Enable audit logging and monitor the `audit_log` table
+## Configuration files
 
-### Frontend Deployment
+| File | Holds | Committed? |
+|---|---|---|
+| `.env` | secrets and ports: provider keys, `ENCRYPTION_KEY`, `SESSION_SECRET`, database password | never |
+| `config.yaml` | behaviour: providers and models, search tuning, limits, guardrails, evaluation | never (it is yours) |
+| `config.example.yaml`, `config.local.example.yaml`, `config.prod.example.yaml` | starting points setup copies from | yes |
 
-- Build the production bundle: `cd frontend && npm run build`
-- Serve via `next start` or export as static files behind a CDN
-- Set `NEXT_PUBLIC_API_URL` to the production backend URL
-- Enable HTTP/2 and compression in your reverse proxy
+`config.yaml` may reference environment variables as `${NAME}` or `${NAME:-default}`.
 
-### Redis Configuration
+### `.env`
 
-- The backend reads `REDIS_URL` (see Environment Variables). Before this was wired up, containers dialed
-  `localhost:6379` and silently fell back to in-process mode, which disabled rate limits and token budgets
-  and gave each uvicorn worker its own cache. Check the backend log for Redis connection warnings after deploying
+| Variable | Purpose |
+|---|---|
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` | provider keys |
+| `ENCRYPTION_KEY` | encrypts stored source credentials — **back it up** |
+| `SESSION_SECRET` | signs session cookies |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` / `POSTGRES_PORT`, `DATABASE_URL` | database |
+| `REDIS_URL` | Redis location |
+| `FRONTEND_PORT`, `BACKEND_PORT` | ports on this machine |
+| `PROD_HOSTNAME`, `LETSENCRYPT_EMAIL` | production hostname and certificate contact |
+| `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | single sign-on |
+| `BACKUP_*` | backup schedule, retention, encryption, off-site storage |
+| `LOG_FORMAT=json` | structured logs |
 
-- Set `maxmemory` and `maxmemory-policy allkeys-lru` for cache eviction
-- Enable Redis persistence (`appendonly yes`) if cache warmth matters across restarts
-- Consider Redis Sentinel or Cluster for high availability
+### `config.yaml`
 
-Sources: [docker-compose.yml:1-62](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/docker-compose.yml#L1-L62), [config.py:1-84](https://github.com/SilentJMA/DieKG/blob/c3d2cb0b4e388dc6c77952fac856a2dcc83ae083/cerebras-knowledge/backend/app/config.py#L1-L84)
-<!-- END:AUTOGEN diekg_09_configuration_production -->
+| Block | Controls | Notable keys |
+|---|---|---|
+| `providers` | which model does which job | `embed`, `distill`, `rerank`, `synthesize`, `embedding_dim` |
+| `search` | retrieval and synthesis | `rrf_k`, `retriever_weights`, `rerank_enabled`, `rerank_top_n`, `rerank_timeout_s`, `max_results_per_source`, `age_decay`, `answer_cache` |
+| `rate_limits` | requests per hour and tokens per day, per role | `admin`, `member`, `viewer`, `anon_requests_per_minute` |
+| `cost_caps` | instance-wide spending | `daily_usd_ceiling`, `warn_at_fraction` |
+| `guardrails` | request and answer safety | see [10. Quality and safety](10_quality-and-safety.md) |
+| `evals` | answer evaluation | see [10. Quality and safety](10_quality-and-safety.md) |
+| `sync` | concurrent syncs | `max_concurrent_scheduled`, `max_concurrent_manual` |
+| `ingestion` | files, recordings, and where sources may fetch from | `enable_ocr`, `transcription.*`, `allowed_internal_hosts`, `local_path_roots` |
+| `graph` | knowledge graph | `enabled`, `max_chunks_per_sync` |
+| `auth` | sign-in | `oidc_*`, `default_role`, `allow_api_keys`, `invite_expiry_days`, `invite_allowed_domains` |
+| `database` | connection pool | `url`, `pool_size`, `max_overflow`, `auto_migrate` |
+| `app` | retention | `query_log_retention_days`, `audit_log_retention_days`, `stale_sync_timeout_minutes` |
 
----
+Provider and search settings can also be changed from **Settings** in the UI.
+
+## Where sources may fetch from
+
+Sources may only fetch public `http(s)` addresses. Loopback and private-network addresses are
+refused unless listed in `ingestion.allowed_internal_hosts` (a hostname, `*.corp.example`, or a
+network such as `10.20.0.0/16`) — list your intranet Confluence or self-hosted Jira there.
+Cloud-metadata addresses are always refused. The same rule applies to **Test connection**.
+Local folders can be ingested only inside `ingestion.local_path_roots`.
+
+## Limits and cost
+
+```mermaid
+flowchart TD
+    Q[Question] --> A{"Requests this hour under the role limit?"}
+    A -->|no| X[429]
+    A -->|yes| B{"User tokens today under budget?"}
+    B -->|no| X
+    B -->|yes| C{"Instance spend today under the ceiling?"}
+    C -->|no| X
+    C -->|yes| D[Answer] --> E[Record exact tokens and cost per model call]
+```
+
+| Role | Requests / hour | Tokens / day |
+|---|---|---|
+| admin | 10 000 | 10 000 000 |
+| member | 200 | 1 000 000 |
+| viewer | 60 | 250 000 |
+
+An admin can override either number for one user. `GET /api/analytics/cost` shows spend by user
+and provider. These limits need Redis.
+
+## Running models locally
+
+A fresh local install points at Ollama with `nomic-embed-text` (embeddings, 768 dimensions),
+`llama3.2:3b` (summaries, reranking, evaluation) and `qwen2.5:7b-instruct` (answers); setup
+downloads any that are missing. LM Studio works the same way with `provider: lmstudio`. From
+inside containers, a model server on the host is `http://host.docker.internal:<port>`.
+
+## Monitoring
+
+`/metrics` exposes, among others: query duration by stage, query errors by kind, model latency
+and tokens, cache hits and misses, database pool usage, active syncs and sync errors, evaluation
+scores, and guardrail events. The bundled Grafana dashboard charts them and alerts on error
+rate, latency, pool saturation and sync failures.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| Setup page never shows "Create Admin Account" | the backend is not running — look at its output; `./setup.sh doctor` |
+| Backend exits with *Cannot reach the database* | PostgreSQL is not running, or `DATABASE_URL` is wrong |
+| Questions fail with a provider error | the message names the cause (key, model, connection); fix it under Settings → LLM Providers |
+| A source shows an error | open it for the message; **Test connection** shows the failing step |
+| Limits are not enforced | Redis is not reachable — the backend log says so |
+| Answers ignore a source | it is not in the selected project, or its sync has not finished |

@@ -7,6 +7,8 @@ import {
   createSource,
   addSourceToProject,
   uploadFile,
+  fetchUploads,
+  reprocessUpload,
   testConnection,
   type Project,
   type SourceConfig,
@@ -18,12 +20,54 @@ import { useCurrentUser } from "@/lib/useCurrentUser";
 
 type SourceType = Source["type"];
 
+// What a person actually connects. Each entry maps onto the backend's
+// (type, provider / platform) triple, so the form never asks for those.
+type Kind = "github" | "slack" | "confluence" | "jira" | "linear" | "gdrive" | "web" | "files" | "media";
+
+const KINDS: Record<Kind, { type: SourceType; provider?: "url" | "google_drive" | "jira" | "linear"; platform?: "urls" | "confluence" }> = {
+  github: { type: "code" },
+  slack: { type: "slack" },
+  confluence: { type: "wiki", platform: "confluence" },
+  web: { type: "wiki", platform: "urls" },
+  jira: { type: "custom", provider: "jira" },
+  linear: { type: "custom", provider: "linear" },
+  gdrive: { type: "custom", provider: "google_drive" },
+  files: { type: "custom", provider: "url" },
+  media: { type: "custom", provider: "url" },
+};
+
+const CATALOGUE: { titleKey: string; kinds: Kind[] }[] = [
+  { titleKey: "srca.group.work", kinds: ["github", "slack", "jira", "linear"] },
+  { titleKey: "srca.group.docs", kinds: ["confluence", "gdrive", "web"] },
+  { titleKey: "srca.group.files", kinds: ["files", "media"] },
+];
+
+const DOCUMENT_ACCEPT = ".md,.txt,.pdf,.csv,.json,.html,.rst,.docx,.pptx,.xlsx,.jpg,.jpeg,.png,.tiff,.bmp,.webp";
+const MEDIA_ACCEPT = "audio/*,video/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.mp4,.mov,.mkv,.webm,.avi,.m4v";
+
+interface UploadItem {
+  id: string;
+  name: string;
+  status: "ready" | "processing" | "error";
+  error?: string | null;
+  kind?: string;
+  durationSeconds?: number | null;
+}
+
+function formatDuration(seconds?: number | null): string {
+  if (!seconds) return "";
+  const m = Math.floor(seconds / 60);
+  const s = Math.round(seconds % 60);
+  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}:${String(s).padStart(2, "0")}`;
+}
+
 export default function AddSourcePage() {
   const { t } = useI18n();
   const router = useRouter();
   const { canWrite } = useCurrentUser();
 
   const [name, setName] = useState("");
+  const [kind, setKind] = useState<Kind>("github");
   const [type, setType] = useState<SourceType>("code");
   const [schedule, setSchedule] = useState("Every 1 hour");
   const [projects, setProjects] = useState<Project[]>([]);
@@ -41,12 +85,18 @@ export default function AddSourcePage() {
   const [slackChannels, setSlackChannels] = useState("");
 
   // Wiki config
+  const [wikiPlatform, setWikiPlatform] = useState<"urls" | "confluence">("urls");
   const [wikiUrls, setWikiUrls] = useState("");
+  const [confBaseUrl, setConfBaseUrl] = useState("");
+  const [confEmail, setConfEmail] = useState("");
+  const [confToken, setConfToken] = useState("");
+  const [confSpaces, setConfSpaces] = useState("");
 
   // Custom config
   const [customProvider, setCustomProvider] = useState<"url" | "google_drive" | "jira" | "linear">("url");
   const [customUrls, setCustomUrls] = useState("");
-  const [uploadedFiles, setUploadedFiles] = useState<{ name: string; id: string }[]>([]);
+  const [uploadedFiles, setUploadedFiles] = useState<UploadItem[]>([]);
+  const [uploadErrors, setUploadErrors] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -72,21 +122,65 @@ export default function AddSourcePage() {
     fetchProjects().then(setProjects);
   }, []);
 
+  const isUploadKind = kind === "files" || kind === "media";
+
+  const selectKind = (next: Kind) => {
+    const spec = KINDS[next];
+    setKind(next);
+    setType(spec.type);
+    if (spec.provider) setCustomProvider(spec.provider);
+    if (spec.platform) setWikiPlatform(spec.platform);
+    setTestResult(null);
+    setError(null);
+  };
+
   const handleFileUpload = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setUploading(true);
-    const newFiles: { name: string; id: string }[] = [];
+    setUploadErrors([]);
+    const added: UploadItem[] = [];
+    const failed: string[] = [];
     for (const file of Array.from(files)) {
       try {
         const result = await uploadFile(file);
-        newFiles.push({ name: file.name, id: result.id });
-      } catch {
-        // skip failed uploads
+        added.push({ id: result.id, name: file.name, status: result.status ?? "ready", kind: result.kind });
+      } catch (err) {
+        // Say which file failed and why — a silent skip looks like success.
+        failed.push(`${file.name}: ${err instanceof Error ? err.message : t("srcs.custom.uploadFailed")}`);
       }
     }
-    setUploadedFiles((prev) => [...prev, ...newFiles]);
+    setUploadedFiles((prev) => [...prev, ...added]);
+    setUploadErrors(failed);
     setUploading(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  // Audio and video are transcribed in the background: poll until none is left processing.
+  const anyProcessing = uploadedFiles.some((f) => f.status === "processing");
+  useEffect(() => {
+    if (!anyProcessing) return;
+    const timer = setInterval(async () => {
+      const all = await fetchUploads();
+      const byId = new Map(all.map((u) => [u.id, u]));
+      setUploadedFiles((prev) =>
+        prev.map((f) => {
+          const live = byId.get(f.id);
+          return live
+            ? { ...f, status: live.status ?? "ready", error: live.error, durationSeconds: live.duration_seconds }
+            : f;
+        }),
+      );
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [anyProcessing]);
+
+  const retryTranscription = async (id: string) => {
+    try {
+      await reprocessUpload(id);
+      setUploadedFiles((prev) => prev.map((f) => (f.id === id ? { ...f, status: "processing", error: null } : f)));
+    } catch (err) {
+      setUploadErrors([err instanceof Error ? err.message : t("srcs.custom.uploadFailed")]);
+    }
   };
 
   const buildConfig = (): SourceConfig => {
@@ -101,6 +195,15 @@ export default function AddSourcePage() {
       return {
         [tokenKey]: slackToken.trim(),
         channels: slackChannels.split(",").map((c: string) => c.trim()).filter(Boolean),
+      };
+    }
+    if (type === "wiki" && wikiPlatform === "confluence") {
+      return {
+        platform: "confluence",
+        base_url: confBaseUrl.trim(),
+        email: confEmail.trim(),
+        api_token: confToken.trim(),
+        space_keys: confSpaces.split(/[\s,]+/).map((k) => k.trim()).filter(Boolean),
       };
     }
     if (type === "wiki") {
@@ -144,6 +247,8 @@ export default function AddSourcePage() {
   };
 
   const isValid = () => {
+    // Uploaded files are indexed under their own names; nothing else to fill in.
+    if (isUploadKind) return uploadedFiles.length > 0;
     if (!name.trim()) return false;
     if (type === "code" && !ghRepo.trim()) return false;
     if (type === "custom" && customProvider === "url" && !customUrls.trim() && uploadedFiles.length === 0) return false;
@@ -163,7 +268,11 @@ export default function AddSourcePage() {
       if (!linearApiKey.trim()) return false;
     }
     if (type === "slack" && !slackToken.trim()) return false;
-    if (type === "wiki" && !wikiUrls.trim()) return false;
+    if (type === "wiki" && wikiPlatform === "urls" && !wikiUrls.trim()) return false;
+    if (type === "wiki" && wikiPlatform === "confluence") {
+      // Email is optional: Data Center uses a personal access token alone.
+      if (!confBaseUrl.trim() || !confToken.trim() || !confSpaces.trim()) return false;
+    }
     return true;
   };
 
@@ -184,6 +293,14 @@ export default function AddSourcePage() {
     if (!isValid()) return;
     setSaving(true);
     setError(null);
+    if (isUploadKind) {
+      // Each uploaded file is already a source; just attach them to the project.
+      if (selectedProjectId) {
+        await Promise.allSettled(uploadedFiles.map((f) => addSourceToProject(selectedProjectId, f.id)));
+      }
+      router.push("/sources");
+      return;
+    }
     try {
       const newSource = await createSource({
         name: name.trim(),
@@ -242,6 +359,35 @@ export default function AddSourcePage() {
       )}
 
       <div className="space-y-8">
+        {/* Section 2: Source Type */}
+        <section className="rounded-xl border border-border bg-card">
+          <div className="border-b border-border px-6 py-4">
+            <h2 className="text-sm font-semibold text-card-foreground">{t("srca.sourceType")}</h2>
+            <p className="mt-0.5 text-2xs text-muted-foreground">{t("srca.sourceTypeSub")}</p>
+          </div>
+          <div className="px-6 py-5">
+            <div className="space-y-5">
+              {CATALOGUE.map((group) => (
+                <div key={group.titleKey}>
+                  <p className="mb-2 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">{t(group.titleKey)}</p>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    {group.kinds.map((k) => (
+                      <TypeCard
+                        key={k}
+                        selected={kind === k}
+                        onClick={() => selectKind(k)}
+                        icon={<KindIcon kind={k} />}
+                        title={t(`srca.kind.${k}`)}
+                        desc={t(`srca.kind.${k}Desc`)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
         {/* Section 1: Basic Info */}
         <section className="rounded-xl border border-border bg-card">
           <div className="border-b border-border px-6 py-4">
@@ -249,7 +395,7 @@ export default function AddSourcePage() {
             <p className="mt-0.5 text-2xs text-muted-foreground">{t("srca.basicInfoSub")}</p>
           </div>
           <div className="space-y-5 px-6 py-5">
-            <div>
+            {!isUploadKind && <div>
               <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
                 {t("srcs.modal.nameLabel")}
                 <span className="ml-1 text-destructive">*</span>
@@ -260,9 +406,11 @@ export default function AddSourcePage() {
                 onChange={(e) => setName(e.target.value)}
                 placeholder={t("srcs.modal.namePlaceholder")}
                 className="form-input"
-                autoFocus
               />
-            </div>
+            </div>}
+            {isUploadKind && projects.length === 0 && (
+              <p className="text-2sm text-muted-foreground">{t("srca.uploadNamesNote")}</p>
+            )}
 
             {projects.length > 0 && (
               <div>
@@ -283,46 +431,6 @@ export default function AddSourcePage() {
                 <p className="mt-1 text-2xs text-muted-foreground">{t("srcs.modal.assignHint")}</p>
               </div>
             )}
-          </div>
-        </section>
-
-        {/* Section 2: Source Type */}
-        <section className="rounded-xl border border-border bg-card">
-          <div className="border-b border-border px-6 py-4">
-            <h2 className="text-sm font-semibold text-card-foreground">{t("srca.sourceType")}</h2>
-            <p className="mt-0.5 text-2xs text-muted-foreground">{t("srca.sourceTypeSub")}</p>
-          </div>
-          <div className="px-6 py-5">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <TypeCard
-                selected={type === "code"}
-                onClick={() => { setType("code"); setTestResult(null); }}
-                icon={<GitHubIcon />}
-                title={t("srcs.type.github")}
-                desc={t("srcs.type.githubDesc")}
-              />
-              <TypeCard
-                selected={type === "slack"}
-                onClick={() => { setType("slack"); setTestResult(null); }}
-                icon={<SlackIcon />}
-                title={t("srcs.type.slack")}
-                desc={t("srcs.type.slackDesc")}
-              />
-              <TypeCard
-                selected={type === "custom"}
-                onClick={() => { setType("custom"); setTestResult(null); }}
-                icon={<CustomIcon />}
-                title={t("srcs.type.custom")}
-                desc={t("srcs.type.customDesc")}
-              />
-              <TypeCard
-                selected={type === "wiki"}
-                onClick={() => { setType("wiki"); setTestResult(null); }}
-                icon={<WikiIcon />}
-                title={t("srcs.type.wiki")}
-                desc={t("srcs.type.wikiDesc")}
-              />
-            </div>
           </div>
         </section>
 
@@ -432,50 +540,84 @@ export default function AddSourcePage() {
             )}
 
             {type === "wiki" && (
-              <div>
-                <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
-                  {t("srcs.wiki.urls")}
-                  <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.onePerLine")}</span>
-                </label>
-                <textarea
-                  value={wikiUrls}
-                  onChange={(e) => setWikiUrls(e.target.value)}
-                  placeholder={"https://wiki.example.com/space/page\nhttps://docs.example.com"}
-                  rows={4}
-                  className="form-input resize-y font-mono text-2xs"
-                />
-              </div>
+              <>
+                {wikiPlatform === "urls" && (
+                  <div>
+                    <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                      {t("srcs.wiki.urls")}
+                      <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.onePerLine")}</span>
+                    </label>
+                    <textarea
+                      value={wikiUrls}
+                      onChange={(e) => setWikiUrls(e.target.value)}
+                      placeholder={"https://wiki.example.com/space/page\nhttps://docs.example.com"}
+                      rows={4}
+                      className="form-input resize-y font-mono text-2xs"
+                    />
+                    <p className="mt-1 text-2xs text-muted-foreground">{t("srcs.wiki.urlsHint")}</p>
+                  </div>
+                )}
+
+                {wikiPlatform === "confluence" && (
+                  <>
+                    <div>
+                      <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                        {t("srcs.conf.baseUrl")}<span className="ml-1 text-destructive">*</span>
+                      </label>
+                      <input
+                        type="url"
+                        value={confBaseUrl}
+                        onChange={(e) => setConfBaseUrl(e.target.value)}
+                        placeholder="https://acme.atlassian.net"
+                        className="form-input font-mono text-2xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                        {t("srcs.jira.email")}
+                      </label>
+                      <input
+                        type="email"
+                        value={confEmail}
+                        onChange={(e) => setConfEmail(e.target.value)}
+                        placeholder="you@acme.com"
+                        className="form-input"
+                      />
+                      <p className="mt-1 text-2xs text-muted-foreground">{t("srcs.conf.emailHint")}</p>
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                        {t("srcs.jira.token")}<span className="ml-1 text-destructive">*</span>
+                      </label>
+                      <input
+                        type="password"
+                        value={confToken}
+                        onChange={(e) => setConfToken(e.target.value)}
+                        autoComplete="off"
+                        className="form-input font-mono text-2xs"
+                      />
+                      <p className="mt-1 text-2xs text-muted-foreground">{t("srcs.jira.tokenHint")}</p>
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
+                        {t("srcs.conf.spaces")}<span className="ml-1 text-destructive">*</span>
+                        <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.conf.spacesHint")}</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={confSpaces}
+                        onChange={(e) => setConfSpaces(e.target.value)}
+                        placeholder="ENG, OPS"
+                        className="form-input font-mono text-2xs"
+                      />
+                    </div>
+                  </>
+                )}
+              </>
             )}
 
             {type === "custom" && (
               <>
-                <div>
-                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
-                    {t("srcs.custom.provider")}
-                  </label>
-                  <div className="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {([
-                      { key: "url", label: t("srcs.custom.providerUrl") },
-                      { key: "google_drive", label: t("srcs.custom.providerGDrive") },
-                      { key: "jira", label: t("srcs.custom.providerJira") },
-                      { key: "linear", label: t("srcs.custom.providerLinear") },
-                    ] as const).map(({ key, label }) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => { setCustomProvider(key); setTestResult(null); }}
-                        className={`rounded-lg border px-3 py-2 text-2sm font-medium transition-colors ${
-                          customProvider === key
-                            ? "border-primary bg-primary/10 text-primary"
-                            : "border-border bg-muted/30 text-muted-foreground hover:bg-muted/50"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
                 {customProvider === "google_drive" && (
                   <>
                     <div>
@@ -597,21 +739,7 @@ export default function AddSourcePage() {
 
                 {customProvider === "url" && <div>
                   <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
-                    {t("srcs.custom.urls")}
-                    <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.onePerLine")}</span>
-                  </label>
-                  <textarea
-                    value={customUrls}
-                    onChange={(e) => setCustomUrls(e.target.value)}
-                    placeholder={"https://docs.example.com/guide\nhttps://example.com/faq"}
-                    rows={4}
-                    className="form-input resize-y font-mono text-2xs"
-                  />
-                </div>}
-                {customProvider === "url" && <div>
-                  <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
-                    {t("srcs.custom.upload")}
-                    <span className="ml-1 text-2xs text-muted-foreground">{t("srcs.custom.uploadHint")}</span>
+                    {kind === "media" ? t("srca.media.upload") : t("srcs.custom.upload")}
                   </label>
                   <div
                     className={`relative flex flex-col items-center justify-center rounded-lg border-2 border-dashed px-4 py-8 transition-colors ${
@@ -625,7 +753,7 @@ export default function AddSourcePage() {
                       ref={fileInputRef}
                       type="file"
                       multiple
-                      accept=".md,.txt,.pdf,.csv,.json,.html,.doc,.docx,.rst,.yaml,.yml,.xml,.tsx,.ts,.jsx,.js,.py,.go,.rs,.java,.rb,.c,.cpp,.h"
+                      accept={kind === "media" ? MEDIA_ACCEPT : DOCUMENT_ACCEPT}
                       className="hidden"
                       onChange={(e) => handleFileUpload(e.target.files)}
                     />
@@ -645,42 +773,71 @@ export default function AddSourcePage() {
                         <p className="text-2sm text-muted-foreground">
                           {t("srcs.custom.dropPre")}<span className="font-medium text-primary">{t("srcs.custom.browse")}</span>
                         </p>
-                        <p className="mt-1 text-2xs text-muted-foreground/60">{t("srcs.custom.supports")}</p>
+                        <p className="mt-1 text-2xs text-muted-foreground/60">
+                          {kind === "media" ? t("srca.media.supports") : t("srca.files.supports")}
+                        </p>
                       </>
                     )}
                   </div>
+                  {kind === "media" && (
+                    <p className="mt-2 text-2xs text-muted-foreground">{t("srca.media.note")}</p>
+                  )}
+                  {uploadErrors.length > 0 && (
+                    <ul className="mt-3 space-y-1 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2">
+                      {uploadErrors.map((msg) => (
+                        <li key={msg} className="text-2xs text-destructive">{msg}</li>
+                      ))}
+                    </ul>
+                  )}
                   {uploadedFiles.length > 0 && (
                     <ul className="mt-3 space-y-1.5">
                       {uploadedFiles.map((f) => (
-                        <li key={f.id} className="flex items-center justify-between rounded-lg bg-secondary/50 px-3 py-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <svg className="h-4 w-4 shrink-0 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
-                            </svg>
-                            <span className="truncate text-2sm text-foreground">{f.name}</span>
+                        <li key={f.id} className="rounded-lg bg-secondary/50 px-3 py-2">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="min-w-0 truncate text-2sm text-foreground">{f.name}</span>
+                            <div className="flex shrink-0 items-center gap-2">
+                              {f.status === "processing" && (
+                                <span className="inline-flex items-center gap-1.5 text-2xs text-primary">
+                                  <svg className="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
+                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                                  </svg>
+                                  {t("srca.upload.transcribing")}
+                                </span>
+                              )}
+                              {f.status === "ready" && (
+                                <span className="text-2xs text-emerald-600 dark:text-emerald-400">
+                                  {t("srca.upload.ready")}{f.durationSeconds ? ` · ${formatDuration(f.durationSeconds)}` : ""}
+                                </span>
+                              )}
+                              {f.status === "error" && (
+                                <button type="button" onClick={(e) => { e.stopPropagation(); retryTranscription(f.id); }} className="text-2xs font-medium text-destructive underline">
+                                  {t("srca.upload.retry")}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                aria-label={t("common.remove")}
+                                onClick={(e) => { e.stopPropagation(); setUploadedFiles((prev) => prev.filter((x) => x.id !== f.id)); }}
+                                className="text-muted-foreground hover:text-destructive"
+                              >
+                                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
+                                </svg>
+                              </button>
+                            </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={(e) => { e.stopPropagation(); setUploadedFiles((prev) => prev.filter((x) => x.id !== f.id)); }}
-                            className="ms-2 shrink-0 text-muted-foreground hover:text-destructive"
-                          >
-                            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
-                            </svg>
-                          </button>
+                          {f.status === "error" && f.error && <p className="mt-1 text-2xs text-destructive">{f.error}</p>}
                         </li>
                       ))}
                     </ul>
                   )}
                 </div>}
-                {customProvider === "url" && !customUrls.trim() && uploadedFiles.length === 0 && (
-                  <p className="text-2xs text-amber-600 dark:text-amber-400">{t("srcs.custom.provideOne")}</p>
-                )}
               </>
             )}
 
             {/* Test connection */}
-            <div className="flex items-center gap-3 border-t border-border pt-5">
+            <div className={`${isUploadKind ? "hidden" : "flex"} items-center gap-3 border-t border-border pt-5`}>
               <button
                 onClick={handleTestConnection}
                 disabled={!isValid() || testing}
@@ -700,18 +857,48 @@ export default function AddSourcePage() {
               </button>
               {testResult && (
                 <span className={`text-2sm font-medium ${testResult.ok ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
-                  {testResult.ok ? t("srcs.test.ok") : testResult.error || t("srcs.test.fail")}
+                  {testResult.ok
+                    ? t("srcs.test.ok")
+                    : testResult.checks && testResult.checks.length > 0
+                      ? t("srcs.test.fail")
+                      : testResult.error || t("srcs.test.fail")}
                 </span>
               )}
             </div>
 
-            {testResult && !testResult.ok && testResult.error && (
+            {testResult && testResult.checks && testResult.checks.length > 0 && (
+              <ul className="space-y-2 rounded-lg border border-border bg-muted/30 px-4 py-3">
+                {testResult.checks.map((check) => (
+                  <li key={check.name} className="flex items-start gap-2 text-2sm">
+                    <span
+                      aria-hidden
+                      className={`mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full ${check.ok ? "bg-emerald-500" : "bg-red-500"}`}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-card-foreground">
+                        <span className="font-medium">{check.name}</span>
+                        {check.detail && <span className="ml-2 text-2xs text-muted-foreground">{check.detail}</span>}
+                      </p>
+                      {!check.ok && check.hint && (
+                        <p className="mt-0.5 text-2xs text-destructive">{check.hint}</p>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {testResult && testResult.ok && testResult.message && (
+              <p className="text-2xs text-muted-foreground">{testResult.message}</p>
+            )}
+
+            {testResult && !testResult.ok && testResult.error && !(testResult.checks && testResult.checks.length > 0) && (
               <div className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-2sm text-red-800 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
                 {testResult.error}
               </div>
             )}
 
-            {testResult && testResult.ok && (testResult.team || testResult.repos || testResult.channels) && (
+            {testResult && testResult.ok && !(testResult.checks && testResult.checks.length > 0) && (testResult.team || testResult.repos || testResult.channels) && (
               <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-2sm text-emerald-800 dark:border-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-300">
                 {testResult.team && <p className="text-2xs">{t("srcs.test.workspace", { team: testResult.team, bot: testResult.bot_user ?? "" })}</p>}
                 {testResult.channels && testResult.channels.length > 0 && (
@@ -740,7 +927,7 @@ export default function AddSourcePage() {
         </section>
 
         {/* Section 4: Sync Schedule */}
-        <section className="rounded-xl border border-border bg-card">
+        <section className={`rounded-xl border border-border bg-card ${isUploadKind ? "hidden" : ""}`}>
           <div className="border-b border-border px-6 py-4">
             <h2 className="text-sm font-semibold text-card-foreground">{t("srca.schedule")}</h2>
             <p className="mt-0.5 text-2xs text-muted-foreground">{t("srca.scheduleSub")}</p>
@@ -777,7 +964,7 @@ export default function AddSourcePage() {
                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
               </svg>
             )}
-            {t("srcs.createSource")}
+            {isUploadKind ? t("srca.upload.done") : t("srcs.createSource")}
           </button>
         </div>
       </div>
@@ -811,6 +998,28 @@ function TypeCard({
       <span className="text-2sm font-medium">{title}</span>
       <span className="text-2xs opacity-70">{desc}</span>
     </button>
+  );
+}
+
+function KindIcon({ kind }: { kind: Kind }) {
+  if (kind === "github") return <GitHubIcon />;
+  if (kind === "slack") return <SlackIcon />;
+  if (kind === "confluence" || kind === "web") return <WikiIcon />;
+  const paths: Record<string, string> = {
+    // ticket
+    jira: "M16.5 6v.75m0 3v.75m0 3v.75m0 3V18m-9-5.25h5.25M7.5 15h3M3.375 5.25c-.621 0-1.125.504-1.125 1.125v3.026a2.999 2.999 0 0 1 0 5.198v3.026c0 .621.504 1.125 1.125 1.125h17.25c.621 0 1.125-.504 1.125-1.125v-3.026a2.999 2.999 0 0 1 0-5.198V6.375c0-.621-.504-1.125-1.125-1.125H3.375Z",
+    linear: "M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+    // folder
+    gdrive: "M2.25 12.75V12A2.25 2.25 0 0 1 4.5 9.75h15A2.25 2.25 0 0 1 21.75 12v.75m-8.69-6.44-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z",
+    // document
+    files: "M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z",
+    // play
+    media: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z M15.91 11.672a.375.375 0 0 1 0 .656l-5.603 3.113a.375.375 0 0 1-.557-.328V8.887c0-.286.307-.466.557-.327l5.603 3.112Z",
+  };
+  return (
+    <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+      <path strokeLinecap="round" strokeLinejoin="round" d={paths[kind] ?? paths.files} />
+    </svg>
   );
 }
 

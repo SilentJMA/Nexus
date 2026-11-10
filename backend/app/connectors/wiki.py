@@ -1,10 +1,22 @@
-"""Wiki connector supporting Confluence, Notion, and URL-based wiki ingestion."""
+"""Wiki connector supporting Confluence, Notion, and URL-based wiki ingestion.
+
+Confluence config::
+
+    {
+        "platform": "confluence",
+        "base_url": "https://acme.atlassian.net",   # "/wiki" is added on Cloud
+        "email": "user@acme.com",   # Cloud. Omit on Data Center to use a PAT.
+        "api_token": "<token>",
+        "space_keys": ["ENG", "OPS"]
+    }
+"""
 
 from __future__ import annotations
 
+import html
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator
 from uuid import UUID
 
@@ -15,6 +27,7 @@ from app.net import RetryingTransport
 
 from app.connectors.base import EmbeddingRow, RawDocument
 from app.connectors.chunking import chunk_markdown, chunks_to_rows
+from app.connectors.jira import atlassian_auth_header, is_atlassian_cloud
 from app.connectors.web_pipeline import CrawlConfig, ingest_url
 
 logger = logging.getLogger(__name__)
@@ -28,18 +41,37 @@ class WikiConnector:
         self._platform: str = "urls"
         self._base_url: str = ""
         self._api_token: str = ""
+        self._email: str = ""
         self._space_keys: list[str] = []
         self._database_ids: list[str] = []
         self._urls: list[str] = []
         self._client: httpx.AsyncClient | None = None
+        self._fetch_started: datetime | None = None
 
     async def configure(self, config: dict[str, Any]) -> None:
         self._platform = config.get("platform", "urls")
-        self._base_url = config.get("base_url", "").rstrip("/")
-        self._api_token = config.get("api_token", "")
-        self._space_keys = config.get("space_keys", [])
+        self._base_url = str(config.get("base_url") or "").strip().rstrip("/")
+        # "token" / "api_key" are accepted for configs written before the
+        # field was standardised on api_token.
+        self._api_token = str(
+            config.get("api_token") or config.get("token") or config.get("api_key") or ""
+        ).strip()
+        self._email = str(config.get("email") or "").strip()
+        self._space_keys = [str(k).strip() for k in config.get("space_keys", []) if str(k).strip()]
         self._database_ids = config.get("database_ids", [])
         self._urls = config.get("urls", [])
+
+        if self._platform == "confluence":
+            if not self._base_url or not self._api_token:
+                raise ValueError("confluence requires base_url and api_token")
+            if not self._space_keys:
+                raise ValueError("confluence requires at least one space key")
+            self._base_url = confluence_api_root(self._base_url)
+            if is_atlassian_cloud(self._base_url) and not self._email:
+                raise ValueError("Confluence Cloud requires the account email alongside the API token")
+        elif self._platform == "notion" and not self._api_token:
+            raise ValueError("notion requires api_token")
+
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(60.0, connect=15.0),
             follow_redirects=True,
@@ -50,6 +82,7 @@ class WikiConnector:
     async def fetch(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:
         if not self._client:
             raise RuntimeError("Connector not configured")
+        self._fetch_started = datetime.now(timezone.utc)
 
         if self._platform == "confluence":
             async for doc in self._fetch_confluence(watermark):
@@ -66,79 +99,50 @@ class WikiConnector:
     # ------------------------------------------------------------------
 
     async def _fetch_confluence(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:
-        if not self._api_token:
-            logger.error("Confluence API token is not configured — skipping sync")
-            return
+        """Yield pages changed since the watermark, via CQL search.
 
+        ``/content/search`` is the one content-listing endpoint that behaves
+        the same on Cloud and Data Center and filters by modification time
+        server-side. Pagination follows ``_links.next`` verbatim (a cursor on
+        Cloud, an offset on Data Center). Errors raise — a sync that cannot
+        read Confluence must show as failed, not as "0 documents".
+        """
         headers = {
-            "Authorization": f"Bearer {self._api_token}",
+            "Authorization": atlassian_auth_header(self._email, self._api_token),
             "Accept": "application/json",
         }
+        since: datetime | None = None
+        if watermark and watermark.get("since"):
+            try:
+                since = datetime.fromisoformat(str(watermark["since"]))
+            except ValueError:
+                since = None
 
         for space_key in self._space_keys:
-            cursor = None
-            while True:
-                params: dict[str, Any] = {
-                    "spaceKey": space_key,
-                    "expand": "body.storage,version",
-                    "limit": 25,
-                }
-                if cursor:
-                    params["start"] = cursor
+            url: str | None = f"{self._base_url}/rest/api/content/search"
+            params: dict[str, Any] | None = {
+                "cql": _confluence_cql(space_key, since),
+                "expand": "body.storage,version",
+                "limit": 50,
+            }
+            while url:
+                resp = await self._client.get(url, headers=headers, params=params)
+                _raise_for_confluence(resp, space_key)
+                data = resp.json()
 
-                try:
-                    resp = await self._client.get(
-                        f"{self._base_url}/rest/api/content",
-                        headers=headers,
-                        params=params,
-                    )
-                    resp.raise_for_status()
-                    data = resp.json()
-                except httpx.HTTPError:
-                    logger.warning("Confluence API error for space %s", space_key)
-                    break
-
-                results = data.get("results", [])
-                if not results:
-                    break
-
-                for page in results:
-                    updated = page.get("version", {}).get("when", "")
-                    if watermark and watermark.get("since"):
-                        try:
-                            page_ts = datetime.fromisoformat(updated.replace("Z", "+00:00"))
-                            wm_ts = datetime.fromisoformat(watermark["since"])
-                            if page_ts <= wm_ts:
-                                continue
-                        except (ValueError, TypeError):
-                            pass
-
-                    body_html = page.get("body", {}).get("storage", {}).get("value", "")
-                    content = _strip_html(body_html)
-                    if not content.strip():
+                for page in data.get("results", []):
+                    doc = _confluence_page_to_document(page, self._base_url, space_key)
+                    if doc is None:
                         continue
+                    # CQL dates are minute-granular in the user's timezone, so
+                    # the query over-fetches; this is the exact filter.
+                    if since and doc.updated_at and doc.updated_at <= since:
+                        continue
+                    yield doc
 
-                    page_url = f"{self._base_url}{page.get('_links', {}).get('webui', '')}"
-
-                    yield RawDocument(
-                        source_ref=page_url,
-                        content=content,
-                        metadata={
-                            "platform": "confluence",
-                            "space": space_key,
-                            "title": page.get("title", ""),
-                            "page_id": page.get("id", ""),
-                        },
-                        updated_at=datetime.now(timezone.utc),
-                    )
-
-                next_link = data.get("_links", {}).get("next")
-                if not next_link:
-                    break
-                start_match = re.search(r"start=(\d+)", next_link)
-                cursor = int(start_match.group(1)) if start_match else None
-                if cursor is None:
-                    break
+                next_link = (data.get("_links") or {}).get("next")
+                url = f"{self._base_url}{next_link}" if next_link else None
+                params = None  # the next link carries its own query string
 
     # ------------------------------------------------------------------
     # Notion
@@ -263,7 +267,10 @@ class WikiConnector:
         return chunks_to_rows(doc, chunks, self._source_id)
 
     def get_watermark(self) -> dict[str, Any]:
-        return {"since": datetime.now(timezone.utc).isoformat()}
+        # The moment fetch() began, not "now": a page edited while the sync
+        # was running must be picked up by the next one.
+        started = self._fetch_started or datetime.now(timezone.utc)
+        return {"since": started.isoformat()}
 
     async def close(self) -> None:
         if self._client:
@@ -274,12 +281,83 @@ class WikiConnector:
 # Helpers
 # ------------------------------------------------------------------
 
-def _strip_html(html: str) -> str:
-    text = re.sub(r"<script[^>]*>.*?</script>", "", html, flags=re.DOTALL | re.IGNORECASE)
+def _strip_html(markup: str) -> str:
+    # Confluence code macros keep their body in CDATA — keep the body.
+    text = re.sub(r"<!\[CDATA\[(.*?)\]\]>", r" \1 ", markup, flags=re.DOTALL)
+    text = re.sub(r"<script[^>]*>.*?</script>", "", text, flags=re.DOTALL | re.IGNORECASE)
     text = re.sub(r"<style[^>]*>.*?</style>", "", text, flags=re.DOTALL | re.IGNORECASE)
     text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(text).replace("\xa0", " ")
     text = re.sub(r"\s+", " ", text)
     return text.strip()
+
+
+def confluence_api_root(base_url: str) -> str:
+    """Normalise a Confluence base URL to the root the REST API hangs off.
+
+    Cloud serves Confluence under ``/wiki`` (``https://acme.atlassian.net/wiki``);
+    people paste the bare site URL, a page URL, or the right thing. Data
+    Center URLs are left as given apart from a trailing slash.
+    """
+    url = base_url.strip().rstrip("/")
+    if not url.startswith(("http://", "https://")):
+        url = f"https://{url}"
+    if is_atlassian_cloud(url):
+        parsed = httpx.URL(url)
+        return f"{parsed.scheme}://{parsed.host}/wiki"
+    return url
+
+
+def _confluence_cql(space_key: str, since: datetime | None) -> str:
+    escaped = space_key.replace("\\", "\\\\").replace('"', '\\"')
+    cql = f'space = "{escaped}" AND type = page'
+    if since is not None:
+        # Step back a day: CQL reads the literal in the user's timezone.
+        safe = since.astimezone(timezone.utc) - timedelta(days=1)
+        cql += f' AND lastmodified >= "{safe.strftime("%Y-%m-%d %H:%M")}"'
+    return cql + " ORDER BY lastmodified ASC"
+
+
+def _confluence_page_to_document(
+    page: dict[str, Any], base_url: str, space_key: str,
+) -> RawDocument | None:
+    body = _strip_html(((page.get("body") or {}).get("storage") or {}).get("value", ""))
+    if not body:
+        return None
+    title = str(page.get("title") or "").strip()
+    updated_at: datetime | None = None
+    when = (page.get("version") or {}).get("when") or ""
+    if when:
+        try:
+            updated_at = datetime.fromisoformat(when.replace("Z", "+00:00"))
+        except ValueError:
+            updated_at = None
+    webui = (page.get("_links") or {}).get("webui", "")
+    return RawDocument(
+        source_ref=f"{base_url}{webui}" if webui else f"{base_url}/pages/{page.get('id', '')}",
+        content=f"# {title}\n\n{body}" if title else body,
+        metadata={
+            "platform": "confluence",
+            "space": space_key,
+            "title": title,
+            "page_id": page.get("id", ""),
+            "version": (page.get("version") or {}).get("number"),
+        },
+        updated_at=updated_at or datetime.now(timezone.utc),
+    )
+
+
+def _raise_for_confluence(resp: httpx.Response, space_key: str) -> None:
+    if resp.status_code < 400:
+        return
+    hints = {
+        400: f"Confluence rejected the query for space {space_key!r} — check the space key",
+        401: "authentication failed — on Cloud use your account email plus an API token; "
+             "on Data Center leave the email empty and use a personal access token",
+        403: f"the account cannot view space {space_key!r}",
+        404: "the REST API was not found at this base URL — on Cloud it is https://<site>.atlassian.net/wiki",
+    }
+    raise RuntimeError("Confluence: " + hints.get(resp.status_code, f"HTTP {resp.status_code}"))
 
 
 

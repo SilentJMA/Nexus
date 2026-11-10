@@ -1,22 +1,38 @@
-.PHONY: quickstart local prod seed up down build logs db-shell migrate backend frontend dev lint test clean load-test backup restore
+.PHONY: quickstart local docker prod doctor status update stop seed up down build logs db-shell schema-revision backend frontend dev lint test clean load-test backup restore
 
-# One command from a fresh clone to a running, migrated, healthy stack.
+# One command from a fresh clone to a running stack. Asks which mode the
+# first time, then remembers it (NEXUS_MODE in .env).
 quickstart:
 	./setup.sh
 
-# Apple-Silicon-friendly local mode: Postgres+Redis in Docker, backend/frontend
-# native, all LLMs served by a local Ollama. Runs the same script with --local,
-# which also pulls the recommended models the first time.
+# Laptop mode: backend + frontend native with hot reload, then start the app.
+# Uses Docker for Postgres/Redis if it is running, native Postgres otherwise.
 local:
-	./setup.sh --local
+	./setup.sh --local --start
 
-# Production install: Caddy TLS + un-published DB ports + JSON logs + all
-# cost/rate/sync knobs on. Requires HOSTNAME (or PROD_HOSTNAME in .env) and
-# at least one cloud LLM provider key (ANTHROPIC_API_KEY / OPENAI_API_KEY /
-# OPENROUTER_API_KEY). Usage: make prod HOSTNAME=kb.example.com
+# Everything in containers, on localhost.
+docker:
+	./setup.sh --docker
+
+# Production: Caddy TLS on 80/443, database not exposed.
+# Usage: make prod HOSTNAME=kb.example.com [BACKUPS=1] [OBSERVABILITY=1]
 prod:
-	@test -n "$(HOSTNAME)" || (echo "usage: make prod HOSTNAME=<fqdn>"; exit 2)
-	./setup.sh --prod --hostname $(HOSTNAME)
+	@test -n "$(HOSTNAME)" || (echo "usage: make prod HOSTNAME=<fqdn> [BACKUPS=1] [OBSERVABILITY=1]"; exit 2)
+	./setup.sh --prod --hostname $(HOSTNAME) $(if $(BACKUPS),--with-backups) $(if $(OBSERVABILITY),--with-observability)
+
+# Check this machine and install without changing anything.
+doctor:
+	./setup.sh doctor
+
+status:
+	./setup.sh status
+
+# Pull the latest code, rebuild, migrate — in whatever mode this install uses.
+update:
+	./setup.sh update
+
+stop:
+	./setup.sh stop
 
 # Load showcase demo data into the running stack (sources, projects, docs, analytics).
 seed:
@@ -43,12 +59,10 @@ logs-frontend:
 db-shell:
 	docker compose exec postgres psql -U $${POSTGRES_USER:-ck_user} -d $${POSTGRES_DB:-nexus}
 
-# Migrations run automatically when the backend container boots (see
-# backend/entrypoint.sh). This target is for local, non-Docker development.
-migrate:
-	set -a; [ -f .env ] && . ./.env; set +a; cd backend && PYTHONPATH=$$(pwd) alembic upgrade head
-
-migrate-new:
+# There is no migrate target: the app brings the database schema up to date
+# itself on startup (backend/app/schema_sync.py). This one is for contributors
+# adding a schema change.
+schema-revision:
 	cd backend && PYTHONPATH=$$(pwd) alembic revision --autogenerate -m "$(name)"
 
 backend-dev:

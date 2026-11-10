@@ -33,6 +33,23 @@ RESOLUTION: <the answer or resolution>
 REFERENCES: <comma-separated systems/code refs, or "none">"""
 
 
+# Slack returns terse error codes; these say what to do about them. Shared
+# with the connection validator.
+SLACK_ERROR_HINTS: dict[str, str] = {
+    "not_in_channel": "the bot is not a member — run `/invite @<bot name>` in the channel",
+    "channel_not_found": "channel not found — use the channel ID (starts with C or G), "
+                         "and for private channels invite the bot first",
+    "missing_scope": "the token lacks a required scope — add channels:history "
+                     "(and groups:history for private channels), then reinstall the app",
+    "invalid_auth": "the token is invalid — copy the Bot User OAuth Token (xoxb-…) again",
+    "not_authed": "no token was sent",
+    "token_revoked": "the token was revoked — reinstall the Slack app and copy the new token",
+    "token_expired": "the token expired — reinstall the Slack app and copy the new token",
+    "account_inactive": "the token belongs to a deactivated user or uninstalled app",
+    "ratelimited": "Slack rate limit hit — the sync will retry on its next run",
+}
+
+
 class SlackConnector:
     """Connector for Slack channels using the Web API.
 
@@ -50,10 +67,11 @@ class SlackConnector:
         self._team_id = ""
         self._client: httpx.AsyncClient | None = None
         self._distill = distill_provider
+        self._fetch_started: float | None = None
 
     async def configure(self, config: dict[str, Any]) -> None:
         self._token = config.get("bot_token", "") or config.get("user_token", "")
-        self._channels = config.get("channels", [])
+        self._channels = [str(c).strip().lstrip("#") for c in config.get("channels", []) if str(c).strip()]
         self._team_id = config.get("team_id", "")
 
         if not self._token:
@@ -71,6 +89,10 @@ class SlackConnector:
     async def fetch(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:
         if not self._client:
             raise RuntimeError("Connector not configured")
+
+        # Captured before the first API call: messages posted while this sync
+        # runs must fall after the next watermark, not before it.
+        self._fetch_started = datetime.now(timezone.utc).timestamp()
 
         oldest = "0"
         if watermark and watermark.get("oldest"):
@@ -101,7 +123,9 @@ class SlackConnector:
             if not data.get("ok"):
                 error = data.get("error", "unknown_error")
                 logger.error("Slack API error for channel %s: %s", channel_id, error)
-                raise RuntimeError(f"Slack API error for channel {channel_id}: {error}")
+                raise RuntimeError(
+                    f"Slack channel {channel_id}: {SLACK_ERROR_HINTS.get(error, error)}"
+                )
 
             messages = data.get("messages", [])
             for msg in messages:
@@ -142,17 +166,25 @@ class SlackConnector:
                 break
 
     async def _fetch_thread(self, channel_id: str, thread_ts: str) -> RawDocument | None:
-        resp = await self._client.get(
-            "/conversations.replies",
-            params={"channel": channel_id, "ts": thread_ts, "limit": 200},
-        )
-        data = resp.json()
-        if not data.get("ok"):
-            error = data.get("error", "unknown_error")
-            logger.warning("Failed to fetch thread %s in %s: %s", thread_ts, channel_id, error)
-            return None
+        messages: list[dict[str, Any]] = []
+        cursor: str | None = None
+        while True:
+            params: dict[str, Any] = {"channel": channel_id, "ts": thread_ts, "limit": 200}
+            if cursor:
+                params["cursor"] = cursor
+            resp = await self._client.get("/conversations.replies", params=params)
+            data = resp.json()
+            if not data.get("ok"):
+                error = data.get("error", "unknown_error")
+                logger.warning("Failed to fetch thread %s in %s: %s", thread_ts, channel_id, error)
+                if not messages:
+                    return None
+                break
+            messages.extend(data.get("messages", []))
+            cursor = (data.get("response_metadata") or {}).get("next_cursor")
+            if not cursor:
+                break
 
-        messages = data.get("messages", [])
         if not messages:
             return None
 
@@ -212,7 +244,8 @@ class SlackConnector:
         return "".join(parts)
 
     def get_watermark(self) -> dict[str, Any]:
-        return {"oldest": str(datetime.now(timezone.utc).timestamp())}
+        started = self._fetch_started or datetime.now(timezone.utc).timestamp()
+        return {"oldest": str(started)}
 
     async def close(self) -> None:
         if self._client:

@@ -11,9 +11,13 @@ FROM base AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-# NEXT_PUBLIC_* values are inlined into the client bundle at build time, so the
-# API URL must be present here (not just at runtime).
-ARG NEXT_PUBLIC_API_URL=http://localhost:8000
+# The browser talks to this server only; /api/* is forwarded to the backend
+# (rewrite in next.config.ts). Rewrite targets are fixed at build time, so the
+# backend address is a build arg — the compose service name by default.
+ARG BACKEND_INTERNAL_URL=http://backend:8000
+ENV BACKEND_INTERNAL_URL=${BACKEND_INTERNAL_URL}
+# Leave empty. Only set it to make browsers call an API on another origin.
+ARG NEXT_PUBLIC_API_URL=
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 RUN npm run build
 

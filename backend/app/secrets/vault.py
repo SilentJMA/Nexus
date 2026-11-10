@@ -55,8 +55,9 @@ class SecretVaultUnavailable(RuntimeError):
 SECRET_FIELDS: dict[tuple[str, str | None], frozenset[str]] = {
     ("slack", None): frozenset({"bot_token", "user_token"}),
     ("code", None): frozenset({"token"}),
-    # The connector reads Confluence/Notion credentials from api_token.
-    ("wiki", None): frozenset({"token", "api_key", "api_token"}),
+    # api_token is the field WikiConnector actually reads (Confluence / Notion);
+    # token and api_key are accepted aliases.
+    ("wiki", None): frozenset({"api_token", "token", "api_key"}),
     ("custom", "url"): frozenset(),
     ("custom", "google_drive"): frozenset({"service_account_json"}),
     ("custom", "jira"): frozenset({"api_token"}),

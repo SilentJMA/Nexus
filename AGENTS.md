@@ -1,6 +1,6 @@
-# Nexus — AI Agent Instructions
+# Nexus — contributor and automation notes
 
-> This file provides context for AI coding agents (Claude Code, Cursor, GitHub Copilot, Windsurf, Cody, Aider, etc.) working on this codebase. For tool-specific config files, see `.cursorrules`, `.github/copilot-instructions.md`, and `CLAUDE.md`.
+> This file gives automated coding assistants the context they need to work on this codebase.
 
 ## Project Overview
 
@@ -15,7 +15,7 @@ Nexus is a self-hosted enterprise knowledge base with hybrid search, pluggable L
 frontend/     → Next.js 15, Tailwind v4, TypeScript (port 3000)
 backend/      → FastAPI, SQLAlchemy 2.0 async, Alembic (port 8000)
 docker/       → Postgres init script (pgvector + pg_trgm extensions)
-docs/wiki/    → Comprehensive project wiki (10 pages)
+docs/wiki/    → Project documentation (11 pages)
 docs/research → Architecture decision records
 ```
 
@@ -38,14 +38,13 @@ docs/research → Architecture decision records
 ## Commands
 
 ```bash
-make quickstart      # One command: build, start, migrate, wait for health (runs ./setup.sh)
+make quickstart      # One command: install, start, wait for health (runs ./setup.sh)
 make seed            # Load showcase demo data into the running stack
 make up              # Start all services (Docker Compose)
 make down            # Stop all services
 make backend-dev     # Backend with hot reload (uvicorn, port 8000)
 make frontend-dev    # Frontend with hot reload (next dev, port 3000)
-make migrate         # Run Alembic migrations (local dev; containers migrate on boot)
-make migrate-new name="..."  # Create new migration
+make schema-revision name="..."  # Record a schema change (applied automatically on start)
 make db-shell        # Open psql shell
 make logs            # Tail all service logs
 make setup           # Local (non-Docker) dev setup (install deps, copy configs)
@@ -55,11 +54,11 @@ make clean           # Stop services + remove volumes
 ### Zero-to-running (non-interactive)
 
 ```bash
-cd DieKG
+cd cerebras-knowledge
 ./setup.sh --seed                         # idempotent: creates .env + config.yaml,
                                           # generates SESSION_SECRET + ENCRYPTION_KEY,
-                                          # builds, starts, migrates on boot, seeds demo data
-curl -fsS http://localhost:8000/api/health    # -> {"status":"ok"}
+                                          # builds, starts, seeds demo data
+curl -fsS http://localhost:8000/health    # -> {"status":"ok"}
 ```
 
 **Deployment guardrails:**
@@ -68,7 +67,7 @@ curl -fsS http://localhost:8000/api/health    # -> {"status":"ok"}
   Slack tokens live only in `.env` or the DB via the UI, never in tracked files.
 - `setup.sh` is safe to re-run; it never overwrites existing secrets or config.
 - Migrations run automatically on backend boot via `backend/entrypoint.sh` — no
-  manual `make migrate` in Docker.
+  manual migration step anywhere: the app syncs its schema on start (`app/schema_sync.py`).
 - Full production guide: [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ### Automated Agent Setup
@@ -83,12 +82,12 @@ The entire setup is non-interactive by design.
 set -euo pipefail
 
 # 1. Bootstrap the stack (idempotent, non-interactive)
-cd DieKG
+cd cerebras-knowledge
 ./setup.sh --seed
 
 # 2. Wait for backend health
 echo "Waiting for backend..."
-until curl -fsS http://localhost:8000/api/health >/dev/null 2>&1; do sleep 2; done
+until curl -fsS http://localhost:8000/health >/dev/null 2>&1; do sleep 2; done
 echo "Backend healthy."
 
 # 3. Configure LLM providers (edit config.yaml programmatically)
@@ -98,10 +97,10 @@ docker compose restart backend
 
 # 4. Wait for restart
 sleep 5
-until curl -fsS http://localhost:8000/api/health >/dev/null 2>&1; do sleep 2; done
+until curl -fsS http://localhost:8000/health >/dev/null 2>&1; do sleep 2; done
 
 # 5. Verify
-curl -s http://localhost:8000/api/health
+curl -s http://localhost:8000/health
 curl -s http://localhost:3000 -o /dev/null -w "Frontend: HTTP %{http_code}\n"
 echo "Nexus is ready at http://localhost:3000"
 ```
@@ -133,7 +132,7 @@ curl -N -X POST http://localhost:8000/api/query \
 - The backend runs 4 uvicorn workers by default (`UVICORN_WORKERS` env var)
 - Database pool: 40 connections + 60 overflow per worker, with `pool_pre_ping`
 - All dependencies (crawl4ai, trafilatura, etc.) are pre-packaged in Docker images
-- Migrations run automatically on boot — never run `make migrate` in Docker
+- The app updates its own schema on start (`app/schema_sync.py`) — there is no migrate command
 - Admin account is auto-bootstrapped on first boot
 
 ## Frontend Structure
@@ -336,15 +335,16 @@ Key exports: `CrawlConfig` (dataclass), `ingest_url()` (async iterator), `detect
 
 ## Documentation
 
-Detailed documentation is available in `docs/wiki/`:
+Detailed documentation is available in `docs/wiki/` (start at `docs/wiki/README.md`):
 
-1. [Architecture Overview](docs/wiki/01-architecture.md) — System design, data flow, technology choices
-2. [Database Schema](docs/wiki/02-database.md) — Tables, indexes, embedding strategy, unified view
-3. [Search Pipeline](docs/wiki/03-search-pipeline.md) — Hybrid retrieval, RRF fusion, reranking, age decay
-4. [LLM Provider System](docs/wiki/04-providers.md) — Provider abstraction, capability routing
-5. [Data Connectors](docs/wiki/05-connectors.md) — Connector protocol, watermark-based sync
-6. [API Reference](docs/wiki/06-api.md) — REST endpoints, authentication, request/response formats
-7. [Frontend Architecture](docs/wiki/07-frontend.md) — Pages, components, design system
-8. [Configuration Guide](docs/wiki/08-configuration.md) — config.yaml, .env, environment variables
-9. [Deployment Guide](docs/wiki/09-deployment.md) — Docker Compose, production hardening
-10. [Development Guide](docs/wiki/10-development.md) — Local setup, workflow, conventions
+1. [Overview](docs/wiki/01_overview.md)
+2. [Architecture](docs/wiki/02_architecture.md)
+3. [Database](docs/wiki/03_database.md)
+4. [Search pipeline](docs/wiki/04_search-pipeline.md)
+5. [LLM providers](docs/wiki/05_providers.md)
+6. [Connectors](docs/wiki/06_connectors.md)
+7. [API](docs/wiki/07_api.md)
+8. [Frontend](docs/wiki/08_frontend.md)
+9. [Install and configure](docs/wiki/09_configuration.md)
+10. [Quality and safety](docs/wiki/10_quality-and-safety.md)
+11. [Development](docs/wiki/11_development.md)

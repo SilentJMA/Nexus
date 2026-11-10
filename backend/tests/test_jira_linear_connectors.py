@@ -40,13 +40,19 @@ def test_adf_handles_string_and_none() -> None:
 
 def test_build_jql_projects_and_since() -> None:
     jql = _build_jql(["ENG", "OPS"], "", "2026-03-05T12:00:00.000+0000")
-    assert 'project in (ENG,OPS)' in jql
-    assert 'updated >' in jql
+    assert 'project in ("ENG", "OPS")' in jql
+    # JQL date literal (not ISO), stepped back a day for timezone safety.
+    assert 'updated >= "2026-03-04 12:00"' in jql
     assert jql.endswith("ORDER BY updated ASC")
 
 
-def test_build_jql_defaults_to_recent_when_empty() -> None:
-    assert "order by updated DESC" in _build_jql([], "", None)
+def test_build_jql_is_bounded_when_no_filters_are_set() -> None:
+    # Jira Cloud's /search/jql rejects unbounded queries.
+    assert _build_jql([], "", None) == 'created >= "1970-01-01" ORDER BY updated ASC'
+
+
+def test_build_jql_quotes_project_keys() -> None:
+    assert '"A\\"B"' in _build_jql(['A"B'], "", None)
 
 
 def test_issue_to_document_composes_content_and_metadata() -> None:

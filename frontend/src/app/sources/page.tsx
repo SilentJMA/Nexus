@@ -395,12 +395,26 @@ function SourceModal({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestConnectionResult | null>(null);
 
+  // API integrations (Jira, Linear, Google Drive, Confluence, Notion) are
+  // created on the Add Source page. This modal has no fields for them, so in
+  // edit mode it carries their stored config through untouched instead of
+  // rebuilding it as a URL list (which would wipe the connection settings).
+  const storedProvider = (source?.config as any)?.provider as string | undefined;
+  const storedPlatform = (source?.config as any)?.platform as string | undefined;
+  const integrationLabel =
+    mode === "edit" && type === "custom" && storedProvider && storedProvider !== "url"
+      ? storedProvider.replace("_", " ")
+      : mode === "edit" && type === "wiki" && storedPlatform && storedPlatform !== "urls"
+        ? storedPlatform
+        : null;
+
   const handleTestConnection = async () => {
     setTesting(true);
     setTestResult(null);
     try {
       const config = buildConfig();
-      const result = await testConnection(type, config);
+      // With a source id the server fills redacted secrets from the vault.
+      const result = await testConnection(type, config, mode === "edit" ? source?.id : undefined);
       setTestResult(result);
     } catch {
       setTestResult({ ok: false, error: t("srcs.test.unreachable") });
@@ -409,6 +423,7 @@ function SourceModal({
   };
 
   const buildConfig = (): SourceConfig => {
+    if (integrationLabel) return (source?.config || {}) as SourceConfig;
     if (type === "code") {
       const repos = ghRepo.split(",").map(r => r.trim()).filter(Boolean);
       const config: SourceConfig = { repos };
@@ -437,6 +452,7 @@ function SourceModal({
 
   const isValid = () => {
     if (!name.trim()) return false;
+    if (integrationLabel) return true;
     if (type === "code" && !ghRepo.trim()) return false;
     if (type === "custom" && !customUrls.trim() && uploadedFiles.length === 0) return false;
     if (type === "slack" && !slackToken.trim()) return false;
@@ -654,7 +670,14 @@ function SourceModal({
               </>
             )}
 
-            {type === "wiki" && (
+            {integrationLabel && (
+              <div className="rounded-lg border border-border bg-muted/30 px-4 py-3 text-2sm text-muted-foreground">
+                <p className="font-medium capitalize text-card-foreground">{integrationLabel}</p>
+                <p className="mt-1 text-2xs">{t("srcs.integration.keptNote")}</p>
+              </div>
+            )}
+
+            {type === "wiki" && !integrationLabel && (
               <div>
                 <label className="mb-1.5 block text-2sm font-medium text-card-foreground">
                   {t("srcs.wiki.urls")}
@@ -670,7 +693,7 @@ function SourceModal({
               </div>
             )}
 
-            {type === "custom" && (
+            {type === "custom" && !integrationLabel && (
               <>
                 <div>
                   <label className="mb-1.5 block text-2sm font-medium text-card-foreground">

@@ -46,7 +46,7 @@ export default function RootLayout({
         router.replace("/setup");
         return;
       }
-      const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+      const apiBase = process.env.NEXT_PUBLIC_API_URL || "";
       fetch(`${apiBase}/api/me`, { headers: { "DK-API-Key": key } })
         .then((res) => {
           if (!res.ok) {

@@ -1,7 +1,7 @@
 # Optional dependencies — install these for additional features.
 # They are NOT required for the app to start and run.
 
-# MCP server (for Claude Code / Cursor integration)
+# MCP server (for MCP-compatible clients)
 # >=1.2 ships FastMCP. <1.13: newer releases need newer pydantic/starlette than
 # requirements.txt pins (and 2.x renamed FastMCP).
 mcp>=1.2,<1.13

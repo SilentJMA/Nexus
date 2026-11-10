@@ -95,3 +95,45 @@ graph:
 
 encryption:
   key: ${ENCRYPTION_KEY}
+
+# ---------------------------------------------------------------------------
+# Guardrails — deterministic checks on every question, on retrieved documents
+# and on finished answers. No LLM call, no added latency. Findings show up
+# under Quality → Guardrail events.
+# ---------------------------------------------------------------------------
+guardrails:
+  enabled: true
+  max_query_chars: 4000
+  prompt_injection: block       # block | flag | off — "ignore previous instructions…" in a question
+  evidence_injection: flag      # flag | drop | off — instructions planted inside indexed documents
+  redact_secrets: true          # API keys / tokens pasted into a question never reach the LLM or the DB
+  redact_card_numbers: true
+  redact_emails: false
+  scan_output: true             # flag answers that contain credentials or recite the system prompt
+  blocked_terms: []             # case-insensitive phrases to refuse outright
+  retention_days: 90
+
+# ---------------------------------------------------------------------------
+# Answer evaluation — every answer gets citation scores for free; a sample is
+# also graded for groundedness + relevance by the distill model. Results show
+# up under Quality.
+# ---------------------------------------------------------------------------
+evals:
+  enabled: true
+  llm_judge: true
+  judge_sample_rate: 1.0         # share of answers sent to the LLM judge (1.0 = all)
+  low_score_threshold: 0.5      # below this an answer is flagged "needs review"
+  store_text: true              # keep question + answer text for admin review
+  retention_days: 90
+
+# ---------------------------------------------------------------------------
+# Audio and video — uploaded recordings are transcribed, then indexed like any
+# document, with timestamps.
+# ---------------------------------------------------------------------------
+ingestion:
+  transcription:
+    enabled: true
+    provider: local        # local = on this machine (no key, nothing leaves it) | openai = hosted
+    model: base            # local: tiny | base | small | medium | large-v3   openai: whisper-1, gpt-4o-mini-transcribe
+    language: ""           # "" = detect automatically, or "en", "fr", "ar", …
+    max_upload_mb: 500

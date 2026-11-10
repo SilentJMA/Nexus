@@ -34,23 +34,35 @@ WINDOW_SECONDS = 3600
 _ANON_WINDOW_SECONDS = 60
 
 _redis: Redis | None = None
+# When Redis is down, re-probe at most this often instead of paying a failed
+# connection attempt on every request.
+_REDIS_RETRY_SECONDS = 30.0
+_redis_retry_at = 0.0
 
 
 async def get_redis(request: Request) -> Redis | None:
     """Get or create the Redis connection from app state."""
-    global _redis
+    global _redis, _redis_retry_at
     if _redis is not None:
         return _redis
+    now = time.monotonic()
+    if now < _redis_retry_at:
+        return None
 
     settings = request.app.state.settings
     redis_url = getattr(settings, "redis_url", None) or "redis://localhost:6379/0"
     try:
-        _redis = Redis.from_url(redis_url, decode_responses=True)
-        await _redis.ping()
+        client = Redis.from_url(redis_url, decode_responses=True)
+        await client.ping()
+        _redis = client
         return _redis
     except Exception:
-        logger.debug("Redis not available, rate limiting disabled")
+        logger.warning(
+            "Redis is not reachable — rate limits and token budgets are NOT enforced "
+            "(retrying in %ds)", int(_REDIS_RETRY_SECONDS),
+        )
         _redis = None
+        _redis_retry_at = now + _REDIS_RETRY_SECONDS
         return None
 
 

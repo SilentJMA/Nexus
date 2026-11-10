@@ -17,7 +17,7 @@ out/
 postgres_data/
 redis_data/
 
-# Claude / AI agent artifacts (session-specific, not docs)
+# Local tool state (session-specific, not docs)
 .claude/
 .code-review-graph/
 
@@ -26,3 +26,7 @@ backend/uploads/
 frontend/test-results/
 frontend/playwright-report/
 *.tsbuildinfo
+
+# setup.sh dependency stamps
+.nexus-setup/
+.next-verify/

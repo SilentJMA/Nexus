@@ -1,14 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useI18n } from "@/lib/i18n";
+import { fetchMe } from "@/lib/api";
 
 interface NavItem {
   labelKey: string;
   href: string;
   icon: React.ReactNode;
+  /** Shown only to administrators. */
+  adminOnly?: boolean;
 }
 
 interface NavSection {
@@ -74,6 +77,16 @@ const NAV_SECTIONS: NavSection[] = [
           </svg>
         ),
       },
+      {
+        labelKey: "nav.quality",
+        href: "/quality",
+        adminOnly: true,
+        icon: (
+          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
+          </svg>
+        ),
+      },
     ],
   },
   {
@@ -82,6 +95,7 @@ const NAV_SECTIONS: NavSection[] = [
       {
         labelKey: "nav.users",
         href: "/admin",
+        adminOnly: true,
         icon: (
           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M15 19.128a9.38 9.38 0 0 0 2.625.372 9.337 9.337 0 0 0 4.121-.952 4.125 4.125 0 0 0-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 0 1 8.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0 1 11.964-3.07M12 6.375a3.375 3.375 0 1 1-6.75 0 3.375 3.375 0 0 1 6.75 0Zm8.25 2.25a2.625 2.625 0 1 1-5.25 0 2.625 2.625 0 0 1 5.25 0Z" />
@@ -122,6 +136,11 @@ export default function Sidebar({
   const pathname = usePathname();
   const { t } = useI18n();
   const [hovered, setHovered] = useState(false);
+  // Admin-only pages are hidden from everyone else rather than shown and refused.
+  const [isAdmin, setIsAdmin] = useState(false);
+  useEffect(() => {
+    fetchMe().then((me) => setIsAdmin(me?.role === "admin"));
+  }, []);
 
   // The sidebar expands on hover when collapsed (Metronic pattern)
   const isExpanded = !collapsed || hovered;
@@ -158,7 +177,10 @@ export default function Sidebar({
         {/* Navigation */}
         <nav className="scrollbar-thin flex-1 overflow-y-auto px-3 py-4">
           <div className="flex flex-col gap-5">
-            {NAV_SECTIONS.map((section, si) => (
+            {NAV_SECTIONS.map((section) => ({
+              ...section,
+              items: section.items.filter((item) => isAdmin || !item.adminOnly),
+            })).filter((section) => section.items.length > 0).map((section, si) => (
               <div key={si}>
                 {section.titleKey && isExpanded && (
                   <p className="mb-2 px-3 text-2xs font-semibold uppercase tracking-wider text-sidebar-foreground/50">

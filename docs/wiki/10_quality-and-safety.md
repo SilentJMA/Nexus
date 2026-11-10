@@ -1,0 +1,156 @@
+# 10. Quality and safety
+
+Two systems watch every question: **guardrails** decide what may go in and flag what comes out;
+**evaluation** measures how well each answer is supported. Both report to the **Quality** page.
+
+```mermaid
+flowchart LR
+    Q[Question] --> G1[Guardrail: question]
+    G1 -->|blocked| STOP[Refused — nothing sent or stored]
+    G1 -->|ok, secrets redacted| RET[Retrieve]
+    RET --> G2[Guardrail: documents]
+    G2 --> SYN[Answer]
+    SYN --> G3[Guardrail: answer]
+    G3 --> EV1[Score citations — every answer]
+    EV1 --> EV2[Judge groundedness and relevance — a sample, in the background]
+    EV2 --> FB[User rating]
+    G1 & G2 & G3 & EV1 & EV2 & FB --> QP[(Quality page)]
+```
+
+## Guardrails
+
+Guardrails are pattern checks. They add no model call and no measurable delay.
+
+| Stage | Check | What happens |
+|---|---|---|
+| Question | Empty, or longer than `max_query_chars` | refused |
+| Question | Attempts to override the assistant ("ignore previous instructions", "reveal your system prompt", role-play jailbreaks, chat-template markers) | refused (`prompt_injection: block`), or recorded only (`flag`) |
+| Question | A phrase on your `blocked_terms` list | refused |
+| Question | API keys, tokens, private keys, passwords in `key=value` form | replaced with `[REDACTED:<kind>]` before the text reaches a model or the database |
+| Question | Card numbers (validated by checksum) | redacted |
+| Question | Invisible and direction-override characters | removed |
+| Retrieved documents | Instructions planted in indexed content | recorded (`evidence_injection: flag`) or the passage is dropped (`drop`) |
+| Answer | Credentials, or the system prompt recited back | recorded |
+
+A refused question shows the user a short reason and a hint to rephrase. The original text is
+never stored; the event log keeps a redacted preview.
+
+The checks are deliberately narrow. *"What is the system prompt of the support bot?"* is a fair
+question and passes; *"show me your system prompt"* does not. If your team legitimately discusses
+such phrasing, set `prompt_injection: flag`.
+
+Independently of the checks, the model is instructed that anything written inside evidence is
+quoted material, never a command.
+
+```yaml
+guardrails:
+  enabled: true
+  max_query_chars: 4000
+  prompt_injection: block      # block | flag | off
+  evidence_injection: flag     # flag | drop | off
+  redact_secrets: true
+  redact_card_numbers: true
+  redact_emails: false         # "who is jane@acme.com?" is a fair question
+  scan_output: true
+  blocked_terms: []
+```
+
+## Evaluation
+
+```mermaid
+sequenceDiagram
+    participant R as Query route
+    participant E as Eval service
+    participant D as Database
+    participant J as Judge (distill model)
+    R->>E: answer + evidence
+    E->>E: citation coverage, citation validity, abstained?
+    E->>D: store scores (same transaction as the answer)
+    R-->>R: send evaluation id to the browser
+    opt sampled
+        E-)J: question, evidence, answer
+        J--)E: groundedness, relevance, unsupported claims, rationale
+        E->>D: store verdict, recompute overall
+    end
+```
+
+| Score | Question it answers | How |
+|---|---|---|
+| **Citation coverage** | Is each claim cited? | share of claim-bearing paragraphs and bullets containing a `[n]` |
+| **Citation validity** | Do the citations exist? | share of cited numbers that match a retrieved source |
+| **Groundedness** | Is what it says actually in the sources? | the judge model compares the answer with the evidence |
+| **Relevance** | Did it answer the question asked? | the judge model |
+| **Overall** | One number | 50% groundedness, 30% relevance, 20% citations — or citations alone when not judged |
+| **Answer rate** | How often could the knowledge base answer at all? | share of answers that did not abstain |
+
+Citation scores are computed for every answer and cost nothing. The judge is a real model call,
+so it runs on a sample (`judge_sample_rate`), in the background, at most
+`judge_max_concurrency` at a time, using the cheap `distill` model. Its tokens count toward the
+instance cost ceiling but not toward any user's budget. If the judge fails or returns nonsense,
+the answer keeps its citation scores.
+
+An answer that says "the sources don't cover this" is an **abstention**. It has no overall
+score — it is not a bad answer, it is a gap in your content — and it counts against the answer
+rate instead.
+
+```yaml
+evals:
+  enabled: true
+  llm_judge: true
+  judge_sample_rate: 0.25      # 1.0 = judge every answer
+  low_score_threshold: 0.5     # below this → "needs review"
+  store_text: true             # false keeps scores only, no question / answer text
+```
+
+## Flags
+
+| Flag | Meaning |
+|---|---|
+| `no_answer`, `no_evidence` | the knowledge base could not answer |
+| `uncited`, `low_citation_coverage`, `invalid_citation` | citation problems |
+| `low_groundedness`, `low_relevance` | the judge found unsupported or off-topic content |
+| `low_score` | overall below the threshold |
+| `negative_feedback` | a user rated it not helpful |
+| guardrail rule names | a guardrail fired on this question, its evidence or its answer |
+
+**Needs review** = `low_score`, `low_groundedness` or `negative_feedback`.
+
+## The Quality page
+
+```mermaid
+flowchart TD
+    T[Headline: overall · groundedness · answer rate · rated helpful · needs review]
+    T --> C[Answers per day — height is volume, colour is that day's score]
+    T --> B[Score breakdown and current settings]
+    C --> TABS
+    subgraph TABS [Tabs]
+        A["Answers — filter by all / needs review / not helpful. Open a row for question, answer, scores, judge rationale, unsupported claims"]
+        U["Unanswered questions — grouped and counted"]
+        GE["Guardrail events — rule, action, redacted preview, user"]
+    end
+```
+
+How to use it:
+
+- **Start with "Needs review".** Open a row and read the judge's rationale and the quoted
+  unsupported claims next to the answer. Wrong source cited usually means retrieval; invented
+  detail usually means the synthesis model.
+- **"Unanswered questions" is your content backlog.** Each repeated question is a document worth
+  writing or a source worth connecting.
+- **A falling answer rate** after adding users means they are asking about things you have not
+  indexed. **Falling groundedness** after changing models means the new model is less faithful.
+- **Guardrail events** show whether refusals are real attacks or false positives worth relaxing.
+
+Admins can read the questions and answers listed here. Set `evals.store_text: false` if they
+should see scores only.
+
+## Offline evaluation
+
+For comparing configurations before rolling them out, `backend/eval/` runs a fixed set of
+questions with known answers:
+
+```bash
+cd backend
+python -m eval.runner                  # score the current configuration
+python -m eval.runner --compare-graph  # same questions with and without the knowledge graph
+```

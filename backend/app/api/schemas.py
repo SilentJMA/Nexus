@@ -49,6 +49,8 @@ class ConversationMessageResponse(BaseModel):
     content: str
     citations: list[dict[str, Any]]
     created_at: str
+    evaluation_id: str | None = None
+    feedback: int | None = None
 
 
 class ConversationDetail(ConversationSummary):
@@ -94,6 +96,8 @@ class SourceResponse(BaseModel):
 class TestConnectionRequest(BaseModel):
     type: str
     config: dict[str, Any] = Field(default_factory=dict)
+    # Existing source whose stored secrets fill in redacted ("***") fields.
+    source_id: str | None = None
 
 
 # ---------------------------------------------------------------------------

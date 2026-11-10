@@ -36,11 +36,15 @@ def upgrade() -> None:
 
     vault = load_vault_from_env()
     if vault is None:
-        raise RuntimeError(
-            "Migration 010 requires ENCRYPTION_KEY (or ENCRYPTION_KEYS) to be set. "
-            "Generate one with `openssl rand -base64 32 | tr '+/' '-_'` and add it "
-            "to .env before running the migration."
+        # Same policy as the running app: without ENCRYPTION_KEY, secrets stay
+        # as stored and a warning is logged. Refusing to start would lock a
+        # key-less install out of its own upgrade; setup generates the key, and
+        # the next save of each source seals it.
+        logger.warning(
+            "No ENCRYPTION_KEY set — existing source credentials were left unencrypted. "
+            "Set ENCRYPTION_KEY in .env; each source is sealed the next time it is saved."
         )
+        return
     set_vault(vault)
 
     bind = op.get_bind()

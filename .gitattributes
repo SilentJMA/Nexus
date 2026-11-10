@@ -1,0 +1,13 @@
+# Shell scripts and container config must keep LF endings: a CRLF entrypoint
+# fails inside Linux containers when the repo is checked out on Windows.
+*.sh       text eol=lf
+*.command  text eol=lf
+Caddyfile  text eol=lf
+Dockerfile text eol=lf
+*.yml      text eol=lf
+*.yaml     text eol=lf
+*.sql      text eol=lf
+.env.example text eol=lf
+# Windows launchers want CRLF.
+*.bat      text eol=crlf
+*.ps1      text eol=crlf

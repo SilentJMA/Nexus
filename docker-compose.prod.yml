@@ -25,11 +25,9 @@ services:
       LOG_FORMAT: ${LOG_FORMAT:-json}
 
   frontend:
+    # The browser calls relative /api/* URLs; Caddy sends those straight to
+    # the backend and everything else here.
     ports: !reset []
-    environment:
-      # Frontend calls the same origin — Caddy sends /api/* to backend, /
-      # to frontend, so the browser can talk to relative URLs.
-      NEXT_PUBLIC_API_URL: ""
 
   caddy:
     image: caddy:2-alpine

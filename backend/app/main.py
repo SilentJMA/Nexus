@@ -41,6 +41,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
+    # The database updates itself to the schema this code needs — there is no
+    # separate migration step to run on install or upgrade.
+    from app.schema_sync import ensure_schema
+    await ensure_schema(engine, settings.database.url, enabled=settings.database.auto_migrate)
+
     # Provider registry
     registry = ProviderRegistry(settings.providers)
 
@@ -71,6 +76,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     from app.query import QueryOrchestrator
     app.state.query_orchestrator = QueryOrchestrator(registry, settings)
+
+    from app.evals import EvalService
+    app.state.eval_service = EvalService(session_factory, registry, settings)
 
     # Background sync scheduler
     from datetime import timedelta
@@ -131,6 +139,19 @@ async def _retention_loop(app: FastAPI) -> None:
                         ),
                         {"d": int(cost_caps.usage_retention_days)},
                     )
+                for table, block in (
+                    ("query_evaluations", "evals"),
+                    ("guardrail_events", "guardrails"),
+                ):
+                    days = int(getattr(getattr(app.state.settings, block, None), "retention_days", 0) or 0)
+                    if days > 0:
+                        await session.execute(
+                            sql_text(
+                                f"DELETE FROM {table} "
+                                "WHERE created_at < NOW() - make_interval(days => :d)"
+                            ),
+                            {"d": days},
+                        )
                 await session.commit()
         except asyncio.CancelledError:
             raise
@@ -204,6 +225,8 @@ def create_app() -> FastAPI:
 
     app.include_router(router)
     app.include_router(uploads_router)
+    from app.api.quality import quality_router
+    app.include_router(quality_router)
 
     # Prometheus /metrics endpoint (no auth — bind to internal network only).
     from app.observability import prometheus_router

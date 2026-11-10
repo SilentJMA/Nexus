@@ -1,6 +1,12 @@
-"""Jira Cloud connector — issues + comments via REST API v3.
+"""Jira connector — issues + comments via the REST API.
 
-Ingests issues from one or more Jira Cloud projects. Each issue becomes one
+Works against Jira Cloud (``/rest/api/3/search/jql``, token pagination, Basic
+auth with email + API token) and Jira Server / Data Center (``/rest/api/2/search``,
+offset pagination, Bearer personal access token when no email is given). The
+Cloud endpoint is tried first; a 404/405/410 falls back to the Server one, so
+the same source config works on either.
+
+Ingests issues from one or more Jira projects. Each issue becomes one
 ``RawDocument`` whose content is the issue title, description (flattened from
 Atlassian Document Format), and every comment concatenated. Metadata carries
 status / assignee / labels / priority / URL for downstream filtering (spec 03).
@@ -9,7 +15,7 @@ Configuration:
     {
         "provider": "jira",
         "base_url": "https://acme.atlassian.net",
-        "email": "user@acme.com",
+        "email": "user@acme.com",         # Cloud. Omit on Server/DC to use a PAT.
         "api_token": "<jira-api-token>",
         "projects": ["ENG", "OPS"],   # optional — becomes JQL filter
         "jql": "assignee=currentUser()",  # optional — extra JQL clause
@@ -21,7 +27,7 @@ from __future__ import annotations
 
 import base64
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Iterable
 from uuid import UUID
 
@@ -54,16 +60,19 @@ class JiraConnector:
         self._latest_updated: str = ""
 
     async def configure(self, config: dict[str, Any]) -> None:
-        base_url = str(config.get("base_url") or "").rstrip("/")
-        email = str(config.get("email") or "")
-        token = str(config.get("api_token") or "")
-        if not base_url or not email or not token:
-            raise ValueError("jira connector requires base_url, email, api_token")
+        base_url = str(config.get("base_url") or "").strip().rstrip("/")
+        email = str(config.get("email") or "").strip()
+        token = str(config.get("api_token") or "").strip()
+        if not base_url or not token:
+            raise ValueError("jira connector requires base_url and api_token")
+        if not base_url.startswith(("http://", "https://")):
+            base_url = f"https://{base_url}"
+        if is_atlassian_cloud(base_url) and not email:
+            raise ValueError("Jira Cloud requires the account email alongside the API token")
 
         self._base_url = base_url
-        creds = base64.b64encode(f"{email}:{token}".encode()).decode()
-        self._auth_header = f"Basic {creds}"
-        self._projects = [str(p).strip() for p in config.get("projects", []) if p]
+        self._auth_header = atlassian_auth_header(email, token)
+        self._projects = [str(p).strip() for p in config.get("projects", []) if str(p).strip()]
         self._extra_jql = str(config.get("jql") or "").strip()
         self._tags = dict(config.get("tags") or {})
         # base_url is source-supplied (Jira Server/DC may be internal): policy-checked.
@@ -73,26 +82,22 @@ class JiraConnector:
         since_iso: str | None = None
         if watermark and watermark.get("updated"):
             since_iso = str(watermark["updated"])
+        # Carry the old watermark forward so a sync that finds nothing new
+        # does not reset the source to a full re-fetch next time.
+        self._latest_updated = since_iso or ""
 
         jql = _build_jql(self._projects, self._extra_jql, since_iso)
-        start_at = 0
-        while True:
-            data = await self._search(jql, start_at)
-            issues = data.get("issues", [])
-            for issue in issues:
-                doc = _issue_to_document(issue, base_url=self._base_url, tags=self._tags)
-                if doc is None:
-                    continue
-                updated = issue.get("fields", {}).get("updated") or ""
-                if updated > self._latest_updated:
-                    self._latest_updated = updated
-                yield doc
-
-            fetched = start_at + len(issues)
-            total = int(data.get("total", 0))
-            if not issues or fetched >= total:
-                break
-            start_at = fetched
+        async for issue in self._iter_issues(jql):
+            doc = _issue_to_document(issue, base_url=self._base_url, tags=self._tags)
+            if doc is None:
+                continue
+            updated = issue.get("fields", {}).get("updated") or ""
+            if _parse_ts(updated) and (
+                not _parse_ts(self._latest_updated)
+                or _parse_ts(updated) > _parse_ts(self._latest_updated)
+            ):
+                self._latest_updated = updated
+            yield doc
 
     async def transform(self, doc: RawDocument) -> list[EmbeddingRow]:
         chunks = chunk_text(doc.content)
@@ -106,33 +111,113 @@ class JiraConnector:
             await self._client.aclose()
             self._client = None
 
-    async def _search(self, jql: str, start_at: int) -> dict[str, Any]:
+    async def _iter_issues(self, jql: str) -> AsyncIterator[dict[str, Any]]:
+        """Page through every issue matching ``jql``, Cloud API first."""
+        use_cloud_api = True
+        token: str | None = None
+        start_at = 0
+        while True:
+            if use_cloud_api:
+                params: dict[str, Any] = {"jql": jql, "maxResults": _PAGE_SIZE, "fields": _FIELDS}
+                if token:
+                    params["nextPageToken"] = token
+                resp = await self._get("/rest/api/3/search/jql", params)
+                if resp.status_code in (404, 405, 410) and token is None:
+                    # Jira Server / Data Center has no /search/jql.
+                    use_cloud_api = False
+                    continue
+            else:
+                resp = await self._get("/rest/api/2/search", {
+                    "jql": jql, "startAt": start_at, "maxResults": _PAGE_SIZE, "fields": _FIELDS,
+                })
+            _raise_for_jira(resp)
+            data = resp.json()
+            issues = data.get("issues", [])
+            for issue in issues:
+                yield issue
+
+            if use_cloud_api:
+                token = data.get("nextPageToken")
+                if not issues or not token or data.get("isLast") is True:
+                    return
+            else:
+                start_at += len(issues)
+                if not issues or start_at >= int(data.get("total", 0)):
+                    return
+
+    async def _get(self, path: str, params: dict[str, Any]) -> httpx.Response:
         assert self._client is not None
-        resp = await self._client.get(
-            f"{self._base_url}/rest/api/3/search",
+        return await self._client.get(
+            f"{self._base_url}{path}",
             headers={"Authorization": self._auth_header, "Accept": "application/json"},
-            params={
-                "jql": jql,
-                "startAt": start_at,
-                "maxResults": _PAGE_SIZE,
-                "fields": _FIELDS,
-            },
+            params=params,
         )
-        resp.raise_for_status()
-        return resp.json()
+
+
+def is_atlassian_cloud(base_url: str) -> bool:
+    host = httpx.URL(base_url).host or ""
+    return host.endswith(".atlassian.net") or host.endswith(".jira.com")
+
+
+def atlassian_auth_header(email: str, token: str) -> str:
+    """Basic (email + API token) on Cloud; Bearer PAT when there is no email."""
+    if email:
+        creds = base64.b64encode(f"{email}:{token}".encode()).decode()
+        return f"Basic {creds}"
+    return f"Bearer {token}"
+
+
+def _raise_for_jira(resp: httpx.Response) -> None:
+    if resp.status_code < 400:
+        return
+    detail = ""
+    try:
+        body = resp.json()
+        messages = list(body.get("errorMessages") or []) + list((body.get("errors") or {}).values())
+        detail = "; ".join(str(m) for m in messages)[:300]
+    except Exception:
+        detail = resp.text[:200]
+    hints = {
+        400: "Jira rejected the JQL — check the project keys and the extra JQL clause",
+        401: "authentication failed — check the email and API token",
+        403: "the account cannot browse these projects",
+    }
+    hint = hints.get(resp.status_code, f"HTTP {resp.status_code}")
+    raise RuntimeError(f"Jira: {hint}" + (f" ({detail})" if detail else ""))
+
+
+def _jql_quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _jql_datetime(iso: str) -> str | None:
+    """Turn a stored ISO timestamp into a JQL date literal.
+
+    JQL only accepts ``yyyy-MM-dd HH:mm`` and reads it in the *API user's*
+    profile timezone, which we cannot see. So we render UTC and step back a
+    day: the overlap is re-fetched and discarded by content-hash dedup, which
+    is cheaper than silently skipping issues updated inside the offset.
+    """
+    parsed = _parse_ts(iso)
+    if parsed is None:
+        return None
+    safe = parsed.astimezone(timezone.utc) - timedelta(days=1)
+    return safe.strftime("%Y-%m-%d %H:%M")
 
 
 def _build_jql(projects: list[str], extra: str, since_iso: str | None) -> str:
     clauses: list[str] = []
     if projects:
-        clauses.append(f"project in ({','.join(projects)})")
+        clauses.append(f"project in ({', '.join(_jql_quote(p) for p in projects)})")
     if extra:
         clauses.append(f"({extra})")
-    if since_iso:
-        clauses.append(f'updated > "{since_iso}"')
+    since = _jql_datetime(since_iso) if since_iso else None
+    if since:
+        clauses.append(f'updated >= "{since}"')
     if not clauses:
-        clauses.append("order by updated DESC")
-        return " ".join(clauses)
+        # Jira Cloud's /search/jql refuses unbounded queries, so "everything"
+        # still needs a restriction.
+        clauses.append('created >= "1970-01-01"')
     return " AND ".join(clauses) + " ORDER BY updated ASC"
 
 
@@ -231,7 +316,12 @@ def _nested_display(node: Any) -> str:
 def _parse_ts(value: Any) -> datetime | None:
     if not value or not isinstance(value, str):
         return None
+    text = value.replace("Z", "+00:00")
+    # Jira renders offsets as +0000; ISO 8601 parsing wants +00:00.
+    if len(text) >= 5 and text[-5] in "+-" and text[-4:].isdigit():
+        text = f"{text[:-2]}:{text[-2:]}"
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(text)
     except ValueError:
         return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)

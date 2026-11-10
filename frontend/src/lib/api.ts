@@ -1,4 +1,7 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+// Same origin by default: Next.js forwards /api/* to the backend (see the
+// rewrite in next.config.ts). NEXT_PUBLIC_API_URL is only for the unusual
+// case of an API on a different origin.
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -51,6 +54,9 @@ export interface SourceConfig {
   // Linear
   api_key?: string;
   team_ids?: string[];
+  // Wiki: "urls" (crawl) or a first-party API integration
+  platform?: "urls" | "confluence" | "notion";
+  space_keys?: string[];
 }
 
 export interface Source {
@@ -264,6 +270,14 @@ export async function deleteSource(id: string): Promise<void> {
   await request<void>(`/api/sources/${id}`, { method: "DELETE", errorMessage: "Failed to delete source" });
 }
 
+export interface ConnectionCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+  /** What to do about a failed check. Empty when the check passed. */
+  hint: string;
+}
+
 export interface TestConnectionResult {
   ok: boolean;
   error?: string | null;
@@ -272,14 +286,33 @@ export interface TestConnectionResult {
   channels?: { channel: string; ok: boolean; error?: string; has_messages?: boolean }[];
   repos?: { repo: string; ok: boolean; error?: string }[];
   urls?: { url: string; ok: boolean; status?: number; error?: string }[];
-  message?: string;
+  message?: string | null;
+  /** Every step the validator ran, in order. */
+  checks?: ConnectionCheck[];
 }
 
-export async function testConnection(type: string, config: Record<string, any>): Promise<TestConnectionResult> {
+/**
+ * Run the connection checks for a source config. Pass `sourceId` when editing
+ * a saved source: redacted secrets ("***") are filled in server-side from the
+ * stored credentials.
+ */
+export async function testConnection(
+  type: string,
+  config: Record<string, any>,
+  sourceId?: string,
+): Promise<TestConnectionResult> {
   return request<TestConnectionResult>("/api/sources/test-connection", {
     method: "POST",
-    body: { type, config },
+    body: { type, config, source_id: sourceId ?? null },
     errorMessage: "Failed to test connection",
+  });
+}
+
+/** Re-validate a saved source against its stored credentials. */
+export async function validateSource(id: string): Promise<TestConnectionResult> {
+  return request<TestConnectionResult>(`/api/sources/${id}/validate`, {
+    method: "POST",
+    errorMessage: "Failed to validate source",
   });
 }
 
@@ -422,6 +455,16 @@ export interface UploadedFile {
   uploaded_at: string;
   document_count: number;
   source_id: string;
+  /** Audio and video are transcribed in the background: "processing" until done. */
+  status?: "ready" | "processing" | "error";
+  error?: string | null;
+  kind?: "document" | "audio" | "video";
+  duration_seconds?: number | null;
+}
+
+/** Transcribe an audio / video upload again (after an error or a model change). */
+export async function reprocessUpload(id: string): Promise<void> {
+  await request<unknown>(`/api/uploads/${id}/reprocess`, { method: "POST", errorMessage: "Failed to restart transcription" });
 }
 
 export async function fetchUploads(): Promise<UploadedFile[]> {
@@ -670,6 +713,8 @@ export interface ConversationMessage {
   content: string;
   citations: { source_url?: string; source_name?: string; source_type?: string; content?: string; score?: number }[];
   created_at: string;
+  evaluation_id?: string | null;
+  feedback?: number | null;
 }
 
 export interface ConversationDetail extends ConversationSummary {
@@ -804,6 +849,118 @@ export function queryKnowledgeBase(
   });
 
   return stream;
+}
+
+// ---------------------------------------------------------------------------
+// Answer quality: feedback + admin console
+// ---------------------------------------------------------------------------
+
+/** Rate an answer: 1 = helpful, -1 = not helpful, 0 = clear. */
+export async function submitFeedback(evaluationId: string, rating: 1 | -1 | 0, comment?: string): Promise<void> {
+  await request<unknown>(`/api/evaluations/${evaluationId}/feedback`, {
+    method: "POST",
+    body: { rating, comment: comment ?? null },
+    errorMessage: "Failed to save feedback",
+  });
+}
+
+export interface QualityAverages {
+  overall: number | null;
+  groundedness: number | null;
+  relevance: number | null;
+  citation_coverage: number | null;
+  citation_validity: number | null;
+}
+
+export interface QualitySummary {
+  window_days: number;
+  summary: {
+    total: number;
+    answered: number;
+    answer_rate: number | null;
+    cached: number;
+    judged: number;
+    judge_failed: number;
+    thumbs_up: number;
+    thumbs_down: number;
+    needs_review: number;
+    avg: QualityAverages;
+    avg_latency_ms: number | null;
+  };
+  daily: { date: string; total: number; abstained: number; overall: number | null; groundedness: number | null }[];
+  flags: { flag: string; count: number }[];
+  unanswered: { query: string; count: number; last_asked: string }[];
+  guardrails: { stage: string; rule: string; action: string; count: number }[];
+  config: {
+    evals_enabled: boolean;
+    llm_judge: boolean;
+    judge_sample_rate: number;
+    low_score_threshold: number;
+    guardrails_enabled: boolean;
+    prompt_injection: string;
+    evidence_injection: string;
+  };
+}
+
+export interface EvaluationRow {
+  id: string;
+  created_at: string;
+  user_email: string | null;
+  conversation_id: string | null;
+  query: string | null;
+  answer: string | null;
+  overall: number | null;
+  groundedness: number | null;
+  relevance: number | null;
+  citation_coverage: number | null;
+  citation_validity: number | null;
+  evidence_count: number;
+  evidence_used: number;
+  abstained: boolean;
+  cached: boolean;
+  flags: string[];
+  judge_status: "skipped" | "pending" | "done" | "failed";
+  judge_model: string;
+  judge_rationale: string;
+  unsupported_claims: string[];
+  latency_ms: number | null;
+  feedback: number | null;
+  feedback_comment: string | null;
+}
+
+export interface GuardrailEventRow {
+  id: number;
+  created_at: string;
+  stage: "input" | "evidence" | "output";
+  rule: string;
+  action: "block" | "redact" | "flag";
+  detail: string;
+  query_preview: string;
+  evaluation_id: string | null;
+  user_email: string | null;
+}
+
+export async function fetchQualitySummary(days = 7): Promise<QualitySummary | null> {
+  return request<QualitySummary | null>(`/api/admin/quality/summary?days=${days}`, { fallback: null });
+}
+
+export async function fetchEvaluations(opts: {
+  days?: number;
+  flag?: string;
+  review?: boolean;
+  feedback?: 1 | -1;
+  limit?: number;
+  offset?: number;
+} = {}): Promise<EvaluationRow[]> {
+  const q = new URLSearchParams({ days: String(opts.days ?? 7), limit: String(opts.limit ?? 50), offset: String(opts.offset ?? 0) });
+  if (opts.flag) q.set("flag", opts.flag);
+  if (opts.review) q.set("review", "true");
+  if (opts.feedback) q.set("feedback", String(opts.feedback));
+  return request<EvaluationRow[]>(`/api/admin/quality/evaluations?${q}`, { fallback: [] });
+}
+
+export async function fetchGuardrailEvents(days = 7, limit = 50): Promise<GuardrailEventRow[]> {
+  return request<GuardrailEventRow[]>(`/api/admin/quality/guardrail-events?days=${days}&limit=${limit}`, { fallback: [] });
 }
 
 export interface VersionInfo {

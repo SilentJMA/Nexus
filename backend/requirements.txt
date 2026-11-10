@@ -1,5 +1,8 @@
 fastapi==0.115.6
 starlette>=0.40.0,<0.42.0
+# Required by starlette's SessionMiddleware, which is enabled whenever
+# SESSION_SECRET is set (i.e. on every install made by setup).
+itsdangerous>=2.1
 uvicorn[standard]==0.34.0
 sqlalchemy[asyncio]==2.0.36
 asyncpg==0.30.0
@@ -21,3 +24,7 @@ trafilatura>=2.0.0
 networkx>=3.2
 prometheus_client>=0.20.0
 itsdangerous>=2.1.0
+# On-device speech-to-text for audio / video sources (bundles its own decoder).
+faster-whisper>=1.0
+# av 19 dropped an argument faster-whisper still passes when opening a file.
+av>=12,<19

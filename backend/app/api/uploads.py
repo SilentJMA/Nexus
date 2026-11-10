@@ -1,9 +1,16 @@
-"""Upload Documents API — file upload, listing, deletion, and auto-ingestion."""
+"""Upload API — documents, audio and video.
+
+Documents are parsed and indexed inside the request. Audio and video are
+stored, answered with ``status: "processing"`` straight away, and transcribed
+in the background — a one-hour recording takes minutes, far longer than a
+request should stay open. The source row's sync status is the progress
+indicator: running → idle (ready) or error (with the reason).
+"""
 
 from __future__ import annotations
 
-import hashlib
-import shutil
+import asyncio
+import logging
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,6 +26,13 @@ from app.api.auth import get_current_user, require_role
 from app.config import load_settings
 from app.connectors.chunking import chunk_markdown, CHUNK_SIZE, CHUNK_OVERLAP
 from app.ingest.document_parser import DocumentParser
+from app.ingest.transcription import (
+    MEDIA_EXTENSIONS,
+    TranscriptionUnavailable,
+    get_transcriber,
+    media_kind,
+    transcript_chunks,
+)
 from app.models.schema import CustomEmbedding, DataSource, SourceType, SyncStatus, User
 
 router = APIRouter(prefix="/api")
@@ -29,7 +43,10 @@ ALLOWED_EXTENSIONS = {
     ".docx", ".pptx", ".xlsx",
     ".jpg", ".jpeg", ".png", ".tiff", ".bmp", ".webp",
 }
-MAX_UPLOAD_SIZE = 50 * 1024 * 1024  # 50 MB
+MAX_UPLOAD_SIZE = 50 * 1024 * 1024  # 50 MB for documents; media uses ingestion.transcription.max_upload_mb
+
+logger = logging.getLogger(__name__)
+_media_tasks: set[asyncio.Task[None]] = set()
 
 _parser: DocumentParser | None = None
 
@@ -52,6 +69,12 @@ class UploadedFileResponse(BaseModel):
     uploaded_at: str
     document_count: int
     source_id: str
+    # "ready" | "processing" | "error"
+    status: str = "ready"
+    error: str | None = None
+    # "document" | "audio" | "video"
+    kind: str = "document"
+    duration_seconds: float | None = None
 
 
 def _ensure_upload_dir() -> Path:
@@ -80,11 +103,24 @@ async def upload_file(
     tags = [t.strip() for t in str(tags_raw).split(",") if t.strip()] if tags_raw else []
 
     ext = Path(file.filename).suffix.lower()
-    if ext not in ALLOWED_EXTENSIONS:
+    kind = media_kind(file.filename)
+    transcription_cfg = request.app.state.settings.ingestion.transcription
+    if kind is None and ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail=f"Unsupported file type: {ext}. Allowed: {', '.join(sorted(ALLOWED_EXTENSIONS))}",
+            detail=(
+                f"Unsupported file type: {ext}. Documents: {', '.join(sorted(ALLOWED_EXTENSIONS))}. "
+                f"Audio and video: {', '.join(sorted(MEDIA_EXTENSIONS))}."
+            ),
         )
+    max_size = MAX_UPLOAD_SIZE
+    if kind is not None:
+        # Fail before storing anything if transcription cannot run as configured.
+        try:
+            get_transcriber(transcription_cfg)
+        except TranscriptionUnavailable as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        max_size = int(transcription_cfg.max_upload_mb) * 1024 * 1024
 
     upload_dir = _ensure_upload_dir()
     file_id = str(uuid.uuid4())
@@ -95,9 +131,11 @@ async def upload_file(
     async with aiofiles.open(dest, "wb") as out:
         while chunk := await file.read(64 * 1024):
             size += len(chunk)
-            if size > MAX_UPLOAD_SIZE:
+            if size > max_size:
                 dest.unlink(missing_ok=True)
-                raise HTTPException(status_code=413, detail="File too large (max 50 MB)")
+                raise HTTPException(
+                    status_code=413, detail=f"File too large (max {max_size // (1024 * 1024)} MB)",
+                )
             await out.write(chunk)
 
     db: AsyncSession = request.state.db
@@ -113,11 +151,30 @@ async def upload_file(
             "tags": tags,
             "size": size,
             "content_type": file.content_type or "application/octet-stream",
+            "kind": kind or "document",
         },
-        sync_status=SyncStatus.idle,
+        sync_status=SyncStatus.running if kind else SyncStatus.idle,
+        sync_started_at=datetime.now(timezone.utc) if kind else None,
     )
     db.add(source)
     await db.flush()
+
+    if kind is not None:
+        await db.commit()
+        _schedule_media_ingest(request.app, uuid.UUID(file_id))
+        return UploadedFileResponse(
+            id=file_id,
+            name=file.filename,
+            size=size,
+            content_type=file.content_type or "application/octet-stream",
+            extension=ext,
+            tags=tags,
+            uploaded_at=datetime.now(timezone.utc).isoformat(),
+            document_count=0,
+            source_id=file_id,
+            status="processing",
+            kind=kind,
+        )
 
     text = _extract_text(dest)
     chunks = chunk_markdown(text, CHUNK_SIZE, CHUNK_OVERLAP)
@@ -189,7 +246,17 @@ async def list_uploads(
         )
         doc_count = doc_count_result.scalar() or 0
 
+        state = "ready"
+        if s.sync_status == SyncStatus.running:
+            state = "processing"
+        elif s.sync_status == SyncStatus.error:
+            state = "error"
+
         responses.append(UploadedFileResponse(
+            status=state,
+            error=s.last_error if state == "error" else None,
+            kind=cfg.get("kind", "document"),
+            duration_seconds=cfg.get("duration_seconds"),
             id=str(s.id),
             name=cfg.get("original_name", s.name),
             size=cfg.get("size", 0),
@@ -235,3 +302,117 @@ async def delete_upload(
     )
     await db.delete(source)
     await db.commit()
+
+
+# ---------------------------------------------------------------------------
+# Audio / video: transcribe in the background
+# ---------------------------------------------------------------------------
+
+def _schedule_media_ingest(app: Any, source_id: uuid.UUID) -> None:
+    task = asyncio.get_running_loop().create_task(ingest_media(app, source_id))
+    _media_tasks.add(task)
+    task.add_done_callback(_media_tasks.discard)
+
+
+async def ingest_media(app: Any, source_id: uuid.UUID) -> None:
+    """Transcribe a stored media upload and index the transcript.
+
+    Runs outside any request with its own sessions. Whatever happens, the
+    source ends in ``idle`` (ready) or ``error`` with a message a person can
+    act on — never stuck in ``running``.
+    """
+    session_factory = app.state.session_factory
+    settings = app.state.settings
+
+    async with session_factory() as db:
+        source = await db.get(DataSource, source_id)
+        if source is None:
+            return
+        cfg = dict(source.config or {})
+    name = cfg.get("original_name", "recording")
+    path = UPLOAD_DIR / cfg.get("stored_as", "")
+
+    try:
+        if not path.is_file():
+            raise RuntimeError("The uploaded file is no longer on disk — upload it again.")
+        transcriber = get_transcriber(settings.ingestion.transcription)
+        logger.info("Transcribing %s with the %s transcriber", name, transcriber.name)
+        transcript = await transcriber.transcribe(path)
+        chunks = transcript_chunks(transcript)
+        if not chunks:
+            raise RuntimeError("No speech was found in this file.")
+
+        embed_provider = app.state.provider_registry.get_embed_provider()
+        vectors: list[list[float]] = []
+        for i in range(0, len(chunks), 32):
+            vectors.extend(await embed_provider.embed([c.text for c in chunks[i:i + 32]]))
+
+        async with session_factory() as db:
+            await db.execute(delete(CustomEmbedding).where(CustomEmbedding.source_id == source_id))
+            for i, (chunk, vec) in enumerate(zip(chunks, vectors)):
+                db.add(CustomEmbedding(
+                    source_id=source_id,
+                    # #t=<seconds> is the standard media-fragment form: players jump to it.
+                    source_ref=f"upload://{name}#t={int(chunk.start)}",
+                    content=chunk.text,
+                    embedding=vec,
+                    raw_summary=f"{name} (transcript {i + 1}/{len(chunks)})",
+                    metadata_={
+                        "type": "transcript",
+                        "media_kind": cfg.get("kind", "audio"),
+                        "original_name": name,
+                        "start_seconds": round(chunk.start, 1),
+                        "end_seconds": round(chunk.end, 1),
+                        "language": transcript.language,
+                        "chunk_index": i,
+                        "total_chunks": len(chunks),
+                        "tags": cfg.get("tags", []),
+                    },
+                ))
+            source = await db.get(DataSource, source_id)
+            if source is None:  # deleted while we were transcribing
+                await db.rollback()
+                return
+            source.config = {**cfg, "duration_seconds": round(transcript.duration, 1), "language": transcript.language}
+            source.sync_status = SyncStatus.idle
+            source.last_error = None
+            source.last_sync_at = datetime.now(timezone.utc)
+            await db.commit()
+        logger.info("Transcribed %s: %.0fs of audio, %d chunks", name, transcript.duration, len(chunks))
+    except Exception as exc:
+        logger.warning("Transcription of %s failed: %s", name, exc, exc_info=not isinstance(exc, (TranscriptionUnavailable, RuntimeError)))
+        try:
+            async with session_factory() as db:
+                source = await db.get(DataSource, source_id)
+                if source is not None:
+                    source.sync_status = SyncStatus.error
+                    source.last_error = str(exc)[:500]
+                    await db.commit()
+        except Exception:
+            logger.exception("Could not record the transcription failure for %s", name)
+
+
+@router.post("/uploads/{upload_id}/reprocess")
+async def reprocess_upload(
+    upload_id: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> dict[str, str]:
+    """Transcribe an audio / video upload again (after an error, or a model change)."""
+    db: AsyncSession = request.state.db
+    source = await db.get(DataSource, uuid.UUID(upload_id))
+    cfg = (source.config or {}) if source else {}
+    if source is None or not cfg.get("upload") or cfg.get("kind") not in ("audio", "video"):
+        raise HTTPException(status_code=404, detail="Not an audio or video upload")
+    if source.sync_status == SyncStatus.running:
+        raise HTTPException(status_code=409, detail="This file is already being transcribed")
+    try:
+        get_transcriber(request.app.state.settings.ingestion.transcription)
+    except TranscriptionUnavailable as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    source.sync_status = SyncStatus.running
+    source.sync_started_at = datetime.now(timezone.utc)
+    source.last_error = None
+    await db.commit()
+    _schedule_media_ingest(request.app, source.id)
+    return {"status": "processing"}

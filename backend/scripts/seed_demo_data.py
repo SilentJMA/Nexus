@@ -164,7 +164,7 @@ WIKI_DOCS = [
             "Bare metal deployment requires: PostgreSQL 17 with pgvector extension, "
             "Python 3.12 with the backend dependencies, Node.js 18+ for the frontend, "
             "and optionally Redis for caching. "
-            "Database migrations are run via 'make migrate' (Alembic). "
+            "The database schema updates itself when the backend starts. "
             "Environment variables are configured in .env file. "
             "Key env vars: DATABASE_URL, OPENROUTER_API_KEY (or ANTHROPIC_API_KEY/OPENAI_API_KEY), "
             "OIDC_CLIENT_ID/SECRET, SESSION_SECRET, ENCRYPTION_KEY. "
@@ -183,7 +183,7 @@ WIKI_DOCS = [
             "who_knows - Find team members with expertise on a topic based on their activity. "
             "recent_prs - List recent pull requests from connected GitHub repositories. "
             "ripgrep_code - Regex search over code repositories using ripgrep. "
-            "The MCP server allows Claude Desktop or other MCP clients to query the knowledge base directly."
+            "The MCP server allows MCP-compatible clients to query the knowledge base directly."
         ),
     },
 ]

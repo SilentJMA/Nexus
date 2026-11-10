@@ -57,6 +57,25 @@ query_errors = Counter(
 )
 
 # ---------------------------------------------------------------------------
+# Answer quality + guardrails
+# ---------------------------------------------------------------------------
+
+eval_score = Histogram(
+    "nexus_eval_score",
+    "Per-answer evaluation scores (0-1), by metric",
+    labelnames=("metric",),
+    buckets=(0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0),
+    registry=REGISTRY,
+)
+
+guardrail_events = Counter(
+    "nexus_guardrail_events_total",
+    "Guardrail findings, by stage / rule / action",
+    labelnames=("stage", "rule", "action"),
+    registry=REGISTRY,
+)
+
+# ---------------------------------------------------------------------------
 # LLM providers
 # ---------------------------------------------------------------------------
 

@@ -96,6 +96,10 @@ class ProviderRegistry:
     def get_distill_provider(self) -> LLMProvider:
         return self._get_or_create(self._config.distill)
 
+    def distill_model_id(self) -> str:
+        """Identity of the configured distill model (also the eval judge)."""
+        return f"{self._config.distill.provider}:{self._config.distill.model}"
+
     def get_rerank_provider(self) -> LLMProvider:
         return self._get_or_create(self._config.rerank)
 

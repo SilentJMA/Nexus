@@ -88,6 +88,9 @@ class DatabaseConfig(BaseModel):
     pool_size: int = 40
     max_overflow: int = 60
     pool_pre_ping: bool = True
+    # Bring the schema up to date when the app starts (see app/schema_sync.py).
+    # Turn off only if schema changes must go through a separate release step.
+    auto_migrate: bool = True
 
 
 class AgeDecayConfig(BaseModel):
@@ -114,6 +117,24 @@ class AnswerCacheConfig(BaseModel):
     max_entries_per_scope: int = 32
 
 
+class TranscriptionConfig(BaseModel):
+    """Speech-to-text for uploaded audio / video (see app/ingest/transcription.py)."""
+
+    model_config = {"extra": "ignore"}
+
+    enabled: bool = True
+    # "local": faster-whisper on this machine — no key, nothing leaves the box.
+    # "openai": any OpenAI-compatible /audio/transcriptions endpoint.
+    provider: str = "local"
+    # local: tiny | base | small | medium | large-v3 (bigger = more accurate, slower)
+    # openai: whisper-1, gpt-4o-mini-transcribe, …
+    model: str = "base"
+    base_url: str = ""
+    api_key: str = ""          # defaults to OPENAI_API_KEY
+    language: str = ""         # "" = detect; or an ISO code such as "en", "fr", "ar"
+    max_upload_mb: int = 500
+
+
 class IngestionConfig(BaseModel):
     enable_ocr: bool = False
     # Internal hosts sources may fetch from (hostnames, "*.corp.example", or CIDRs
@@ -122,6 +143,7 @@ class IngestionConfig(BaseModel):
     allowed_internal_hosts: list[str] = Field(default_factory=list)
     # Folders a custom source may ingest via `paths`; empty disables local files.
     local_path_roots: list[str] = Field(default_factory=list)
+    transcription: TranscriptionConfig = Field(default_factory=TranscriptionConfig)
 
 
 class SearchConfig(BaseModel):
@@ -212,6 +234,59 @@ class CostCapsConfig(BaseModel):
     usage_retention_days: int = 90
 
 
+class GuardrailsConfig(BaseModel):
+    """Deterministic request guardrails (see ``app/guardrails.py``).
+
+    Three stages: the user's query, the retrieved evidence, the finished
+    answer. Each mode is ``"block"`` / ``"flag"`` / ``"off"`` (evidence adds
+    ``"drop"``). Every finding lands in ``guardrail_events`` for the admin
+    console regardless of mode.
+    """
+
+    enabled: bool = True
+    # Hard cap on a single question. ~4 chars per token, so 4000 ≈ 1k tokens.
+    max_query_chars: int = 4_000
+    # Direct injection / jailbreak phrasing in the user's question.
+    prompt_injection: str = "block"
+    # Instructions planted inside indexed documents. "flag" keeps the chunk
+    # (the synthesis prompt treats evidence as quoted data); "drop" removes it.
+    evidence_injection: str = "flag"
+    # API keys, tokens, private keys pasted into a question are replaced with
+    # [REDACTED:<kind>] before the text reaches a provider or the database.
+    redact_secrets: bool = True
+    redact_card_numbers: bool = True
+    # Off by default: "who is jane@acme.com?" is a legitimate KB question.
+    redact_emails: bool = False
+    # Flag answers that contain credentials or recite the system prompt.
+    scan_output: bool = True
+    # Case-insensitive substrings an admin wants refused outright.
+    blocked_terms: list[str] = Field(default_factory=list)
+    retention_days: int = 90
+
+
+class EvalsConfig(BaseModel):
+    """Per-answer quality evaluation (see ``app/evals``).
+
+    Heuristic scores (citation coverage/validity, abstention) are computed for
+    every answer at zero cost. The LLM judge (groundedness + relevance) runs
+    in the background on a sample, using the ``distill`` provider.
+    """
+
+    enabled: bool = True
+    llm_judge: bool = True
+    # Fraction of answers sent to the judge. 1.0 = every answer.
+    judge_sample_rate: float = 0.25
+    # Evidence characters shown to the judge (~4 chars/token).
+    judge_max_evidence_chars: int = 8_000
+    judge_max_concurrency: int = 4
+    # Answers scoring below this overall are flagged for review.
+    low_score_threshold: float = 0.5
+    # Store question + answer text on the evaluation row so admins can review
+    # it. Turn off to keep only scores.
+    store_text: bool = True
+    retention_days: int = 90
+
+
 class GraphConfig(BaseModel):
     """Graph-augmented retrieval — entity/relation extraction and community detection.
 
@@ -252,6 +327,8 @@ class Settings(BaseSettings):
     rate_limits: RateLimitsConfig = Field(default_factory=RateLimitsConfig)
     cost_caps: CostCapsConfig = Field(default_factory=CostCapsConfig)
     sync: SyncConfig = Field(default_factory=SyncConfig)
+    guardrails: GuardrailsConfig = Field(default_factory=GuardrailsConfig)
+    evals: EvalsConfig = Field(default_factory=EvalsConfig)
     # REDIS_URL is what docker-compose sets; without it every container would
     # dial its own localhost and silently fall back to in-process caching.
     redis_url: str = Field(default_factory=lambda: os.environ.get("REDIS_URL", "redis://localhost:6379/0"))
@@ -270,6 +347,22 @@ def load_settings() -> Settings:
         with open(config_path) as f:
             raw = yaml.safe_load(f) or {}
         raw = _substitute_env_vars(raw)
+    else:
+        # Starting on built-in defaults is almost never what was intended —
+        # say so, instead of failing later with a confusing database error.
+        import logging
+        logging.getLogger(__name__).warning(
+            "Config file %s not found (resolved to %s) — using built-in defaults. "
+            "Set DK_CONFIG_PATH to an absolute path.", config_path, config_path.resolve(),
+        )
+
+    # The database URL from the environment applies whenever config.yaml does
+    # not set one, so a missing or minimal config still reaches the right database.
+    env_db = os.environ.get("DATABASE_URL", "").strip()
+    if env_db:
+        db_raw = raw.setdefault("database", {})
+        if isinstance(db_raw, dict) and not db_raw.get("url"):
+            db_raw["url"] = env_db
 
     provider_creds: dict[str, dict[str, str]] = {}
     for name in ("anthropic", "openai", "openrouter", "ollama", "lmstudio"):
@@ -278,6 +371,15 @@ def load_settings() -> Settings:
             provider_creds[name] = {k: _unset_if_placeholder(v) for k, v in section.items()}
 
     raw.pop("encryption", None)
+
+    # REDIS_URL from the environment wins over config.yaml: compose sets it to
+    # the redis service, and a value baked into a shared config.yaml must not
+    # send a container looking for Redis on its own localhost.
+    env_redis = os.environ.get("REDIS_URL", "").strip()
+    if env_redis:
+        raw["redis_url"] = env_redis
+    elif not isinstance(raw.get("redis_url"), str) or raw.get("redis_url", "").startswith("${"):
+        raw.pop("redis_url", None)
 
     if isinstance(raw.get("auth"), dict):
         auth_raw = raw["auth"]

@@ -5,16 +5,33 @@ import type { NextConfig } from "next";
 // from its own process, so those responses need the same headers as the
 // FastAPI backend. Caddy (setup.sh --prod) adds them at the edge too;
 // belt-and-braces so `./dev.sh` (no proxy) still ships them.
-// The browser calls the API directly (cross-origin in `./dev.sh`), so its
-// origin must be allowed in connect-src.
-const API_ORIGIN = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
+// Where this Next.js server reaches the API. The browser never sees it: it
+// calls /api/* on its own origin and the rewrite below forwards the request.
+// That keeps one origin for every install mode (./dev.sh, docker compose,
+// --prod behind Caddy), so there is no API URL to bake into the bundle, no
+// CORS, and `connect-src 'self'` holds. Read when the server is built
+// (docker: build arg, defaults to the compose service name) or started (dev).
+const BACKEND_INTERNAL_URL = (process.env.BACKEND_INTERNAL_URL || "http://localhost:8000").replace(/\/+$/, "");
+
+// Optional escape hatch: point the browser straight at an API on another
+// origin. Unset in every supported install mode. When set, that origin has
+// to be allowed by the CSP or every request is blocked.
+function publicApiOrigin(): string {
+  const raw = process.env.NEXT_PUBLIC_API_URL;
+  if (!raw) return "";
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return "";
+  }
+}
 
 const CSP_POLICY = [
   "default-src 'self'",
   "img-src 'self' data: https:",
-  // Next.js dev mode uses websockets for HMR; in prod builds these still
-  // hit the same-origin backend proxied through the reverse proxy.
-  `connect-src 'self' ${API_ORIGIN} ws: wss:`,
+  // ws:/wss: — Next.js dev mode uses websockets for HMR.
+  ["connect-src 'self' ws: wss:", publicApiOrigin()].filter(Boolean).join(" "),
   // Next.js needs 'unsafe-inline' for style hydration today; nonce-based
   // CSP is deferred to a follow-up ticket.
   "style-src 'self' 'unsafe-inline'",
@@ -55,6 +72,19 @@ const nextConfig: NextConfig = {
   // Pin the workspace root to this folder; otherwise a stray lockfile higher
   // up (e.g. in the user's home directory) is picked as the root.
   outputFileTracingRoot: path.join(__dirname),
+  // Lets a second dev server run from the same checkout without sharing a build folder.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
+  experimental: {
+    // The /api rewrite gives up on the backend after 30 s of silence by
+    // default. A large upload, or a slow local model thinking before its
+    // first word, is silent for longer than that.
+    proxyTimeout: 10 * 60 * 1000,
+  },
+  async rewrites() {
+    return [
+      { source: "/api/:path*", destination: `${BACKEND_INTERNAL_URL}/api/:path*` },
+    ];
+  },
   async headers() {
     return [
       {

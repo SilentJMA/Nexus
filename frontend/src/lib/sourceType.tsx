@@ -92,3 +92,28 @@ const META: Record<SourceTypeKey, TypeMeta> = {
 export function sourceTypeMeta(type: string | null | undefined): TypeMeta {
   return META[normalize(type)];
 }
+
+/**
+ * The name people know a source by. The storage type alone says "custom" for
+ * Jira, Linear, Google Drive, uploaded documents and recordings alike, and
+ * "wiki" for both Confluence and crawled pages — the config tells them apart.
+ */
+export function sourceKindLabel(type: string | null | undefined, config?: Record<string, unknown> | null): string {
+  const cfg = config ?? {};
+  if (type === "custom") {
+    const provider = String(cfg.provider ?? "");
+    if (provider === "jira") return "Jira";
+    if (provider === "linear") return "Linear";
+    if (provider === "google_drive") return "Google Drive";
+    if (cfg.kind === "video") return "Video";
+    if (cfg.kind === "audio") return "Audio";
+    if (cfg.upload) return "Document";
+    return "Web pages";
+  }
+  if (type === "wiki") {
+    if (cfg.platform === "confluence") return "Confluence";
+    if (cfg.platform === "notion") return "Notion";
+    return "Web pages";
+  }
+  return sourceTypeMeta(type).label;
+}

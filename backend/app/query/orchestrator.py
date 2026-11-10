@@ -163,6 +163,16 @@ class QueryOrchestrator:
                 }
                 for r in search_result.evidence[:max_results]
             ]
+            # Indirect prompt injection: instructions planted in indexed
+            # documents. Findings go to the route (which persists them); in
+            # "drop" mode the poisoned chunks never reach the synthesizer.
+            from app import guardrails
+            evidence, evidence_findings = guardrails.scan_evidence(
+                evidence, getattr(self._settings, "guardrails", None),
+            )
+            if evidence_findings:
+                yield SSEEvent("guardrail", {"findings": [f.as_dict() for f in evidence_findings]})
+
             yield SSEEvent("evidence", {"items": evidence})
 
             yield SSEEvent("status", {"stage": "synthesizing"})

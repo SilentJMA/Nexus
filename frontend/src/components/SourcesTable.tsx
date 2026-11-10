@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import type { Source } from "@/lib/api";
-import { sourceTypeMeta } from "@/lib/sourceType";
+import { sourceKindLabel, sourceTypeMeta } from "@/lib/sourceType";
 import { useI18n } from "@/lib/i18n";
 
 const SCHEDULE_KEYS: Record<string, string> = {
@@ -404,6 +404,7 @@ function SourceRow({
   t: (key: string, vars?: Record<string, any>) => string;
 }) {
   const typeInfo = sourceTypeMeta(source.type);
+  const kindLabel = sourceKindLabel(source.type, source.config as Record<string, unknown>);
   const statusInfo = STATUS_CONFIG[source.status];
 
   return (
@@ -427,13 +428,13 @@ function SourceRow({
                 {source.name}
               </span>
               <span className="text-2xs text-muted-foreground">
-                {typeInfo.label} · {SCHEDULE_KEYS[source.schedule] ? t(SCHEDULE_KEYS[source.schedule]) : source.schedule}
+                {kindLabel} · {SCHEDULE_KEYS[source.schedule] ? t(SCHEDULE_KEYS[source.schedule]) : source.schedule}
               </span>
             </div>
           </div>
         </td>
         <td className="px-6 py-3.5 text-2sm text-card-foreground">
-          {typeInfo.label}
+          {kindLabel}
         </td>
         <td className="px-6 py-3.5">
           <button

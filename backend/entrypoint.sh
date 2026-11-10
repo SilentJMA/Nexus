@@ -1,15 +1,12 @@
 #!/bin/sh
-# Container entrypoint: apply database migrations, bootstrap admin, then start.
+# Container entrypoint: sync the schema, bootstrap the first admin, then start.
 # Safe to run on every boot -- each step is idempotent.
 set -e
 
-# Alembic reads the connection string from CK_DATABASE_URL (see alembic/env.py).
-# In the container the app is configured through DATABASE_URL, so mirror it here
-# unless CK_DATABASE_URL was set explicitly.
+# The app brings the database schema up to date by itself on startup. It is
+# done once here as well, because first-run bootstrap needs the tables.
 export CK_DATABASE_URL="${CK_DATABASE_URL:-$DATABASE_URL}"
-
-echo "[entrypoint] Applying database migrations (alembic upgrade head)..."
-alembic upgrade head
+python -m app.schema_sync
 
 echo "[entrypoint] Checking for first-run bootstrap..."
 python -m scripts.bootstrap
