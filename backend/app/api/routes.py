@@ -1791,7 +1791,9 @@ async def delete_user(
 ) -> None:
     db: AsyncSession = request.state.db
     """Erase a user and their data (see UsersRepository.erase for what goes)."""
-    receipt = await UsersRepository(db).erase(user_id, acting_user_id=admin.id)
+    receipt = await UsersRepository(db).erase(
+        user_id, acting_user_id=admin.id, settings=request.app.state.settings,
+    )
     # The audit entry names a pseudonym, never the address that was just erased.
     await _record_audit(
         db, admin.id, "erase_user", f"users/{receipt.pseudonym}", {"removed": receipt.counts},

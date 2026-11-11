@@ -52,7 +52,11 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:-}
       PRIVACY_PEPPER: ${PRIVACY_PEPPER:-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      # Erasures are also appended here, next to the dumps, so a restored
+      # database can be brought back in line with them.
+      ERASURE_LEDGER_FILE: /backups/erasures.jsonl
     volumes:
+      - nexus_backups:/backups
       # config.yaml is created from config.example.yaml by setup.sh before the
       # first `up`; it holds provider routing and search tuning, not secrets.
       - ./config.yaml:/app/config.yaml

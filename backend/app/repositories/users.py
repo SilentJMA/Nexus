@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
+from typing import Any
 from datetime import datetime
 from uuid import UUID
 
@@ -177,7 +178,9 @@ class UsersRepository:
             await self._db.refresh(target)
         return target
 
-    async def erase(self, user_id: UUID, *, acting_user_id: UUID) -> ErasureReceipt:
+    async def erase(
+        self, user_id: UUID, *, acting_user_id: UUID | None, system: bool = False, settings: Any = None,
+    ) -> ErasureReceipt:
         """Erase a user: delete what they wrote, anonymise what must be kept.
 
         Deleted: conversations and messages, answer evaluations and guardrail
@@ -191,13 +194,15 @@ class UsersRepository:
         ``UserNotFoundError`` if absent (so a repeat request is a 404),
         ``LastAdminError`` if this would remove the final admin.
         """
-        if user_id == acting_user_id:
+        if user_id == acting_user_id and not system:
             raise SelfDeleteError("You cannot delete your own account")
 
         target = await self.get(user_id)
         if target is None:
             raise UserNotFoundError()
-        if target.role == UserRole.admin and await self.count_admins() <= 1:
+        # ``system`` is the re-application of an erasure that already happened
+        # (after a backup restore): the guards were passed the first time.
+        if not system and target.role == UserRole.admin and await self.count_admins() <= 1:
             raise LastAdminError("Cannot delete the last remaining admin")
 
         db = self._db
@@ -261,5 +266,10 @@ class UsersRepository:
         )).rowcount or 0)
 
         await db.execute(delete(User).where(User.id == user_id))
+        # Remembered (by id only) so that restoring an older backup erases them again.
+        from app import erasure_ledger
+        await erasure_ledger.record(
+            db, user_id, user_pseudonym(acting_user_id) if acting_user_id else "system", settings,
+        )
         await db.flush()
         return ErasureReceipt(pseudonym=user_pseudonym(user_id), counts=counts)

@@ -143,9 +143,38 @@ flowchart TD
 The `erase_user` audit entry identifies the erased account by `sha256(user id)[:12]`. A second
 request for the same user returns `404`.
 
-**Backups are not rewritten.** A dump taken before the erasure still contains the user. Restoring
-it brings them back until the erasure is applied again; keep that in mind when you restore, and
-keep backup retention short enough to honour your erasure deadline.
+### Backups and erasure
+
+A dump taken before an erasure still contains the person. Nexus therefore records every erasure in
+an **erasure ledger** — a random account id, a time and the pseudonym used in the audit trail,
+nothing personal — and applies the ledger again whenever an older copy of the database comes back.
+
+```mermaid
+flowchart TD
+    E[Admin erases a user] --> L[(erasure_ledger row)]
+    E --> F[erasures.jsonl next to the dumps]
+    B[Nightly backup] --> D[(dump + manifest of row counts)]
+    D --> R[Restore]
+    R --> S[Bring schema up to date]
+    S --> A{Account in the ledger still present?}
+    L --> A
+    F --> A
+    A -->|yes| X[Erase it again]
+    A -->|no| V
+    X --> V[Verify the audit chain]
+```
+
+- `make restore FROM=<file>` restores, updates the schema, re-applies erasures and verifies the
+  audit chain. The backend also re-applies the ledger at every start, so a copy restored by hand
+  is corrected the next time it boots; `python -m scripts.reapply_erasures` does it on demand.
+- The file copy matters when the restored dump is older than the ledger rows themselves. Docker
+  writes it to the backup volume (`ERASURE_LEDGER_FILE`); elsewhere set `backup.erasure_file`.
+- Ledger rows are kept for `backup.ledger_retention_days` (default 210). **Keep that longer than
+  your oldest backup** — the default covers the default six monthly copies.
+- `make restore-drill` restores the newest dump into a scratch database, re-applies erasures,
+  verifies the audit chain, compares row counts with the manifest written at backup time, prints
+  `PASS` or `FAIL` and drops the scratch database. It never touches the live one. Run it every
+  quarter and keep the output as evidence.
 
 ## Audit trail
 
@@ -197,4 +226,6 @@ or `DELETE /api/me/conversations` with `{"confirm": true}`.
 
 `./setup.sh --prod --with-backups` runs a nightly `pg_dump` (03:00 UTC by default), optionally
 encrypted with `age` and pushed to S3-compatible storage, keeping 7 daily, 4 weekly and 6 monthly
-copies. `make backup` runs one now; `make restore FROM=<file>` restores.
+copies. Each dump has a `manifest.json` beside it with row counts. `make backup` runs one now;
+`make restore FROM=<file>` restores and re-applies erasures; `make restore-drill` proves the newest
+dump restores (see [Backups and erasure](#backups-and-erasure)).

@@ -77,6 +77,9 @@ async def purge(session: AsyncSession, settings: Any) -> dict[str, int]:
         if days > 0:
             counts[table] = await _delete(session, f"DELETE FROM {table} WHERE created_at {_OLDER}", days)
 
+    from app import erasure_ledger
+    counts["erasure_ledger"] = await erasure_ledger.prune(session, settings)
+
     from app.repositories.sessions import SessionsRepository
     counts["sessions"] = await SessionsRepository(session).purge_expired(
         idle_minutes=settings.auth.session_idle_minutes,

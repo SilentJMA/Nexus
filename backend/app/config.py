@@ -385,6 +385,16 @@ class AuditConfig(BaseModel):
     queue_size: int = 10_000      # events held while the sink is slow; oldest dropped beyond this
 
 
+class BackupConfig(BaseModel):
+    # How long the id of an erased account is remembered, so that restoring a
+    # backup erases it again. Must exceed the age of the oldest backup kept
+    # (6 monthly backups by default).
+    ledger_retention_days: int = 210
+    # An append-only copy of the ledger next to the backups (the restored
+    # database may predate the ledger rows). Empty = table and sink only.
+    erasure_file: str = Field(default_factory=lambda: os.environ.get("ERASURE_LEDGER_FILE", ""))
+
+
 class ComplianceConfig(BaseModel):
     # Users must accept the current acceptable-use policy before asking.
     require_policy_acceptance: bool = False
@@ -421,6 +431,7 @@ class Settings(BaseSettings):
     access: AccessConfig = Field(default_factory=AccessConfig)
     governance: GovernanceConfig = Field(default_factory=GovernanceConfig)
     audit: AuditConfig = Field(default_factory=AuditConfig)
+    backup: BackupConfig = Field(default_factory=BackupConfig)
     # REDIS_URL is what docker-compose sets; without it every container would
     # dial its own localhost and silently fall back to in-process caching.
     redis_url: str = Field(default_factory=lambda: os.environ.get("REDIS_URL", "redis://localhost:6379/0"))

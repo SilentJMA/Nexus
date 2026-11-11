@@ -52,6 +52,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from app import audit_sink
     audit_sink.configure(settings)
 
+    # A database restored from a backup may contain people who were erased
+    # after that backup was taken. Erase them again before serving anything.
+    try:
+        from app import erasure_ledger
+        reapplied = await erasure_ledger.reapply(session_factory, settings)
+        if reapplied.erased:
+            logging.getLogger(__name__).warning(
+                "Re-applied %d erasure(s) found in the ledger but present in this database "
+                "(restored from an older backup?).", len(reapplied.erased),
+            )
+        if reapplied.failed:
+            logging.getLogger(__name__).error(
+                "%d erasure(s) could not be re-applied; run `python -m scripts.reapply_erasures`.",
+                len(reapplied.failed),
+            )
+    except Exception:
+        logging.getLogger(__name__).exception("Could not check the erasure ledger at startup")
+
     if not settings.access.scope_by_project:
         logging.getLogger(__name__).warning(
             "Read access is instance-wide: every signed-in user can search and list every "

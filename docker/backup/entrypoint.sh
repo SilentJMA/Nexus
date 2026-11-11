@@ -5,6 +5,8 @@
 #                      the backup log
 #   backup             run one backup and exit
 #   restore <file>     run a restore of <file> (relative to /backups) and exit
+#   drill-restore      restore the newest dump into a scratch database
+#   drill-drop         drop that scratch database
 set -eu
 
 : "${BACKUP_SCHEDULE:=0 3 * * *}"   # 03:00 UTC daily by default
@@ -28,6 +30,29 @@ case "$cmd" in
     fi
     exec /usr/local/bin/nexus-restore "$file"
     ;;
+  drill-restore)
+    # Restore the newest dump into a scratch database (created here, dropped
+    # by drill-drop). Prints the dump's file name on stdout.
+    : "${DRILL_DB:=nexus_restore_drill}"
+    newest="$(ls -1 /backups/nexus-*.dump* 2>/dev/null | sort -r | head -n 1)"
+    if [ -z "${newest}" ]; then
+      echo "no backup found in /backups - run a backup first" >&2
+      exit 1
+    fi
+    export PGPASSWORD="${POSTGRES_PASSWORD:-}"
+    psql --host="${POSTGRES_HOST:-postgres}" --port="${POSTGRES_PORT:-5432}" \
+      --username="${POSTGRES_USER:-ck_user}" --dbname="${POSTGRES_DB:-nexus}" \
+      --command="DROP DATABASE IF EXISTS ${DRILL_DB}" \
+      --command="CREATE DATABASE ${DRILL_DB}" >&2
+    POSTGRES_DB="${DRILL_DB}" /usr/local/bin/nexus-restore "${newest}" >&2
+    basename "${newest}"
+    ;;
+  drill-drop)
+    : "${DRILL_DB:=nexus_restore_drill}"
+    PGPASSWORD="${POSTGRES_PASSWORD:-}" psql --host="${POSTGRES_HOST:-postgres}" \
+      --port="${POSTGRES_PORT:-5432}" --username="${POSTGRES_USER:-ck_user}" \
+      --dbname="${POSTGRES_DB:-nexus}" --command="DROP DATABASE IF EXISTS ${DRILL_DB}"
+    ;;
   cron)
     # Materialise a crontab that runs `nexus-backup` on the configured schedule.
     # Export the current env into the crontab so pg_dump / rclone see the same
@@ -41,7 +66,7 @@ case "$cmd" in
     exec crond -f -l 8
     ;;
   *)
-    echo "usage: $0 {cron|backup|restore <file>}" >&2
+    echo "usage: $0 {cron|backup|restore <file>|drill-restore|drill-drop}" >&2
     exit 2
     ;;
 esac

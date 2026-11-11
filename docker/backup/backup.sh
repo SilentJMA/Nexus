@@ -56,6 +56,32 @@ PGPASSWORD="${POSTGRES_PASSWORD:-}" pg_dump \
 
 log "wrote $(wc -c < "${raw}") bytes"
 
+# --- Manifest -------------------------------------------------------------
+# Row counts at backup time. A restore drill compares a restored copy against
+# these, so a dump that restores but is missing data is caught. Numbers only.
+manifest="${BACKUP_DIR}/nexus-${stamp}.manifest.json"
+count() {
+  PGPASSWORD="${POSTGRES_PASSWORD:-}" psql \
+    --host="${POSTGRES_HOST}" --port="${POSTGRES_PORT}" \
+    --username="${POSTGRES_USER}" --dbname="${POSTGRES_DB}" \
+    --tuples-only --no-align --command="SELECT count(*) FROM $1" 2>/dev/null || true
+}
+{
+  printf '{"backup": "%s", "taken_at": "%s", "rows": {' "$(basename "${raw}")" "${stamp}"
+  sep=""
+  for table in users conversations api_keys data_sources projects \
+               slack_embeddings code_embeddings wiki_embeddings custom_embeddings; do
+    n="$(count "${table}")"
+    case "${n}" in
+      ''|*[!0-9]*) continue ;;
+    esac
+    printf '%s"%s": %s' "${sep}" "${table}" "${n}"
+    sep=", "
+  done
+  printf '}}\n'
+} > "${manifest}"
+log "wrote manifest ${manifest}"
+
 # --- Encrypt (optional) ---------------------------------------------------
 if [ -n "${BACKUP_ENCRYPTION_KEY}" ]; then
   encrypted="${raw}.age"
@@ -131,7 +157,10 @@ prune_local() {
 
   # Delete anything in /tmp/all that isn't in /tmp/keep.
   while IFS= read -r f; do
-    grep -qxF "$f" /tmp/keep || { log "pruning ${f}"; rm -f "$f"; }
+    grep -qxF "$f" /tmp/keep || {
+      log "pruning ${f}"
+      rm -f "$f" "${f%%.dump*}.manifest.json"
+    }
   done < /tmp/all
 
   rm -f /tmp/all /tmp/keep

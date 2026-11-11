@@ -1,4 +1,4 @@
-.PHONY: test test-unit quickstart local docker prod doctor status update stop seed up down build logs db-shell schema-revision backend frontend dev lint test clean load-test backup restore
+.PHONY: restore-drill test test-unit quickstart local docker prod doctor status update stop seed up down build logs db-shell schema-revision backend frontend dev lint test clean load-test backup restore
 
 # One command from a fresh clone to a running stack. Asks which mode the
 # first time, then remembers it (NEXUS_MODE in .env).
@@ -118,3 +118,21 @@ backup:
 restore:
 	@test -n "$(FROM)" || (echo "usage: make restore FROM=<file>"; exit 2)
 	docker compose --profile backup run --rm backup restore $(FROM)
+	docker compose run --rm backend python -m app.schema_sync
+	docker compose run --rm backend python -m scripts.reapply_erasures --from-file /backups/erasures.jsonl
+	docker compose run --rm backend python -m scripts.verify_audit_chain
+
+# Prove the newest backup restores: into a scratch database, with erasures
+# re-applied, the audit chain verified and row counts compared. Prints PASS or
+# FAIL; never touches the live database. Run it every quarter.
+DRILL_DB ?= nexus_restore_drill
+restore-drill:
+	@set -e; \
+	dump=$$(docker compose --profile backup run --rm -e DRILL_DB=$(DRILL_DB) backup drill-restore | tail -n 1 | tr -d '\r'); \
+	stamp=$${dump%%.dump*}; \
+	status=0; \
+	docker compose run --rm backend sh -c 'python -m scripts.restore_drill --skip-restore \
+	  --database-url "$${DATABASE_URL%/*}/$(DRILL_DB)" \
+	  --manifest "/backups/'"$$stamp"'.manifest.json" --erasures /backups/erasures.jsonl' || status=$$?; \
+	docker compose --profile backup run --rm -e DRILL_DB=$(DRILL_DB) backup drill-drop >/dev/null; \
+	exit $$status

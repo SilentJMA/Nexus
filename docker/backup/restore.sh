@@ -63,3 +63,6 @@ PGPASSWORD="${POSTGRES_PASSWORD:-}" pg_restore \
   || fail "pg_restore failed"
 
 log "done."
+log "NEXT: this copy predates any erasure made after it was taken."
+log "      'make restore' re-applies recorded erasures for you; if you ran this"
+log "      script directly, run:  python -m scripts.reapply_erasures  (in the backend)"

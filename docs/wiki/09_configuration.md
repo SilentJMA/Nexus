@@ -160,6 +160,7 @@ flowchart LR
 | `PROD_HOSTNAME`, `LETSENCRYPT_EMAIL` | production hostname and certificate contact |
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | single sign-on |
 | `BACKUP_*` | backup schedule, retention, encryption, off-site storage |
+| `ERASURE_LEDGER_FILE` | append-only record of erasures kept next to the dumps (Docker sets `/backups/erasures.jsonl`) |
 | `LOG_FORMAT=json` | structured logs |
 
 ### `config.yaml`
@@ -178,6 +179,7 @@ flowchart LR
 | `auth` | sign-in | `oidc_*`, `default_role`, `allow_api_keys`, `invite_expiry_days`, `invite_allowed_domains` |
 | `database` | connection pool | `url`, `pool_size`, `max_overflow`, `auto_migrate` |
 | `app` | retention | `query_log_retention_days`, `audit_log_retention_days`, `stale_sync_timeout_minutes` |
+| `backup` | erasure records used after a restore | `ledger_retention_days` (default 210; keep it longer than your oldest backup), `erasure_file` |
 
 Provider and search settings can also be changed from **Settings** in the UI.
 

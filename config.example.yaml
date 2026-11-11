@@ -320,3 +320,12 @@ audit:
   webhook_url: ""                  # for sink: webhook
   webhook_secret: ""               # signs each batch (header X-Nexus-Signature)
   queue_size: 10000                # events held while the sink is slow; oldest dropped beyond this
+
+# ---------------------------------------------------------------------------
+# Backups and erasure. Every erasure is recorded (a random id and a time, no
+# personal data) so it can be applied again to a restored backup.
+# ---------------------------------------------------------------------------
+backup:
+  ledger_retention_days: 210       # keep erasure records at least as long as your oldest backup
+  erasure_file: ""                 # extra append-only copy next to the dumps; Docker sets
+                                   # ERASURE_LEDGER_FILE=/backups/erasures.jsonl for you
