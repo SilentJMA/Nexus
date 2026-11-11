@@ -137,6 +137,34 @@ GITHUB_REPO = "SilentJMA/DieKG"
 _update_cache: dict[str, Any] = {"data": None, "checked_at": 0.0}
 
 
+def _installed_commit() -> str | None:
+    """The commit this install runs, read from the checkout (no git binary needed).
+
+    None when the code is not a git checkout (e.g. inside a container image),
+    unless NEXUS_COMMIT says otherwise.
+    """
+    import os
+
+    if os.environ.get("NEXUS_COMMIT"):
+        return os.environ["NEXUS_COMMIT"].strip()
+    git_dir = Path(__file__).resolve().parents[3] / ".git"
+    try:
+        head = (git_dir / "HEAD").read_text().strip()
+        if not head.startswith("ref: "):
+            return head or None
+        ref = head[5:]
+        ref_file = git_dir / ref
+        if ref_file.is_file():
+            return ref_file.read_text().strip() or None
+        for line in (git_dir / "packed-refs").read_text().splitlines():
+            sha, _, name = line.partition(" ")
+            if name == ref:
+                return sha
+    except OSError:
+        pass
+    return None
+
+
 @router.get("/version")
 async def version_info(
     request: Request,
@@ -157,6 +185,9 @@ async def version_info(
         "release_url": None,
         "release_date": None,
         "release_name": None,
+        # Commits on the main branch that this install does not have yet.
+        "commits_behind": 0,
+        "update_command": "./setup.sh update",
     }
 
     try:
@@ -173,6 +204,19 @@ async def version_info(
                 result["release_url"] = data.get("html_url")
                 result["release_date"] = data.get("published_at")
                 result["release_name"] = data.get("name")
+
+            # Between releases, compare the running commit with the main branch.
+            commit = _installed_commit()
+            if commit:
+                cmp_resp = await client.get(
+                    f"https://api.github.com/repos/{GITHUB_REPO}/compare/{commit}...main",
+                    headers={"Accept": "application/vnd.github.v3+json"},
+                )
+                if cmp_resp.status_code == 200:
+                    behind = int(cmp_resp.json().get("ahead_by") or 0)
+                    result["commits_behind"] = behind
+                    if behind > 0:
+                        result["update_available"] = True
     except Exception:
         pass
 

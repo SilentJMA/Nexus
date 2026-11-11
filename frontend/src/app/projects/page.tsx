@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { Fragment, useState, useEffect, useCallback, useRef, useMemo } from "react";
 import {
   fetchProjects,
   createProject,
@@ -9,7 +9,9 @@ import {
   fetchProjectSources,
   syncSource,
   type Project,
+  type Source,
 } from "@/lib/api";
+import { sourceKindLabel } from "@/lib/sourceType";
 import { useI18n } from "@/lib/i18n";
 import { useCurrentUser } from "@/lib/useCurrentUser";
 
@@ -31,6 +33,38 @@ export default function ProjectsPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
+
+  // Which project's sources are shown inline, and the sources themselves
+  // (fetched the first time a project is opened).
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [sourcesByProject, setSourcesByProject] = useState<Record<string, Source[]>>({});
+
+  const toggleOpen = async (id: string) => {
+    if (openId === id) { setOpenId(null); return; }
+    setOpenId(id);
+    if (!sourcesByProject[id]) {
+      const list = await fetchProjectSources(id);
+      setSourcesByProject((prev) => ({ ...prev, [id]: list }));
+    }
+  };
+
+  const syncProject = async (id: string) => {
+    setError(null);
+    try {
+      const list = sourcesByProject[id] ?? (await fetchProjectSources(id));
+      await Promise.all(list.map((src) => syncSource(src.id)));
+      setSuccess(t("projp.syncStarted", { n: list.length }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("projp.err.sync"));
+    }
+  };
+
+  const totals = useMemo(() => ({
+    projects: projects.length,
+    sources: projects.reduce((n, p) => n + p.sourceCount, 0),
+    members: projects.reduce((n, p) => n + p.memberCount, 0),
+    empty: projects.filter((p) => p.sourceCount === 0).length,
+  }), [projects]);
 
   const loadProjects = useCallback(async () => {
     setLoading(true);
@@ -194,6 +228,23 @@ export default function ProjectsPage() {
         )}
       </div>
 
+      {/* At a glance */}
+      {!loading && projects.length > 0 && (
+        <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {([
+            ["projp.stat.projects", totals.projects, false],
+            ["projp.stat.sources", totals.sources, false],
+            ["projp.stat.members", totals.members, false],
+            ["projp.stat.empty", totals.empty, totals.empty > 0],
+          ] as const).map(([key, value, attention]) => (
+            <div key={key} className="rounded-xl border border-border bg-card px-5 py-4">
+              <dt className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">{t(key)}</dt>
+              <dd className={`mt-1 text-2xl font-semibold tabular-nums ${attention ? "text-warning" : "text-foreground"}`}>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+
       {error && (
         <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-2sm text-destructive">
           {error}
@@ -313,6 +364,7 @@ export default function ProjectsPage() {
                   </tr>
                 ) : (
                   filtered.map((project) => (
+                    <Fragment key={project.id}>
                     <tr
                       key={project.id}
                       className={`border-b border-border last:border-b-0 transition-colors ${
@@ -332,7 +384,17 @@ export default function ProjectsPage() {
                           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xs font-bold text-primary">
                             {project.name.charAt(0)}
                           </div>
-                          <span className="text-2sm font-medium text-foreground">{project.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => toggleOpen(project.id)}
+                            aria-expanded={openId === project.id}
+                            className="inline-flex items-center gap-1.5 text-2sm font-medium text-foreground hover:text-primary"
+                          >
+                            {project.name}
+                            <svg className={`h-3.5 w-3.5 text-muted-foreground transition-transform ${openId === project.id ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                              <path strokeLinecap="round" strokeLinejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
+                            </svg>
+                          </button>
                         </div>
                       </td>
                       <td className="max-w-xs truncate px-3 py-3 text-2sm text-muted-foreground">
@@ -377,6 +439,45 @@ export default function ProjectsPage() {
                         </div>}
                       </td>
                     </tr>
+                    {openId === project.id && (
+                      <tr className="border-b border-border bg-background/60 last:border-b-0">
+                        <td />
+                        <td colSpan={5} className="px-3 py-4">
+                          <div className="mb-2 flex items-center justify-between">
+                            <p className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">{t("projp.detail.sources")}</p>
+                            {project.canEdit && (sourcesByProject[project.id]?.length ?? 0) > 0 && (
+                              <button onClick={() => syncProject(project.id)} className="rounded-md border border-border bg-card px-2.5 py-1 text-2xs font-medium text-foreground hover:bg-secondary">
+                                {t("projp.detail.syncAll")}
+                              </button>
+                            )}
+                          </div>
+                          {!sourcesByProject[project.id] ? (
+                            <p className="text-2sm text-muted-foreground">{t("projp.loading")}</p>
+                          ) : sourcesByProject[project.id].length === 0 ? (
+                            <p className="text-2sm text-muted-foreground">
+                              {t("projp.detail.none")}{" "}
+                              <a href="/sources" className="font-medium text-primary hover:underline">{t("projp.detail.goToSources")}</a>
+                            </p>
+                          ) : (
+                            <ul className="divide-y divide-border rounded-lg border border-border bg-card">
+                              {sourcesByProject[project.id].map((src) => (
+                                <li key={src.id} className="flex items-center gap-3 px-3 py-2 text-2sm">
+                                  <span
+                                    aria-hidden
+                                    className={`h-2 w-2 shrink-0 rounded-full ${src.status === "error" ? "bg-destructive" : src.status === "warning" ? "bg-warning" : "bg-success"}`}
+                                  />
+                                  <span className="min-w-0 flex-1 truncate font-medium text-foreground">{src.name}</span>
+                                  <span className="hidden w-28 shrink-0 text-muted-foreground sm:block">{sourceKindLabel(src.type, src.config as Record<string, unknown>)}</span>
+                                  <span className="w-24 shrink-0 text-end tabular-nums text-muted-foreground">{t("projp.detail.docs", { n: src.documentCount })}</span>
+                                  <span className="hidden w-24 shrink-0 text-end text-muted-foreground md:block">{src.lastSync}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   ))
                 )}
               </tbody>

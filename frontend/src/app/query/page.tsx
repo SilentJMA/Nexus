@@ -58,10 +58,13 @@ function parseSSE(
     onError: (message: string, code?: string) => void;
     onRelated: (questions: string[]) => void;
     onEvaluation?: (id: string) => void;
+    /** Hands back a function that stops reading (and so cancels the request). */
+    onCancelable?: (cancel: () => void) => void;
   },
 ) {
   return (async () => {
     const reader = stream.getReader();
+    handlers.onCancelable?.(() => { reader.cancel().catch(() => {}); });
     const decoder = new TextDecoder();
     let buffer = "";
     let currentEvent = "";
@@ -583,6 +586,13 @@ function QueryContent() {
   const [historyOpen, setHistoryOpen] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const lastQueryRef = useRef<string>("");
+  const cancelRef = useRef<(() => void) | null>(null);
+  const stoppedRef = useRef(false);
+
+  const stopAnswer = useCallback(() => {
+    stoppedRef.current = true;
+    cancelRef.current?.();
+  }, []);
 
   useEffect(() => {
     try {
@@ -700,7 +710,12 @@ function QueryContent() {
             return { ...m, content: clean, related: questions };
           }),
           onEvaluation: (id) => patch((m) => ({ ...m, evaluationId: id })),
+          onCancelable: (cancel) => { cancelRef.current = cancel; },
         });
+        if (stoppedRef.current) {
+          // Keep whatever was written; say so if nothing had arrived yet.
+          patch((m) => (m.content ? m : { ...m, content: t("query.stopped") }));
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message.toLowerCase() : "";
         const isNetwork = err instanceof TypeError || msg.includes("network") || msg.includes("failed to fetch") || msg.includes("load failed");
@@ -711,6 +726,8 @@ function QueryContent() {
           errorCode,
         }));
       } finally {
+        cancelRef.current = null;
+        stoppedRef.current = false;
         setIsLoading(false);
         refreshConversations();
       }
@@ -808,6 +825,7 @@ function QueryContent() {
               <SearchBar
                 onSubmit={executeQuery}
                 disabled={isLoading}
+                onStop={stopAnswer}
                 placeholder={messages.length ? t("query.followupPlaceholder") : t("dash.askPlaceholder")}
                 variant="chat"
               />

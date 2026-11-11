@@ -44,7 +44,10 @@ class OllamaProvider:
             "messages": messages,
             "stream": True,
         }
-        if options := kwargs.get("options"):
+        options = dict(kwargs.get("options") or {})
+        if (temperature := kwargs.get("temperature")) is not None:
+            options.setdefault("temperature", temperature)
+        if options:
             payload["options"] = options
 
         async with self._client.stream("POST", "/api/chat", json=payload) as response:

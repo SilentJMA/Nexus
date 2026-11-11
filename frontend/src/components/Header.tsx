@@ -1,9 +1,11 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import ProjectSelector from "./ProjectSelector";
 import { useI18n, LOCALES, type TFunc } from "@/lib/i18n";
+import { locate } from "@/lib/navigation";
 import {
   fetchMe,
   fetchNotifications,
@@ -40,6 +42,8 @@ export default function Header({
   onMobileMenuToggle,
 }: HeaderProps) {
   const router = useRouter();
+  const pathname = usePathname();
+  const here = locate(pathname);
   const { t, locale, setLocale } = useI18n();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -105,10 +109,10 @@ export default function Header({
 
   return (
     <header
-      className={`header-transition fixed top-0 end-0 z-30 flex h-[70px] items-center border-b border-border bg-background/80 backdrop-blur-sm ${
+      className={`header-transition fixed top-0 end-0 z-30 flex h-[var(--shell-header)] items-center border-b border-border bg-card ${
         sidebarCollapsed
-          ? "start-0 lg:start-[80px]"
-          : "start-0 lg:start-[280px]"
+          ? "start-0 lg:start-[var(--shell-sidebar-collapsed)]"
+          : "start-0 lg:start-[var(--shell-sidebar)]"
       }`}
     >
       <div className="flex w-full items-center gap-4 px-4 lg:px-6">
@@ -122,8 +126,27 @@ export default function Header({
           </svg>
         </button>
 
+        {/* Where you are: section / page */}
+        <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-1.5 text-2sm md:flex">
+          {here ? (
+            <>
+              <Link href={here.section.pages[0].href} className="truncate text-muted-foreground hover:text-foreground">
+                {t(here.section.labelKey)}
+              </Link>
+              {here.section.pages.length > 1 && (
+                <>
+                  <span aria-hidden className="text-input">/</span>
+                  <span className="truncate font-medium text-foreground">{t(here.page.labelKey)}</span>
+                </>
+              )}
+            </>
+          ) : (
+            <span className="truncate font-medium text-foreground">{pathname.startsWith("/profile") ? t("header.profile") : "Nexus"}</span>
+          )}
+        </nav>
+
         {/* Search bar */}
-        <form onSubmit={handleSearch} className="relative max-w-md flex-1">
+        <form onSubmit={handleSearch} className="relative ms-auto w-full max-w-sm">
           <svg
             className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
             fill="none"
@@ -137,11 +160,11 @@ export default function Header({
             ref={searchRef}
             type="text"
             placeholder={t("header.searchPlaceholder")}
-            className="h-10 w-full rounded-lg border border-border bg-card ps-10 pe-4 text-sm text-foreground placeholder-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+            className="h-8 w-full rounded-md border border-border bg-background ps-9 pe-3 text-2sm text-foreground placeholder-muted-foreground focus:border-primary focus:bg-card focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
         </form>
 
-        <div className="flex items-center gap-3">
+        <div className="flex shrink-0 items-center gap-2">
           {/* Project selector */}
           <div className="hidden sm:block">
             <ProjectSelector />
@@ -207,7 +230,7 @@ export default function Header({
           <div className="relative" ref={menuRef}>
             <button
               onClick={() => setUserMenuOpen(!userMenuOpen)}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-primary text-sm font-semibold text-primary-foreground hover:opacity-90"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-2xs font-semibold text-primary-foreground hover:opacity-90"
             >
               {initials}
             </button>

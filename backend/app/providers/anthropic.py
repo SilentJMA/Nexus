@@ -64,6 +64,8 @@ class AnthropicProvider:
             "max_tokens": kwargs.get("max_tokens", 4096),
             "stream": True,
         }
+        if (temperature := kwargs.get("temperature")) is not None:
+            payload["temperature"] = temperature
         if system_parts:
             # The system prompt is the stable prefix of every request, so mark it as a
             # prompt-cache breakpoint. Anthropic only honours it once the prefix reaches

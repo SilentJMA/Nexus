@@ -295,3 +295,41 @@ async def test_feedback_only_from_the_asking_user() -> None:
     assert "negative_feedback" in updated.flags
     cleared = await svc.set_feedback(db, row.id, owner, rating=0, comment=None)
     assert cleared.feedback is None and "negative_feedback" not in cleared.flags
+
+
+# ------------------------------------------------- repeated questions --
+
+@pytest.mark.asyncio
+async def test_same_question_is_served_without_an_embedding_call() -> None:
+    from app import cache
+
+    scope = await cache.answer_scope_key("m", [])
+    await cache.store_answer(scope, [1.0, 0.0], query="How do I deploy?", answer="Push a tag [1].", citations=[{"content": "x"}])
+
+    for variant in ("How do I deploy?", "  how do i   DEPLOY ", "How do I deploy"):
+        hit = await cache.find_exact_answer(scope, variant)
+        assert hit is not None and hit["answer"] == "Push a tag [1]." and hit["similarity"] == 1.0
+    assert await cache.find_exact_answer(scope, "How do I roll back?") is None
+
+
+@pytest.mark.asyncio
+async def test_all_projects_scope_is_invalidated_by_any_sync() -> None:
+    from app import cache
+
+    before = await cache.answer_scope_key("m", [])
+    await cache.store_answer(before, [1.0], query="q", answer="a [1].", citations=[{"content": "x"}])
+    await cache.bump_project_generation([])  # a source in no project finished syncing
+    after = await cache.answer_scope_key("m", [])
+    assert after != before
+    assert await cache.find_exact_answer(after, "q") is None
+
+
+@pytest.mark.asyncio
+async def test_expired_answers_are_not_served() -> None:
+    from app import cache
+
+    scope = await cache.answer_scope_key("m", ["p-ttl"])
+    await cache.store_answer(scope, [1.0], query="q", answer="a [1].", citations=[{"content": "x"}])
+    assert await cache.find_exact_answer(scope, "q", ttl=3600) is not None
+    assert await cache.find_exact_answer(scope, "q", ttl=0) is None
+    assert await cache.find_answer(scope, [1.0], 0.9, ttl=0) is None

@@ -6,6 +6,7 @@ import { Inter } from "next/font/google";
 import "./globals.css";
 import Sidebar from "@/components/Sidebar";
 import Header from "@/components/Header";
+import SectionTabs from "@/components/SectionTabs";
 import UpdateBanner from "@/components/UpdateBanner";
 import ProviderSetupBanner from "@/components/ProviderSetupBanner";
 import { I18nProvider } from "@/lib/i18n";
@@ -127,18 +128,21 @@ export default function RootLayout({
           />
           <div
             className={`wrapper-transition min-h-screen ${
-              sidebarCollapsed ? "lg:ps-[80px]" : "lg:ps-[280px]"
+              sidebarCollapsed ? "lg:ps-[var(--shell-sidebar-collapsed)]" : "lg:ps-[var(--shell-sidebar)]"
             }`}
           >
             <Header
               sidebarCollapsed={sidebarCollapsed}
               onMobileMenuToggle={toggleMobileMenu}
             />
-            <div className="pt-[72px]">
+            <div className="pt-[var(--shell-header)]">
               <UpdateBanner />
               <ProviderSetupBanner />
             </div>
-            <main className="px-4 pt-3.5 pb-8 lg:px-6">{children}</main>
+            <main className="px-4 pb-10 pt-5 lg:px-8">
+              <SectionTabs />
+              {children}
+            </main>
           </div>
         </I18nProvider>
       </body>

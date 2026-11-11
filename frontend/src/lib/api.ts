@@ -970,6 +970,10 @@ export interface VersionInfo {
   release_url: string | null;
   release_date: string | null;
   release_name: string | null;
+  /** Commits on the main branch this install does not have yet. */
+  commits_behind?: number;
+  /** What to run on the server to install the update. */
+  update_command?: string;
 }
 
 export async function checkVersion(): Promise<VersionInfo | null> {

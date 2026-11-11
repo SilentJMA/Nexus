@@ -81,6 +81,17 @@ const PROVIDER_META: Record<
 
 type Capability = "embed" | "distill" | "rerank" | "synthesize";
 
+// One-click starting points. Each fills all four capabilities; every field
+// stays editable below. Anthropic has no embedding model, so that preset
+// pairs it with OpenAI embeddings.
+const PRESETS: { id: string; labelKey: string; descKey: string; byCapability: Record<Capability, string> }[] = [
+  { id: "ollama", labelKey: "st.preset.ollama", descKey: "st.preset.localDesc", byCapability: { embed: "ollama", distill: "ollama", rerank: "ollama", synthesize: "ollama" } },
+  { id: "lmstudio", labelKey: "st.preset.lmstudio", descKey: "st.preset.localDesc", byCapability: { embed: "lmstudio", distill: "lmstudio", rerank: "lmstudio", synthesize: "lmstudio" } },
+  { id: "openai", labelKey: "st.preset.openai", descKey: "st.preset.oneKeyDesc", byCapability: { embed: "openai", distill: "openai", rerank: "openai", synthesize: "openai" } },
+  { id: "anthropic", labelKey: "st.preset.anthropic", descKey: "st.preset.twoKeysDesc", byCapability: { embed: "openai", distill: "anthropic", rerank: "anthropic", synthesize: "anthropic" } },
+  { id: "openrouter", labelKey: "st.preset.openrouter", descKey: "st.preset.oneKeyDesc", byCapability: { embed: "openrouter", distill: "openrouter", rerank: "openrouter", synthesize: "openrouter" } },
+];
+
 const CAPABILITIES: { id: Capability; labelKey: string; descKey: string; hintKey: string }[] = [
   { id: "embed", labelKey: "cap.embed.label", descKey: "cap.embed.desc", hintKey: "cap.embed.hint" },
   { id: "distill", labelKey: "cap.distill.label", descKey: "cap.distill.desc", hintKey: "cap.distill.hint" },
@@ -364,6 +375,43 @@ export default function SettingsPage() {
     setTests((t) => ({ ...t, [cap]: { running: false, result } }));
   };
 
+  const runAllTests = async () => {
+    for (const cap of CAPABILITIES) await runTest(cap.id);
+  };
+
+  /** Fill every capability from a preset, keeping keys already entered for the same provider. */
+  const applyPreset = (presetId: string) => {
+    if (!form) return;
+    const preset = PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    const next = { ...form.providers };
+    for (const cap of CAPABILITIES) {
+      const provider = preset.byCapability[cap.id];
+      const meta = PROVIDER_META[provider];
+      const prev = form.providers[cap.id];
+      const same = prev.provider === provider;
+      next[cap.id] = {
+        provider,
+        model: same && prev.model ? prev.model : meta?.models[cap.id]?.[0] ?? "",
+        api_key: same ? prev.api_key : "",
+        base_url: same && prev.base_url ? prev.base_url : meta?.defaultUrl ?? "",
+        has_key: same ? prev.has_key : false,
+      };
+    }
+    update("providers", next);
+    setTests({});
+  };
+
+  /** One key typed once is applied to every capability that uses that provider. */
+  const setKeyForProvider = (provider: string, key: string) => {
+    if (!form) return;
+    const next = { ...form.providers };
+    for (const cap of CAPABILITIES) {
+      if (next[cap.id].provider === provider) next[cap.id] = { ...next[cap.id], api_key: key };
+    }
+    update("providers", next);
+  };
+
   // Models fetched live from a provider are cached by provider + base_url, so
   // every capability using that provider can pick from the same list.
   const modelKey = (pf: ProviderForm) => `${pf.provider}|${pf.base_url}`;
@@ -491,6 +539,94 @@ export default function SettingsPage() {
 
               {activeTab === "providers" && (
                 <>
+                  <Card title={t("st.quick.title")} description={t("st.quick.desc")}>
+                    {/* Where each capability stands, at a glance */}
+                    <div className="mb-5 grid grid-cols-2 gap-2 lg:grid-cols-4">
+                      {CAPABILITIES.map((cap) => {
+                        const pf = form.providers[cap.id];
+                        const meta = PROVIDER_META[pf.provider];
+                        const test = tests[cap.id];
+                        const configured = Boolean(pf.provider && pf.model && (!meta?.needsKey || pf.has_key || pf.api_key));
+                        const state = test?.running ? "testing" : test?.result ? (test.result.ok ? "ok" : "failed") : configured ? "configured" : "missing";
+                        const tone = { ok: "bg-success", failed: "bg-destructive", configured: "bg-primary", missing: "bg-warning", testing: "bg-muted-foreground animate-pulse" }[state];
+                        return (
+                          <div key={cap.id} className="rounded-lg border border-border px-3 py-2.5">
+                            <p className="flex items-center gap-2 text-2sm font-medium text-card-foreground">
+                              <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${tone}`} />
+                              {t(cap.labelKey)}
+                            </p>
+                            <p className="mt-0.5 truncate font-mono text-2xs text-muted-foreground">{pf.model || "—"}</p>
+                            <p className="mt-0.5 text-2xs text-muted-foreground">
+                              {t(`st.quick.state.${state}`)}{state === "ok" && test?.result ? ` · ${test.result.latency_ms} ms` : ""}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <p className="mb-2 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">{t("st.quick.start")}</p>
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                      {PRESETS.map((preset) => {
+                        const active = CAPABILITIES.every((cap) => form.providers[cap.id].provider === preset.byCapability[cap.id]);
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => applyPreset(preset.id)}
+                            aria-pressed={active}
+                            className={`rounded-lg border px-3 py-2.5 text-start transition-colors ${
+                              active ? "border-primary bg-accent" : "border-border hover:border-input hover:bg-secondary/50"
+                            }`}
+                          >
+                            <span className={`block text-2sm font-medium ${active ? "text-primary" : "text-card-foreground"}`}>{t(preset.labelKey)}</span>
+                            <span className="mt-0.5 block text-2xs text-muted-foreground">{t(preset.descKey)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* One key per provider in use, typed once */}
+                    {(() => {
+                      const inUse = Array.from(new Set(CAPABILITIES.map((cap) => form.providers[cap.id].provider))).filter((pv) => PROVIDER_META[pv]?.needsKey);
+                      if (inUse.length === 0) return null;
+                      return (
+                        <div className="mt-5 grid gap-4 lg:grid-cols-2">
+                          {inUse.map((pv) => {
+                            const caps = CAPABILITIES.filter((cap) => form.providers[cap.id].provider === pv);
+                            const stored = caps.every((cap) => form.providers[cap.id].has_key);
+                            return (
+                              <Labeled key={pv} label={t("st.quick.keyFor", { provider: PROVIDER_META[pv].label })}>
+                                <input
+                                  type="password"
+                                  autoComplete="off"
+                                  className="form-input font-mono"
+                                  value={form.providers[caps[0].id].api_key}
+                                  placeholder={stored ? t("st.prov.keyConfigured") : PROVIDER_META[pv].keyPlaceholder}
+                                  onChange={(e) => setKeyForProvider(pv, e.target.value)}
+                                />
+                                <p className="mt-1 text-2xs text-muted-foreground">
+                                  {t("st.quick.keyUsedBy", { list: caps.map((cap) => t(cap.labelKey)).join(", ") })}
+                                </p>
+                              </Labeled>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+
+                    <div className="mt-5 flex items-center gap-3 border-t border-border pt-4">
+                      <button
+                        type="button"
+                        onClick={runAllTests}
+                        disabled={CAPABILITIES.some((cap) => tests[cap.id]?.running)}
+                        className="rounded-md border border-border bg-card px-3 py-1.5 text-2sm font-medium text-foreground hover:bg-secondary disabled:opacity-50"
+                      >
+                        {t("st.quick.testAll")}
+                      </button>
+                      <p className="text-2xs text-muted-foreground">{t("st.quick.testHint")}</p>
+                    </div>
+                  </Card>
+
                   <Card title={t("st.prov.routing")} description={t("st.prov.routingDesc")}>
                     <div className="space-y-4">
                       {CAPABILITIES.map((cap) => {

@@ -59,7 +59,8 @@ Afterwards:
 |---|---|
 | `./setup.sh doctor` | check the machine and the install; changes nothing |
 | `./setup.sh status` | what is running, and where |
-| `./setup.sh update` | get the latest version and restart on it |
+| `./setup.sh update --check` | say whether a newer version exists |
+| `./setup.sh update` | install it: snapshots settings and database first, keeps local edits, then restarts |
 | `./setup.sh stop` | stop; your data is kept |
 
 On Windows the same commands are `Nexus.bat doctor`, `status`, `update`, `stop`.

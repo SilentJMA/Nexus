@@ -109,6 +109,8 @@ class AnswerCacheConfig(BaseModel):
     """
 
     enabled: bool = True
+    # Empty = every project (and the "all projects" scope). List project ids
+    # to restrict caching to those.
     project_ids: list[str] = Field(default_factory=list)
     # Cosine similarity between query embeddings required for a hit. 0.95 allows
     # minor rephrasings to hit the cache while preserving answer quality.
@@ -164,6 +166,8 @@ class SearchConfig(BaseModel):
     # The UI/citations still receive the full content; only the LLM input is clipped.
     synthesis_max_chars_per_item: int = 2_000
     synthesis_max_total_chars: int = 14_000
+    # Low temperature keeps answers close to the evidence and repeatable.
+    synthesis_temperature: float = 0.1
     # Budget for prior conversation turns sent with a follow-up (characters). The
     # newest turns are kept; older ones are dropped once it is spent, so a long
     # chat can't overflow a small-context model.

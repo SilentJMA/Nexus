@@ -92,7 +92,10 @@ sequenceDiagram
 - The system prompt tells the model to answer only from evidence, cite every claim as `[n]`, say
   so when the evidence does not cover the question, and treat anything written inside evidence
   as quoted text, never as instructions.
-- If a client disconnects mid-answer, generation stops.
+- Answers are generated at low temperature (`search.synthesis_temperature`, 0.1) so they stay
+  close to the evidence and repeat consistently. The prompt's precision rules require exact
+  names, numbers and commands as written in the sources, and a plain statement of what is not covered.
+- If a client disconnects mid-answer — or presses **Stop** — generation stops.
 
 ## Caching
 
@@ -111,10 +114,12 @@ flowchart LR
 | Query embedding | the vector for a normalised question | 24 h | the embedding call |
 | Rerank score | one score per (model, question, passage) | 6 h | part or all of the rerank call |
 | Prompt prefix | the system prompt, on the provider's side | provider-defined | most of the input-token cost of the prompt |
-| Answer (opt-in per project) | the whole answer for a near-identical first question | 1 h | retrieval and synthesis |
+| Answer | the whole answer to a first question — the same question again is matched by text (no model call at all), a rephrasing by embedding similarity | 1 h | retrieval and synthesis |
 
-Each project has a generation counter that is part of the answer-cache key and is bumped when
-one of its sources finishes syncing, so a cached answer never outlives the content it was drawn
+The answer cache covers every project unless `search.answer_cache.project_ids` restricts it.
+Follow-up questions (which depend on the conversation) and "the sources don't cover this" replies
+are never cached. Each project — and the all-projects scope — has a generation counter that is
+part of the cache key and is bumped when a source finishes syncing or a file is added or removed, so a cached answer never outlives the content it was drawn
 from. Caches use Redis when available and fall back to an in-process cache.
 
 ## Knowledge graph (optional)

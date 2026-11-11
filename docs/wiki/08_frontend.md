@@ -2,6 +2,32 @@
 
 A Next.js 15 application (React 19, Tailwind CSS 4), rendered in the browser.
 
+## Navigation
+
+Five destinations in the sidebar. Three are sections whose pages are siblings, switched with
+the tab bar under the top bar; the top bar shows where you are as *Section / Page*.
+
+```mermaid
+flowchart LR
+    subgraph Sidebar
+        H[Home]
+        A[Ask]
+        K[Knowledge]
+        I[Insights]
+        AD[Administration]
+    end
+    H --> P1["/ — dashboard"]
+    A --> P2["/query — chat"]
+    K --> T1["Sources | Projects"]
+    I --> T2["Usage | Quality ★"]
+    AD --> T3["Settings | Users ★"]
+```
+
+The whole structure lives in `src/lib/navigation.ts`. The sidebar, the breadcrumb and the tab
+bar (`components/SectionTabs.tsx`, rendered once by the layout) all read from it, so adding or
+moving a page is a one-line change. Admin-only pages (★) are left out for everyone else, and a
+section with a single visible page shows no tabs.
+
 ## Pages
 
 ```mermaid
@@ -24,10 +50,10 @@ flowchart TD
 | Page | What it is for |
 |---|---|
 | Dashboard | counts, source health, recent questions, first-run onboarding |
-| Knowledge Base | ask questions; streamed answers with citation chips, progress steps, follow-ups, thumbs up / down, conversation history |
+| Ask | ask questions; choose the projects to search with a checklist (search, Select all, Clear, Apply); stop an answer mid-stream; streamed answers with citation chips, progress steps, follow-ups, thumbs up / down, conversation history |
 | Sources | every source with status, last sync, schedule, document count; sync, edit, delete; grouped by project |
 | Add Source | a catalogue of what you can connect (GitHub, Slack, Jira, Linear, Confluence, Google Drive, web pages, documents, audio & video), then only the fields that source needs; **Test connection** shows each check; uploads show live status |
-| Projects | group sources; choose which projects a question searches |
+| Projects | totals at a glance; each project opens in place to show its sources with health, document counts and a **Sync all** action |
 | Analytics | question volume, top questions, documents per source |
 | Users | roles, invitations, per-user limits |
 | Quality | scores over time, answers needing review, unanswered questions, guardrail events — see [10. Quality and safety](10_quality-and-safety.md) |
@@ -92,6 +118,13 @@ translation never breaks a page. Arabic switches the whole layout to right-to-le
 language: copy `locales/en.ts`, translate it, and register it in `i18n.tsx`.
 
 ## Styling
+
+The look is deliberately quiet: a cool-grey canvas so white panels read as distinct surfaces,
+hairline borders instead of shadows, compact 36 px controls, and one accent colour (cobalt)
+reserved for primary actions and the current location. All of it is tokens in
+`src/app/globals.css` — to rebrand, change `--primary`, `--ring` and `--info` in both themes.
+Shell dimensions are tokens too (`--shell-header`, `--shell-sidebar`).
+
 
 Colours are CSS variables defined once for light and dark themes and exposed to Tailwind
 (`bg-card`, `text-muted-foreground`, `border-border`, `text-primary`, `text-destructive`). Use

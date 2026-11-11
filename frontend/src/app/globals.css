@@ -1,75 +1,86 @@
 @import "tailwindcss";
 
-/** Colors - brand palette: cyan #00B7CD primary, red #DF301C, orange #FF9100, cream #FFF1D1 **/
+/**
+ * Design tokens.
+ *
+ * A quiet, dense, neutral system: a cool-grey canvas so white surfaces read as
+ * distinct panels, hairline borders instead of shadows, one restrained accent
+ * (cobalt) reserved for primary actions and the current location, and semantic
+ * colours (success / warning / destructive) used only for state.
+ * To rebrand, change --primary (and --ring / --info) in both themes.
+ */
 :root {
-  --background: var(--color-white);
-  --foreground: var(--color-slate-950);
-  --card: var(--color-white);
-  --card-foreground: var(--color-slate-950);
-  --popover: var(--color-white);
-  --popover-foreground: var(--color-slate-950);
-  --primary: #00B7CD;
-  --primary-foreground: #04323A;
-  --secondary: var(--color-slate-100);
-  --secondary-foreground: var(--color-slate-900);
-  --muted: var(--color-slate-100);
-  --muted-foreground: var(--color-slate-500);
-  --accent: #FFF1D1;
-  --accent-foreground: #1E293B;
-  --destructive: #DF301C;
-  --destructive-foreground: var(--color-white);
-  --success: var(--color-emerald-500);
-  --success-foreground: var(--color-white);
-  --warning: #FF9100;
-  --warning-foreground: #4A2600;
-  --info: #00B7CD;
-  --info-foreground: #04323A;
-  --mono: var(--color-slate-950);
-  --mono-foreground: var(--color-white);
-  --border: oklch(92% 0.004 286.32);
-  --input: var(--color-slate-200);
-  --ring: #00B7CD;
-  --radius: 0.5rem;
-  --sidebar-bg: var(--color-slate-900);
-  --sidebar-foreground: var(--color-slate-400);
-  --sidebar-active: var(--color-white);
-  --sidebar-hover-bg: var(--color-slate-800);
-  --sidebar-border: var(--color-slate-800);
+  --background: #F4F5F7;
+  --foreground: #101828;
+  --card: #FFFFFF;
+  --card-foreground: #101828;
+  --popover: #FFFFFF;
+  --popover-foreground: #101828;
+  --primary: #2348C7;
+  --primary-foreground: #FFFFFF;
+  --secondary: #ECEEF2;
+  --secondary-foreground: #1D2433;
+  --muted: #ECEEF2;
+  --muted-foreground: #5A6577;
+  --accent: #EDF1FC;
+  --accent-foreground: #101828;
+  --destructive: #C4321E;
+  --destructive-foreground: #FFFFFF;
+  --success: #12845A;
+  --success-foreground: #FFFFFF;
+  --warning: #D98200;
+  --warning-foreground: #3D2500;
+  --info: #2348C7;
+  --info-foreground: #FFFFFF;
+  --mono: #101828;
+  --mono-foreground: #FFFFFF;
+  --border: #DFE3E9;
+  --input: #C9CFD9;
+  --ring: #2348C7;
+  --radius: 0.375rem;
+  --sidebar-bg: #FFFFFF;
+  --sidebar-foreground: #4A5568;
+  --sidebar-active: #101828;
+  --sidebar-hover-bg: #F0F2F6;
+  --sidebar-border: #DFE3E9;
+  --shell-header: 56px;
+  --shell-sidebar: 244px;
+  --shell-sidebar-collapsed: 64px;
 }
 
 .dark {
-  --background: var(--color-slate-950);
-  --foreground: var(--color-slate-50);
-  --card: var(--color-slate-900);
-  --card-foreground: var(--color-slate-50);
-  --popover: var(--color-slate-900);
-  --popover-foreground: var(--color-slate-50);
-  --primary: #22C4D8;
-  --primary-foreground: #04323A;
-  --secondary: var(--color-slate-800);
-  --secondary-foreground: var(--color-slate-50);
-  --muted: var(--color-slate-800);
-  --muted-foreground: var(--color-slate-400);
-  --accent: var(--color-slate-800);
-  --accent-foreground: var(--color-slate-50);
-  --destructive: #EA4A38;
-  --destructive-foreground: var(--color-white);
-  --success: var(--color-emerald-400);
-  --success-foreground: var(--color-white);
-  --warning: #FFA733;
-  --warning-foreground: #4A2600;
-  --info: #22C4D8;
-  --info-foreground: #04323A;
-  --mono: var(--color-slate-300);
-  --mono-foreground: var(--color-black);
-  --border: var(--color-slate-800);
-  --input: var(--color-slate-700);
-  --ring: #22C4D8;
-  --sidebar-bg: var(--color-slate-950);
-  --sidebar-foreground: var(--color-slate-400);
-  --sidebar-active: var(--color-slate-50);
-  --sidebar-hover-bg: var(--color-slate-900);
-  --sidebar-border: var(--color-slate-800);
+  --background: #0A0E15;
+  --foreground: #E7EBF2;
+  --card: #111722;
+  --card-foreground: #E7EBF2;
+  --popover: #141B28;
+  --popover-foreground: #E7EBF2;
+  --primary: #7393FF;
+  --primary-foreground: #0A1030;
+  --secondary: #1A2231;
+  --secondary-foreground: #E7EBF2;
+  --muted: #1A2231;
+  --muted-foreground: #93A0B5;
+  --accent: #18233F;
+  --accent-foreground: #E7EBF2;
+  --destructive: #F0705E;
+  --destructive-foreground: #2A0A05;
+  --success: #3DCB94;
+  --success-foreground: #04281B;
+  --warning: #F2A93B;
+  --warning-foreground: #3D2500;
+  --info: #7393FF;
+  --info-foreground: #0A1030;
+  --mono: #C9D1DE;
+  --mono-foreground: #000000;
+  --border: #222B3B;
+  --input: #2F3A4E;
+  --ring: #7393FF;
+  --sidebar-bg: #0D121B;
+  --sidebar-foreground: #93A0B5;
+  --sidebar-active: #E7EBF2;
+  --sidebar-hover-bg: #171F2D;
+  --sidebar-border: #222B3B;
 }
 
 /** Theme Setup - map CSS vars to Tailwind tokens **/
@@ -120,7 +131,30 @@
 /** Base styles **/
 body {
   font-family: var(--font-sans);
-  font-feature-settings: "rlig" 1, "calt" 1;
+  font-feature-settings: "rlig" 1, "calt" 1, "cv11" 1;
+  background-color: var(--background);
+}
+
+h1, h2, h3 {
+  letter-spacing: -0.011em;
+  text-wrap: balance;
+}
+
+/* Figures line up in every table and metric without per-cell classes. */
+table, .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }
 
 /** Scrollbar - Metronic kt-scrollable pattern **/
@@ -164,12 +198,12 @@ body {
   transition: inset-inline-start 0.3s ease;
 }
 
-/** Form inputs - Metronic style **/
+/** Form inputs **/
 .form-input {
   width: 100%;
-  height: 2.5rem;
+  height: 2.25rem;
   border-radius: var(--radius);
-  border: 1px solid var(--border);
+  border: 1px solid var(--input);
   background-color: var(--card);
   padding-inline: 0.75rem;
   font-size: var(--text-2sm);
@@ -179,11 +213,20 @@ body {
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
+textarea.form-input {
+  height: auto;
+  padding-block: 0.5rem;
+}
+
 .form-input::placeholder {
   color: var(--muted-foreground);
 }
 
+.form-input:hover {
+  border-color: color-mix(in srgb, var(--input) 60%, var(--foreground));
+}
+
 .form-input:focus {
   border-color: var(--primary);
-  box-shadow: 0 0 0 1px var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent);
 }

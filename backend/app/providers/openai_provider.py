@@ -74,7 +74,7 @@ class OpenAIProvider:
         }
         if max_tokens := kwargs.get("max_tokens"):
             payload["max_tokens"] = max_tokens
-        if temperature := kwargs.get("temperature"):
+        if (temperature := kwargs.get("temperature")) is not None:
             payload["temperature"] = temperature
         if self.supports_stream_usage:
             # Ask for the trailing usage chunk so cached-prefix tokens are measurable.

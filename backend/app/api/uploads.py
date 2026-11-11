@@ -207,6 +207,7 @@ async def upload_file(
         db.add(row)
 
     await db.commit()
+    await _invalidate_answers()
 
     return UploadedFileResponse(
         id=file_id,
@@ -302,11 +303,21 @@ async def delete_upload(
     )
     await db.delete(source)
     await db.commit()
+    await _invalidate_answers()
 
 
 # ---------------------------------------------------------------------------
 # Audio / video: transcribe in the background
 # ---------------------------------------------------------------------------
+
+async def _invalidate_answers() -> None:
+    """New or removed content: cached answers for the all-projects scope are stale."""
+    try:
+        from app import cache
+        await cache.bump_project_generation([])
+    except Exception:
+        logger.debug("answer-cache invalidation failed", exc_info=True)
+
 
 def _schedule_media_ingest(app: Any, source_id: uuid.UUID) -> None:
     task = asyncio.get_running_loop().create_task(ingest_media(app, source_id))
@@ -378,6 +389,7 @@ async def ingest_media(app: Any, source_id: uuid.UUID) -> None:
             source.last_error = None
             source.last_sync_at = datetime.now(timezone.utc)
             await db.commit()
+        await _invalidate_answers()
         logger.info("Transcribed %s: %.0fs of audio, %d chunks", name, transcript.duration, len(chunks))
     except Exception as exc:
         logger.warning("Transcription of %s failed: %s", name, exc, exc_info=not isinstance(exc, (TranscriptionUnavailable, RuntimeError)))

@@ -304,11 +304,14 @@ async def project_generation(project_id: str) -> int:
 
 
 async def bump_project_generation(project_ids: list[str]) -> None:
-    """Invalidate every cached answer whose scope includes any of these projects."""
-    if not project_ids:
-        return
+    """Invalidate every cached answer whose scope includes any of these projects.
+
+    The "all projects" scope has its own generation (``*``), bumped on every
+    call — including with an empty list, for a source that belongs to no
+    project but is still searched when nothing is selected.
+    """
     r = await _get_redis()
-    for pid in project_ids:
+    for pid in [*project_ids, ALL_PROJECTS]:
         pid = str(pid)
         _generations[pid] = _generations.get(pid, 0) + 1
         if r is not None:
@@ -320,8 +323,34 @@ async def bump_project_generation(project_ids: list[str]) -> None:
     _answer_lru.clear()
 
 
+ALL_PROJECTS = "*"
+
+
+def normalize_question(text: str) -> str:
+    """Case, whitespace and trailing punctuation do not make a different question."""
+    return " ".join(text.split()).lower().rstrip(" ?!.")
+
+
+def _entry_id(scope_key: str, query: str) -> str:
+    return hashlib.sha256(f"{scope_key}\x00{normalize_question(query)}".encode()).hexdigest()[:16]
+
+
+def _fresh(entry: dict, ttl: int) -> bool:
+    import time as _time
+    return _time.time() - float(entry.get("created", 0.0)) < ttl
+
+
+async def find_exact_answer(scope_key: str, query: str, ttl: int = ANSWER_TTL_SECONDS) -> dict | None:
+    """The stored answer to this very question, if any — no embedding call needed."""
+    entry = (await _load_answers(scope_key)).get(_entry_id(scope_key, query))
+    if entry is None or not _fresh(entry, ttl):
+        return None
+    _stats["answer_hit"] += 1
+    return {**entry, "similarity": 1.0}
+
+
 async def answer_scope_key(embed_model_id: str, project_ids: list[str]) -> str:
-    pids = sorted(str(p) for p in project_ids)
+    pids = sorted(str(p) for p in project_ids) or [ALL_PROJECTS]
     gens = [await project_generation(p) for p in pids]
     raw = embed_model_id + "\x00" + "\x00".join(f"{p}@{g}" for p, g in zip(pids, gens))
     return "ac:" + hashlib.sha256(raw.encode()).hexdigest()
@@ -361,12 +390,16 @@ async def _load_answers(scope_key: str) -> dict[str, dict]:
     return entries
 
 
-async def find_answer(scope_key: str, vec: list[float], threshold: float) -> dict | None:
+async def find_answer(
+    scope_key: str, vec: list[float], threshold: float, ttl: int = ANSWER_TTL_SECONDS,
+) -> dict | None:
     """Return the best cached answer whose query embedding is within ``threshold``."""
     entries = await _load_answers(scope_key)
     best: dict | None = None
     best_sim = threshold
     for entry in entries.values():
+        if not _fresh(entry, ttl):
+            continue
         sim = _cosine(vec, entry.get("embedding", []))
         if sim >= best_sim:
             best, best_sim = entry, sim
@@ -390,7 +423,7 @@ async def store_answer(
 ) -> None:
     import time as _time
 
-    entry_id = hashlib.sha256(f"{scope_key}\x00{' '.join(query.split()).lower()}".encode()).hexdigest()[:16]
+    entry_id = _entry_id(scope_key, query)
     entry: dict = {
         "query": query,
         "embedding": [round(x, 4) for x in vec],

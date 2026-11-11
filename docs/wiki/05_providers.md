@@ -55,7 +55,10 @@ providers:
 
 Keys come from `.env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`). Every
 capability must be set explicitly; there is no silent default. The same settings can be changed
-from **Settings → LLM Providers**, which can also test a provider and list its models.
+from **Settings → LLM Providers**. Its **Quick setup** block shows the state of all four
+capabilities, fills them from a starting point (Ollama, LM Studio, OpenAI, Anthropic with OpenAI
+embeddings, OpenRouter), takes each provider's key once, and tests all four in one click; the
+per-capability cards below it remain for fine-tuning.
 
 Providers with identical settings share one HTTP client.
 

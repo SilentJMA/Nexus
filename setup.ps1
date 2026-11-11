@@ -247,15 +247,61 @@ function Invoke-Stop {
 }
 
 function Invoke-Update {
-  if ((Test-Path (Join-Path $PSScriptRoot '.git')) -and (Have 'git')) {
-    if (cmd /c 'git status --porcelain --untracked-files=no 2>nul') {
-      Die 'This folder has local changes; not downloading over them.' @('Commit or stash them, then run the update again.')
-    }
-    Log 'Fetching the latest version...'
-    git pull --ff-only
-    if ($LASTEXITCODE -ne 0) { Die 'Could not download the update.' @('The message above says why.') }
+  if (-not ((Test-Path (Join-Path $PSScriptRoot '.git')) -and (Have 'git'))) {
+    Warn 'Not a git checkout - re-applying setup with the files already here.'
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'setup.ps1') install -Yes
+    exit $LASTEXITCODE
   }
-  else { Warn 'Not a git checkout - re-applying setup with the files already here.' }
+  Log 'Checking for a newer version...'
+  git fetch --quiet --tags
+  if ($LASTEXITCODE -ne 0) { Die 'Could not reach the repository to check for updates.' @('Check the network connection and try again.') }
+  $upstream = (cmd /c 'git rev-parse --abbrev-ref --symbolic-full-name @{u} 2>nul')
+  if (-not $upstream) { Die 'This branch does not track a remote branch.' @('Set one with:  git branch --set-upstream-to=origin/main') }
+  $behind = [int](git rev-list --count "HEAD..$upstream")
+  $ahead = [int](git rev-list --count "$upstream..HEAD")
+  if ($behind -eq 0) { Log 'Already up to date.'; return }
+
+  Write-Host ''
+  Write-Host "  $behind update(s) available:"
+  git log --no-merges --format='    - %s' "HEAD..$upstream" | Select-Object -First 15 | ForEach-Object { Write-Host $_ }
+  Write-Host ''
+  if ($ahead -gt 0) {
+    Die "This copy has $ahead commit(s) the repository does not, so it cannot be updated automatically." @('Nothing was changed. Push or set aside your commits first.')
+  }
+
+  # Snapshot settings (and the database when the stack is up) before touching anything.
+  $dir = Join-Path $PSScriptRoot ('.nexus-setup\backups\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  foreach ($f in @('.env', 'config.yaml')) { $src = Join-Path $PSScriptRoot $f; if (Test-Path $src) { Copy-Item $src (Join-Path $dir $f.TrimStart('.')) } }
+  $before = (git rev-parse HEAD)
+  if ((Test-Native 'docker info') -and (cmd /c 'docker compose ps -q postgres 2>nul')) {
+    $user = Get-EnvValue 'POSTGRES_USER'; if (-not $user) { $user = 'ck_user' }
+    $db = Get-EnvValue 'POSTGRES_DB'; if (-not $db) { $db = 'nexus' }
+    cmd /c "docker compose exec -T postgres pg_dump -U $user -Fc $db > `"$dir\database.dump`" 2>nul"
+  }
+  Log "Snapshot saved to $dir"
+
+  $stashed = $false
+  if (cmd /c 'git status --porcelain --untracked-files=no 2>nul') {
+    git stash push --quiet -m "nexus-update"
+    $stashed = ($LASTEXITCODE -eq 0)
+    if ($stashed) { Log 'Your local edits were set aside for the update.' }
+  }
+  git merge --ff-only --quiet $upstream
+  if ($LASTEXITCODE -ne 0) {
+    if ($stashed) { git stash pop --quiet }
+    Die 'The update could not be applied; nothing was changed.' @('A file that is new in the update probably already exists here. Move it aside and retry.')
+  }
+  if ($stashed) {
+    cmd /c 'git stash pop --quiet >nul 2>&1'
+    if ($LASTEXITCODE -eq 0) { Log 'Your local edits were put back.' }
+    else {
+      git reset --quiet --hard HEAD
+      Warn 'Your local edits overlap with the update, so they were NOT re-applied - they are saved, not lost.'
+      Warn '  Re-apply with:  git stash pop   (then resolve the conflicts)'
+    }
+  }
+  Write-Host "  To go back:  git reset --hard $($before.Substring(0, 7))  then run Nexus.bat"
   # Re-launch: this script itself may have changed.
   & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'setup.ps1') install -Yes
   exit $LASTEXITCODE

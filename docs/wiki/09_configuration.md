@@ -63,9 +63,36 @@ and records it in `.env`.
 |---|---|---|
 | `./setup.sh doctor` | `Nexus.bat doctor` | check the machine and the install; changes nothing |
 | `./setup.sh status` | `Nexus.bat status` | what is running and where |
-| `./setup.sh update` | `Nexus.bat update` | get the latest version and restart on it |
+| `./setup.sh update --check` | — | say whether a newer version exists; changes nothing |
+| `./setup.sh update` | `Nexus.bat update` | get the latest version safely and restart on it |
 | `./setup.sh stop` | `Nexus.bat stop` | stop; data is kept |
 | `./dev.sh` | `npm run dev` | (local mode) start backend and frontend |
+
+## Updating
+
+Admins see a banner in the app when the repository has something newer. Installing it is one
+command, and it is built not to lose anything:
+
+```mermaid
+flowchart TD
+    A["./setup.sh update"] --> B[Fetch and compare with the repository]
+    B --> C{Anything new?}
+    C -->|no| Z[Already up to date]
+    C -->|yes| D{History diverged?}
+    D -->|yes| S[Stop — nothing changed, says how to keep your commits]
+    D -->|no| E["Snapshot: .env, config.yaml, database dump"]
+    E --> F[Set local edits aside]
+    F --> G[Fast-forward to the new version]
+    G --> H{Edits re-apply cleanly?}
+    H -->|yes| I[Edits put back]
+    H -->|no| J[Edits stay saved in the stash; new version left clean]
+    I & J --> K[Reinstall / rebuild and restart — the app updates its own schema]
+```
+
+- `.env`, `config.yaml`, uploaded files and the database are never part of the download.
+- Snapshots go to `.nexus-setup/backups/<date>/` (the five most recent are kept).
+- The command prints how to return to the previous version.
+- `--check` only reports; `--no-restart` downloads without restarting.
 
 ## Production
 

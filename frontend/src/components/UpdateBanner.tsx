@@ -43,6 +43,12 @@ export default function UpdateBanner() {
           {info.release_name && (
             <p className="truncate text-2xs text-muted-foreground">{info.release_name}</p>
           )}
+          <p className="text-2xs text-muted-foreground">
+            {(info.commits_behind ?? 0) > 0 ? `${t("upd.behind", { n: info.commits_behind ?? 0 })} ` : ""}
+            {t("upd.howTo")}{" "}
+            <code className="rounded bg-secondary px-1 py-0.5 font-mono text-foreground">{info.update_command ?? "./setup.sh update"}</code>
+            {" "}— {t("upd.safe")}
+          </p>
         </div>
       </div>
       <div className="flex items-center gap-2 shrink-0">

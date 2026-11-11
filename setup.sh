@@ -15,7 +15,10 @@
 #
 #   ./setup.sh doctor           Check this machine and install; change nothing.
 #   ./setup.sh status           What is running, and where.
-#   ./setup.sh update           Pull the latest code and rebuild.
+#   ./setup.sh update           Get the latest version safely: snapshot first, keep
+#                               your settings, data and local edits, then restart.
+#   ./setup.sh update --check   Only say whether a newer version exists.
+#   ./setup.sh update --no-restart   Download the update but do not reinstall / restart yet.
 #   ./setup.sh stop             Stop the stack (data is kept).
 #
 # Options:
@@ -45,6 +48,8 @@ NO_DOCKER=0
 ASSUME_YES=0
 WITH_BACKUPS=0
 WITH_OBSERVABILITY=0
+CHECK_ONLY=0
+NO_RESTART=0
 HOSTNAME_ARG=""
 
 while [ $# -gt 0 ]; do
@@ -60,6 +65,8 @@ while [ $# -gt 0 ]; do
     --with-backups) WITH_BACKUPS=1 ;;
     --with-observability) WITH_OBSERVABILITY=1 ;;
     --yes|-y) ASSUME_YES=1 ;;
+    --check) CHECK_ONLY=1 ;;
+    --no-restart) NO_RESTART=1 ;;
     --hostname) shift; HOSTNAME_ARG="${1:-}" ;;
     --hostname=*) HOSTNAME_ARG="${1#--hostname=}" ;;
     -h|--help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -715,19 +722,120 @@ cmd_stop() {
   esac
 }
 
+# Copy everything an update could conceivably affect to a dated folder:
+# settings, secrets, and a database dump. Best effort for the dump — the
+# update itself never deletes data — but worth having before any upgrade.
+snapshot_before_update() {
+  local dir=".nexus-setup/backups/$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "$dir"
+  chmod 700 .nexus-setup/backups "$dir" 2>/dev/null || true
+  [ ! -f .env ] || cp -p .env "$dir/env"
+  [ ! -f config.yaml ] || cp -p config.yaml "$dir/config.yaml"
+  git rev-parse HEAD > "$dir/commit" 2>/dev/null || true
+
+  local dumped=0
+  case "$MODE" in
+    docker|prod)
+      if docker_ready && [ -n "$(compose ps -q postgres 2>/dev/null)" ]; then
+        compose exec -T postgres pg_dump -U "$(PG_USER)" -Fc "$(PG_DB)" > "$dir/database.dump" 2>/dev/null && dumped=1
+      fi ;;
+    local)
+      if have pg_dump; then
+        PGPASSWORD="$(PG_PASS)" pg_dump -h localhost -p "$(PG_PORT)" -U "$(PG_USER)" -Fc "$(PG_DB)" > "$dir/database.dump" 2>/dev/null && dumped=1
+      fi ;;
+  esac
+  if [ "$dumped" -eq 1 ]; then log "Snapshot saved to $dir (settings + database)"
+  else rm -f "$dir/database.dump"; warn "Snapshot saved to $dir (settings only — the database could not be dumped; it is not modified by the download)"; fi
+
+  # Keep the five most recent snapshots.
+  ls -1d .nexus-setup/backups/*/ 2>/dev/null | sort | awk '{a[NR]=$0} END {for (i=1; i<=NR-5; i++) print a[i]}' | while read -r old; do rm -rf "$old"; done
+  SNAPSHOT_DIR="$dir"
+}
+
 cmd_update() {
   MODE="${MODE:-$SAVED_MODE}"
   [ -n "$MODE" ] || die "Nexus has not been set up here yet." "Run ./setup.sh"
-  if [ -d .git ] && have git; then
-    if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
-      die "This checkout has local changes; not pulling over them." "Commit or stash them, then run ./setup.sh update again."
-    fi
-    log "Fetching the latest version..."
-    git pull --ff-only
-  else
-    warn "Not a git checkout — skipping the download step and re-applying setup with the code on disk."
+  if [ ! -d .git ] || ! have git; then
+    [ "$CHECK_ONLY" -eq 0 ] || die "This folder is not a git checkout, so there is nothing to compare against."
+    warn "Not a git checkout — re-applying setup with the code already here."
+    exec ./setup.sh install "--$MODE" --yes
   fi
-  # Re-exec: the script itself may have changed in the pull.
+
+  local upstream behind ahead before
+  upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)"
+  [ -n "$upstream" ] || die "This branch does not track a remote branch, so there is nowhere to update from." \
+      "Set one with:  git branch --set-upstream-to=origin/main"
+  log "Checking for a newer version..."
+  git fetch --quiet --tags || die "Could not reach the repository to check for updates." "Check the network connection and try again."
+  behind="$(git rev-list --count "HEAD..$upstream")"
+  ahead="$(git rev-list --count "$upstream..HEAD")"
+
+  if [ "$behind" -eq 0 ]; then
+    log "Already up to date ($(git describe --tags --always 2>/dev/null))."
+    return 0
+  fi
+  echo
+  echo "  $behind update(s) available:"
+  git log --no-merges --format='    - %s' "HEAD..$upstream" | head -15
+  [ "$behind" -le 15 ] || echo "    … and $((behind - 15)) more"
+  echo
+  if [ "$CHECK_ONLY" -eq 1 ]; then
+    echo "  Install them with:  ./setup.sh update"
+    return 0
+  fi
+
+  # History that cannot be fast-forwarded means this copy and the repository
+  # have diverged. Guessing how to combine them could lose work, so stop.
+  if [ "$ahead" -gt 0 ]; then
+    die "This copy has $ahead commit(s) the repository does not, so it cannot be updated automatically." \
+        "Nothing was changed. Push or set aside your commits first, e.g.:" \
+        "  git branch my-work && git reset --hard $upstream     (your commits stay on 'my-work')"
+  fi
+
+  snapshot_before_update
+  before="$(git rev-parse HEAD)"
+
+  # Edits to tracked files are set aside, the update applied, and the edits
+  # put back. .env, config.yaml and uploads are untracked and never touched.
+  local stashed=0
+  if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    git stash push --quiet -m "nexus-update $(date +%Y-%m-%dT%H:%M:%S)" && stashed=1
+    log "Your local edits were set aside for the update."
+  fi
+
+  if ! git merge --ff-only --quiet "$upstream"; then
+    [ "$stashed" -eq 0 ] || git stash pop --quiet || true
+    die "The update could not be applied; nothing was changed." \
+        "A file that is new in the update probably already exists here untracked. Move it aside and retry."
+  fi
+  log "Updated $(git rev-parse --short "$before") → $(git rev-parse --short HEAD)."
+
+  if [ "$stashed" -eq 1 ]; then
+    if git stash pop --quiet 2>/dev/null; then
+      log "Your local edits were put back."
+    else
+      # The update changed the same lines. Keep the new version working and
+      # leave the edits safely in the stash rather than half-applied.
+      git checkout --quiet -- . 2>/dev/null || true
+      git reset --quiet --hard HEAD
+      warn "Your local edits overlap with the update, so they were NOT re-applied — they are saved, not lost."
+      warn "  See them:    git stash show -p stash@{0}"
+      warn "  Re-apply:    git stash pop      (then resolve the conflicts)"
+    fi
+  fi
+
+  echo
+  echo "  To go back to the previous version:"
+  echo "    git reset --hard $(git rev-parse --short "$before")  &&  ./setup.sh"
+  [ ! -f "${SNAPSHOT_DIR:-}/database.dump" ] || echo "    database as it was: $SNAPSHOT_DIR/database.dump  (restore with pg_restore --clean)"
+  echo
+
+  if [ "$NO_RESTART" -eq 1 ]; then
+    log "Downloaded. Run ./setup.sh when you are ready to restart on the new version."
+    return 0
+  fi
+  # Re-exec: the script itself may have changed. The app updates its own
+  # database schema when it starts — nothing else to run.
   exec ./setup.sh install "--$MODE" --yes
 }
 

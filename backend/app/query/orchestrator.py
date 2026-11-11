@@ -76,20 +76,25 @@ class QueryOrchestrator:
         ac_scope: str | None = None
         ac_vec: list[float] | None = None
 
-        if (
-            ac_cfg.enabled
-            and not hist
-            and project_ids
-            and all(p in ac_cfg.project_ids for p in project_ids)
-        ):
+        # A first question (no history to depend on) can be answered from the
+        # cache. An empty allow-list means every project is eligible.
+        cacheable = ac_cfg.enabled and not hist and (
+            not ac_cfg.project_ids
+            or (bool(project_ids) and all(p in ac_cfg.project_ids for p in project_ids))
+        )
+        if cacheable:
             try:
-                ac_vec = await pipeline.embed_query(text)
                 ac_scope = await answer_cache.answer_scope_key(
                     self._registry.embed_model_id(), project_ids
                 )
-                hit = await answer_cache.find_answer(
-                    ac_scope, ac_vec, ac_cfg.similarity_threshold
-                )
+                # The very same question again: answer without touching a model.
+                hit = await answer_cache.find_exact_answer(ac_scope, text, ac_cfg.ttl_seconds)
+                if hit is None:
+                    # A rephrasing: one embedding call, then compare.
+                    ac_vec = await pipeline.embed_query(text)
+                    hit = await answer_cache.find_answer(
+                        ac_scope, ac_vec, ac_cfg.similarity_threshold, ac_cfg.ttl_seconds
+                    )
             except Exception:
                 logger.debug("answer cache lookup failed", exc_info=True)
                 hit = None
@@ -198,7 +203,9 @@ class QueryOrchestrator:
             user_content += RELATED_SUFFIX
             messages.append({"role": "user", "content": user_content})
 
-            async for chunk in synthesizer.complete(messages):
+            async for chunk in synthesizer.complete(
+                messages, temperature=float(getattr(search_cfg, "synthesis_temperature", 0.1)),
+            ):
                 if is_disconnected and await is_disconnected():
                     logger.info("Client disconnected during synthesis")
                     break
@@ -216,7 +223,11 @@ class QueryOrchestrator:
 
             yield SSEEvent("done", {})
 
-            if ac_scope is not None and ac_vec is not None and evidence and answer_parts:
+            # Never cache "the sources don't cover this": the next sync may fix
+            # it, and a cached non-answer would hide that for the whole TTL.
+            from app.evals.scoring import score_answer
+            answered = bool(evidence) and not score_answer(clean_answer, evidence).abstained
+            if ac_scope is not None and ac_vec is not None and answered and answer_parts:
                 try:
                     await answer_cache.store_answer(
                         ac_scope, ac_vec,
