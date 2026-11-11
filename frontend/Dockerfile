@@ -9,6 +9,8 @@ RUN npm ci
 # --- Build ---
 FROM base AS builder
 WORKDIR /app
+# The build sends nothing to the framework vendor.
+ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 # The browser talks to this server only; /api/* is forwarded to the backend
@@ -25,6 +27,7 @@ RUN npm run build
 FROM base AS runner
 WORKDIR /app
 ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
 
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs

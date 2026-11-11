@@ -20,6 +20,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# The frontend build tool sends no usage data.
+$env:NEXT_TELEMETRY_DISABLED = '1'
 Set-Location -LiteralPath $PSScriptRoot
 
 # --- Output -----------------------------------------------------------------

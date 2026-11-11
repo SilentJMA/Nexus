@@ -1,6 +1,11 @@
 import path from "path";
 import type { NextConfig } from "next";
 
+// No usage data leaves the build or the dev server. Set here as well as in the
+// install scripts and the image so that a bare `npm run build` is covered on
+// every platform.
+process.env.NEXT_TELEMETRY_DISABLED = "1";
+
 // Mirrors backend/app/api/security.py — Next.js serves the HTML/JS bundle
 // from its own process, so those responses need the same headers as the
 // FastAPI backend. Caddy (setup.sh --prod) adds them at the edge too;

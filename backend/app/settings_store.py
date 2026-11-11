@@ -62,6 +62,8 @@ class SettingsStore:
     def view(cls, settings: Any, notification_prefs: dict[str, bool]) -> SettingsResponse:
         """Shape the in-memory settings into API sections, secrets redacted."""
 
+        from app.providers import policy as provider_policy
+
         def _cap(pmc: Any) -> dict[str, Any]:
             return {
                 "provider": pmc.provider,
@@ -69,6 +71,9 @@ class SettingsStore:
                 "api_key": cls.redact(pmc.api_key),
                 "has_key": bool(pmc.api_key),
                 "base_url": pmc.base_url or "",
+                # Where content goes: "local" stays on your network.
+                "locality": provider_policy.provider_locality(pmc.provider, pmc.base_url) if pmc.provider else None,
+                "policy_problem": provider_policy.problem(pmc.provider, pmc.base_url),
             }
 
         auth = settings.auth
@@ -90,6 +95,16 @@ class SettingsStore:
             },
             llm_providers={
                 "available_providers": AVAILABLE_PROVIDERS,
+                # Per provider, with its default endpoint: locality, and why
+                # policy forbids it (null when allowed).
+                "provider_policy": {
+                    name: {
+                        "locality": provider_policy.provider_locality(name),
+                        "problem": provider_policy.problem(name),
+                    }
+                    for name in AVAILABLE_PROVIDERS
+                },
+                "allowed_providers": provider_policy.allowed_providers(),
                 "embed": _cap(settings.providers.embed),
                 "distill": _cap(settings.providers.distill),
                 "rerank": _cap(settings.providers.rerank),

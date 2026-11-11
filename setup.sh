@@ -37,6 +37,9 @@
 # Safe to re-run: existing .env, config.yaml and secrets are never overwritten.
 # ---------------------------------------------------------------------------
 set -euo pipefail
+
+# The frontend build tool sends no usage data.
+export NEXT_TELEMETRY_DISABLED=1
 cd "$(dirname "$0")"
 
 COMMAND="install"

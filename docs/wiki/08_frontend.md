@@ -172,6 +172,14 @@ Colours are CSS variables defined once for light and dark themes and exposed to 
 those rather than literal colours so both themes stay correct. Semantic status colours
 (emerald = good, amber = attention, red = problem) are used consistently for scores and health.
 
+## No third-party assets
+
+The interface loads nothing from another origin. The Inter font is bundled in `src/fonts` (SIL Open
+Font License, licence file alongside) and exported once from `src/lib/font.ts`; framework usage
+data is disabled in `next.config.ts`, the image and the install scripts. A test
+(`backend/tests/test_no_external_assets.py`) fails if a hosted font loader or an external script,
+stylesheet or font URL appears under `src/`.
+
 ## Security headers
 
 `next.config.ts` sets a content-security policy, `X-Frame-Options: DENY`, `nosniff`, a strict

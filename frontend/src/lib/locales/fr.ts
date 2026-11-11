@@ -890,4 +890,9 @@ export const fr: Record<string, string> = {
   "policy.accepting": "Enregistrement…",
   "policy.error": "Impossible d'enregistrer votre acceptation. Réessayez.",
   "policy.noText": "Votre administrateur exige que vous acceptiez la politique d'utilisation acceptable.",
+
+  // ---- Provider locality ----
+  "st.loc.local": "S'exécute sur votre infrastructure",
+  "st.loc.hosted": "Hébergé : le contenu quitte votre réseau",
+  "st.loc.notAllowed": "Non autorisé par la politique de cette installation",
 };

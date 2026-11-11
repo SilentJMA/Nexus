@@ -17,6 +17,7 @@ app:
   default_project_id: ""            # pre-selected project scope; empty = all projects
   query_log_retention_days: 90      # rows powering Analytics are purged after this
   audit_log_retention_days: 365     # key/source/settings changes are purged after this
+  update_check_enabled: true        # false: never ask GitHub whether a newer version exists
 
 # ---------------------------------------------------------------------------
 # LLM capability routing (Settings → LLM Providers)
@@ -268,3 +269,8 @@ privacy:
 # ---------------------------------------------------------------------------
 compliance:
   require_policy_acceptance: false   # true: users accept the policy before their first question
+  # Model providers this installation may use. Empty = any. Example for
+  # "models run on our own hardware only": [ollama, lmstudio]
+  allowed_providers: []
+  # Endpoints providers may talk to: hostnames, "*.example.com" or CIDRs. Empty = any.
+  allowed_base_urls: []

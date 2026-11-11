@@ -888,4 +888,9 @@ export const ar: Record<string, string> = {
   "policy.accepting": "جارٍ الحفظ…",
   "policy.error": "تعذّر حفظ موافقتك. حاول مرة أخرى.",
   "policy.noText": "يطلب المسؤول موافقتك على سياسة الاستخدام المقبول.",
+
+  // ---- Provider locality ----
+  "st.loc.local": "يعمل على بنيتك التحتية",
+  "st.loc.hosted": "مستضاف: المحتوى يغادر شبكتك",
+  "st.loc.notAllowed": "غير مسموح به وفق سياسة هذا التثبيت",
 };

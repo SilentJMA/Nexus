@@ -6,6 +6,9 @@
 # Requires a running Postgres (see `make up`, `./setup.sh --local`, or a local
 # instance).
 set -uo pipefail
+
+# The frontend build tool sends no usage data.
+export NEXT_TELEMETRY_DISABLED=1
 cd "$(dirname "$0")"
 
 # Load .env so DATABASE_URL / SESSION_SECRET / ENCRYPTION_KEY reach the app

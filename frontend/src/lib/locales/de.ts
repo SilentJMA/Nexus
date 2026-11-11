@@ -890,4 +890,9 @@ export const de: Record<string, string> = {
   "policy.accepting": "Wird gespeichert…",
   "policy.error": "Ihre Zustimmung konnte nicht gespeichert werden. Versuchen Sie es erneut.",
   "policy.noText": "Ihr Administrator verlangt, dass Sie die Nutzungsrichtlinie akzeptieren.",
+
+  // ---- Provider locality ----
+  "st.loc.local": "Läuft auf Ihrer Infrastruktur",
+  "st.loc.hosted": "Gehostet: Inhalte verlassen Ihr Netzwerk",
+  "st.loc.notAllowed": "Durch die Richtlinie dieser Installation nicht erlaubt",
 };

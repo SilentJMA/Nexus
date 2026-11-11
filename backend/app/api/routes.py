@@ -175,6 +175,20 @@ async def version_info(
     """Check current version and whether an update is available."""
     import httpx
 
+    if not request.app.state.settings.app.update_check_enabled:
+        # No outbound request at all: the installation asked not to phone out.
+        return {
+            "current_version": NEXUS_VERSION,
+            "latest_version": None,
+            "update_available": False,
+            "release_url": None,
+            "release_date": None,
+            "release_name": None,
+            "commits_behind": 0,
+            "update_command": "./setup.sh update",
+            "update_check": "disabled",
+        }
+
     now = time.time()
     cache_ttl = 3600  # re-check at most once per hour
     if _update_cache["data"] and (now - _update_cache["checked_at"]) < cache_ttl:
@@ -1287,6 +1301,19 @@ async def update_settings(
     if not touches_config:
         return await get_settings(request, user)
 
+    # Refuse a provider the installation's policy forbids before anything is written.
+    from app.providers import policy as provider_policy
+    current = request.app.state.settings.providers
+    for cap, change in (body.providers or {}).items():
+        if not isinstance(change, dict) or not hasattr(current, cap):
+            continue
+        existing = getattr(current, cap)
+        reason = provider_policy.problem(
+            change.get("provider", existing.provider), change.get("base_url", existing.base_url),
+        )
+        if reason:
+            raise HTTPException(status_code=422, detail=reason)
+
     config_path = Path(os.environ.get("DK_CONFIG_PATH", "../config.yaml")).resolve()
     try:
         SettingsStore(config_path).apply(body)
@@ -1344,6 +1371,10 @@ async def test_provider(
     cls = _PROVIDER_CLASSES.get(body.provider)
     if cls is None:
         return {"ok": False, "error": f"Unknown provider '{body.provider}'"}
+    from app.providers import policy as provider_policy
+    not_allowed = provider_policy.problem(body.provider, body.base_url)
+    if not_allowed:
+        return {"ok": False, "error": not_allowed}
 
     settings = request.app.state.settings
     api_key = body.api_key
@@ -1418,6 +1449,10 @@ async def list_provider_models(
     cls = _PROVIDER_CLASSES.get(body.provider)
     if cls is None:
         return {"ok": False, "models": [], "error": f"Unknown provider '{body.provider}'"}
+    from app.providers import policy as provider_policy
+    not_allowed = provider_policy.problem(body.provider, body.base_url)
+    if not_allowed:
+        return {"ok": False, "models": [], "error": not_allowed}
 
     settings = request.app.state.settings
     api_key = body.api_key

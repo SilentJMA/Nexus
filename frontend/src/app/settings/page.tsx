@@ -79,6 +79,27 @@ const PROVIDER_META: Record<
   },
 };
 
+/** Says in words (and a shape, not only colour) whether content leaves the network. */
+function LocalityBadge({ locality, className = "" }: { locality: "local" | "hosted"; className?: string }) {
+  const { t } = useI18n();
+  const local = locality === "local";
+  return (
+    <span
+      data-locality={locality}
+      className={`inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 text-2xs font-medium ${
+        local ? "border-success/40 bg-success/10 text-success" : "border-warning/50 bg-warning/10 text-warning"
+      } ${className}`}
+    >
+      <svg className="h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+        {local
+          ? <path strokeLinecap="round" strokeLinejoin="round" d="M3 11l9-8 9 8M5 10v10h14V10" />
+          : <path strokeLinecap="round" strokeLinejoin="round" d="M7 18a5 5 0 010-10 6 6 0 0111.6 1.5A4.5 4.5 0 0118 18H7zm5-2V10m0 0l-3 3m3-3l3 3" />}
+      </svg>
+      {t(local ? "st.loc.local" : "st.loc.hosted")}
+    </span>
+  );
+}
+
 type Capability = "embed" | "distill" | "rerank" | "synthesize";
 
 // One-click starting points. Each fills all four capabilities; every field
@@ -274,6 +295,9 @@ export default function SettingsPage() {
   }, []);
   const [baseline, setBaseline] = useState<SettingsForm | null>(null);
   const [form, setForm] = useState<SettingsForm | null>(null);
+  // Per provider: where content goes, and why policy forbids it (if it does).
+  const [providerPolicy, setProviderPolicy] = useState<Record<string, { locality: "local" | "hosted"; problem: string | null }>>({});
+  const [savedLocality, setSavedLocality] = useState<Record<string, { provider: string; base_url: string; locality: "local" | "hosted" | null }>>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -294,6 +318,13 @@ export default function SettingsPage() {
       const f = toForm(data);
       setBaseline(f);
       setForm(f);
+      const lp = data.llm_providers || {};
+      setProviderPolicy(lp.provider_policy || {});
+      setSavedLocality(Object.fromEntries(
+        (["embed", "distill", "rerank", "synthesize"] as const).map((c) => [
+          c, { provider: lp[c]?.provider || "", base_url: lp[c]?.base_url || "", locality: lp[c]?.locality ?? null },
+        ]),
+      ));
     }
     setLoading(false);
   }, []);
@@ -568,18 +599,26 @@ export default function SettingsPage() {
                     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
                       {PRESETS.map((preset) => {
                         const active = CAPABILITIES.every((cap) => form.providers[cap.id].provider === preset.byCapability[cap.id]);
+                        const used = Array.from(new Set(Object.values(preset.byCapability)));
+                        const blocked = used.map((pv) => providerPolicy[pv]?.problem).find(Boolean) || null;
+                        const hosted = used.some((pv) => providerPolicy[pv]?.locality === "hosted");
                         return (
                           <button
                             key={preset.id}
                             type="button"
                             onClick={() => applyPreset(preset.id)}
                             aria-pressed={active}
-                            className={`rounded-lg border px-3 py-2.5 text-start transition-colors ${
+                            disabled={Boolean(blocked)}
+                            title={blocked || undefined}
+                            className={`rounded-lg border px-3 py-2.5 text-start transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                               active ? "border-primary bg-accent" : "border-border hover:border-input hover:bg-secondary/50"
                             }`}
                           >
                             <span className={`block text-2sm font-medium ${active ? "text-primary" : "text-card-foreground"}`}>{t(preset.labelKey)}</span>
                             <span className="mt-0.5 block text-2xs text-muted-foreground">{t(preset.descKey)}</span>
+                            {blocked
+                              ? <span className="mt-1.5 block text-2xs font-medium text-destructive">{t("st.loc.notAllowed")}</span>
+                              : Object.keys(providerPolicy).length > 0 && <LocalityBadge locality={hosted ? "hosted" : "local"} className="mt-1.5" />}
                           </button>
                         );
                       })}
@@ -671,8 +710,20 @@ export default function SettingsPage() {
                                     } as Partial<SettingsForm["providers"]>);
                                   }}
                                 >
-                                  {FALLBACK_PROVIDERS.map((pv) => <option key={pv} value={pv}>{PROVIDER_META[pv]?.label || pv}</option>)}
+                                  {FALLBACK_PROVIDERS.map((pv) => (
+                                    <option key={pv} value={pv} disabled={Boolean(providerPolicy[pv]?.problem)}>
+                                      {PROVIDER_META[pv]?.label || pv}{providerPolicy[pv]?.problem ? ` — ${t("st.loc.notAllowed")}` : ""}
+                                    </option>
+                                  ))}
                                 </select>
+                                {(() => {
+                                  const saved = savedLocality[cap.id];
+                                  const unchanged = saved && saved.provider === pf.provider && saved.base_url === pf.base_url;
+                                  const locality = (unchanged && saved.locality) || providerPolicy[pf.provider]?.locality;
+                                  const problem = providerPolicy[pf.provider]?.problem;
+                                  if (problem) return <p role="alert" className="mt-1.5 text-2xs font-medium text-destructive">{problem}</p>;
+                                  return locality ? <LocalityBadge locality={locality} className="mt-1.5" /> : null;
+                                })()}
                               </Labeled>
                               <Labeled label={t("st.prov.model")}>
                                 {(() => {

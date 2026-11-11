@@ -64,6 +64,37 @@ per-capability cards below it remain for fine-tuning.
 
 Providers with identical settings share one HTTP client.
 
+## Where content goes, and which providers are allowed
+
+Every provider is either **local** (requests stay on loopback or private addresses) or **hosted**
+(questions, retrieved passages and document text leave your network). Settings shows this as a
+badge next to each capability and on each quick-setup preset before you choose it.
+
+```mermaid
+flowchart TD
+    P[Provider and base URL] --> H{Host}
+    H -->|localhost or host.docker.internal| L[local]
+    H -->|resolves only to loopback or private addresses| L
+    H -->|any public address, or cannot be resolved| O[hosted]
+    P --> A{compliance.allowed_providers<br/>compliance.allowed_base_urls}
+    A -->|listed, or lists empty| OK[usable]
+    A -->|not listed| NO[refused everywhere:<br/>readiness banner, Settings save,<br/>connection test, model list, calls]
+```
+
+Locality follows the endpoint, not the provider name: Ollama pointed at a vendor's public URL is
+hosted; an OpenAI-compatible server on `10.0.0.5` is local.
+
+To restrict an installation, list what is allowed in `config.yaml`:
+
+```yaml
+compliance:
+  allowed_providers: [ollama, lmstudio]        # empty = any
+  allowed_base_urls: ["*.models.corp.example", "10.0.0.0/8", "127.0.0.0/8"]   # empty = any
+```
+
+A provider that is not allowed is shown disabled in Settings with the reason, and every path that
+could use it answers "Provider X is not allowed by this installation's policy".
+
 ## Reliability and cost
 
 ```mermaid

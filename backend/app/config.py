@@ -81,6 +81,9 @@ class AppConfig(BaseModel):
     query_log_retention_days: int = 90
     audit_log_retention_days: int = 365
     stale_sync_timeout_minutes: int = 120
+    # Ask GitHub whether a newer version exists (admins see a banner). Off:
+    # the app makes no outbound request for this.
+    update_check_enabled: bool = True
     # Transparency. ai_notice: the line under the question box; empty = the
     # built-in text in the user's language. acceptable_use: markdown, or the
     # name of a .md/.txt file next to config.yaml.
@@ -329,6 +332,11 @@ class PrivacyConfig(BaseModel):
 class ComplianceConfig(BaseModel):
     # Users must accept the current acceptable-use policy before asking.
     require_policy_acceptance: bool = False
+    # Model providers this installation may use; empty = any.
+    allowed_providers: list[str] = Field(default_factory=list)
+    # Endpoints providers may talk to: hostnames, "*.example.com" globs or
+    # CIDRs; empty = any.
+    allowed_base_urls: list[str] = Field(default_factory=list)
 
 
 class ServerConfig(BaseModel):
@@ -432,4 +440,7 @@ def load_settings() -> Settings:
                 if creds.get("base_url") and not cap_cfg.get("base_url"):
                     cap_cfg["base_url"] = creds["base_url"]
 
-    return Settings(**raw)
+    settings = Settings(**raw)
+    from app.providers import policy as provider_policy
+    provider_policy.configure(settings.compliance)
+    return settings

@@ -189,6 +189,23 @@ network such as `10.20.0.0/16`) — list your intranet Confluence or self-hosted
 Cloud-metadata addresses are always refused. The same rule applies to **Test connection**.
 Local folders can be ingested only inside `ingestion.local_path_roots`.
 
+## What the system contacts
+
+Everything Nexus reaches outside its own containers, and how to stop it.
+
+| When | Destination | Purpose | How to block |
+|---|---|---|---|
+| Run time | your model provider (`api.openai.com`, `api.anthropic.com`, `openrouter.ai`, or your own host) | embeddings, reranking, answers, transcription | use a local provider; restrict with `compliance.allowed_providers` and `allowed_base_urls` |
+| Run time | each connected source (Slack, Atlassian, GitHub, Google, Notion, Linear, web pages) | fetching content to index | do not connect the source; `ingestion.allowed_internal_hosts` governs internal hosts |
+| Run time | `api.github.com` | update check, hourly, administrators only | `app.update_check_enabled: false` (no request is made) |
+| Run time | your identity provider | validating sign-in tokens | leave single sign-on unconfigured |
+| Run time | the browser | nothing third-party: fonts and scripts are served by Nexus itself | n/a |
+| Install and build | package registries (PyPI, npm), container registries | dependencies and base images | build once and move the images |
+| Install | model hub, on first use of local transcription | the speech model | set `ingestion.transcription.enabled: false`, or pre-load the model |
+| Build | none for fonts or usage data | the Inter font is bundled; framework telemetry is off (`NEXT_TELEMETRY_DISABLED=1`) | already blocked |
+
+On a network with an egress allow-list, the run-time rows are the ones to permit.
+
 ## Privacy
 
 What one person asks is not shown to another:

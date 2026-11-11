@@ -924,4 +924,9 @@ export const en: Record<string, string> = {
   "policy.accepting": "Saving…",
   "policy.error": "Could not save your acceptance. Try again.",
   "policy.noText": "Your administrator requires you to accept the acceptable-use policy.",
+
+  // ---- Provider locality ----
+  "st.loc.local": "Runs on your infrastructure",
+  "st.loc.hosted": "Hosted: content leaves your network",
+  "st.loc.notAllowed": "Not allowed by this installation's policy",
 };

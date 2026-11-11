@@ -16,6 +16,7 @@ app:
   query_log_retention_days: 90
   audit_log_retention_days: 365
   stale_sync_timeout_minutes: 120
+  update_check_enabled: true        # false: never ask GitHub whether a newer version exists
 
 # ---------------------------------------------------------------------------
 # LLM provider routing — cloud reference (Anthropic + OpenAI).
@@ -216,3 +217,8 @@ privacy:
 # ---------------------------------------------------------------------------
 compliance:
   require_policy_acceptance: false   # true: users accept the policy before their first question
+  # Model providers this installation may use. Empty = any. Example for
+  # "models run on our own hardware only": [ollama, lmstudio]
+  allowed_providers: []
+  # Endpoints providers may talk to: hostnames, "*.example.com" or CIDRs. Empty = any.
+  allowed_base_urls: []

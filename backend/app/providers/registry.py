@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.config import ProvidersConfig, ProviderModelConfig
+from app.providers import policy as provider_policy
 from app.providers.base import LLMProvider
 from app.providers.anthropic import AnthropicProvider
 from app.providers.openai_provider import OpenAIProvider
@@ -39,6 +40,9 @@ def capability_problem(capability: str, pmc: ProviderModelConfig) -> str | None:
         return f"No provider/model set for '{capability}'."
     if pmc.provider not in _PROVIDER_CLASSES:
         return f"Unknown provider '{pmc.provider}' for '{capability}'."
+    not_allowed = provider_policy.problem(pmc.provider, pmc.base_url)
+    if not_allowed:
+        return not_allowed
     if capability == "embed" and pmc.provider == "anthropic":
         return "Anthropic has no embeddings API; choose another provider for 'embed'."
     if pmc.provider in _KEY_REQUIRED and not pmc.api_key:
@@ -71,6 +75,7 @@ class ProviderRegistry:
                 "LLM provider not configured. Set provider and model "
                 "for each capability in config.yaml under 'providers'."
             )
+        provider_policy.check(pmc.provider, pmc.base_url)
         cache_key = f"{pmc.provider}:{pmc.model}:{pmc.base_url}"
         if cache_key not in self._instances:
             cls = _PROVIDER_CLASSES.get(pmc.provider)

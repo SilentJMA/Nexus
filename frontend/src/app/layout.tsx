@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Inter } from "next/font/google";
+import { inter } from "@/lib/font";
 import "./globals.css";
 import Sidebar from "@/components/Sidebar";
 import Header from "@/components/Header";
@@ -11,11 +11,6 @@ import UpdateBanner from "@/components/UpdateBanner";
 import PolicyGate from "@/components/PolicyGate";
 import ProviderSetupBanner from "@/components/ProviderSetupBanner";
 import { I18nProvider } from "@/lib/i18n";
-
-const inter = Inter({
-  subsets: ["latin"],
-  variable: "--font-inter",
-});
 
 const PUBLIC_PATHS = ["/setup", "/invite"];
 
