@@ -291,6 +291,10 @@ What one person asks is not shown to another:
 Transparency settings (the AI notice, the privacy-notice link and the acceptable-use policy) are
 described in [Quality and safety](10_quality-and-safety.md#transparency).
 
+Retention periods for every kind of stored data are listed in
+[Database](03_database.md#retention); `app.conversation_retention_days` (default 0, keep) sets how
+long chat history lives.
+
 ## Limits and cost
 
 ```mermaid

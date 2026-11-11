@@ -178,6 +178,12 @@ A background task prunes hourly:
 | Token usage | `cost_caps.usage_retention_days` | 90 |
 | Evaluations | `evals.retention_days` | 90 |
 | Guardrail events | `guardrails.retention_days` | 90 |
+| Conversations untouched this long, with their messages and the evaluations of their answers | `app.conversation_retention_days` | 0 (keep) |
+| Browser sessions past their idle or absolute limit; unused sign-in states | `auth.session_idle_minutes`, `auth.session_max_hours` | 30 min, 12 h |
+
+Each pass logs how many rows it removed per table (numbers only) and keeps running if one pass
+fails. Users can also clear their own history at any time: **Ask → Delete all my conversations**,
+or `DELETE /api/me/conversations` with `{"confirm": true}`.
 
 ## Backups
 

@@ -159,6 +159,7 @@ member of and the sources linked to them; administrators see everything.
 | GET / PUT | `/me` | profile and preferences |
 | GET / POST / DELETE | `/keys`, `/keys/{id}` | API keys |
 | GET | `/usage` | your requests and tokens against your limits |
+| DELETE | `/me/conversations` | delete all your conversations; body `{"confirm": true}` |
 | GET | `/me/export` | everything held about you, as one JSON download (5 per hour) |
 | GET | `/policy` | the AI notice, privacy link, acceptable-use text and version, and whether you have accepted |
 | POST | `/me/policy-acceptance` | accept the current policy version |
