@@ -900,4 +900,10 @@ export const fr: Record<string, string> = {
   "signin.with": "Se connecter avec {provider}",
   "signin.ssoIntro": "Connectez-vous avec votre compte d'entreprise.",
   "signin.ssoNote": "Vous reviendrez ici une fois connecté. Aucune clé n'est stockée dans ce navigateur.",
+
+  // ---- Delete all conversations ----
+  "convo.deleteAll": "Supprimer toutes mes conversations",
+  "convo.deleteAllTitle": "Supprimer toutes les conversations ?",
+  "convo.deleteAllBody": "Cela supprime définitivement vos {n} conversation(s) et les enregistrements de qualité de leurs réponses. Cette action est irréversible.",
+  "convo.deleteAllConfirm": "Tout supprimer",
 };

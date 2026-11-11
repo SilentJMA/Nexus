@@ -6,7 +6,9 @@ import asyncio
 import json
 import logging
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic import BaseModel
 from uuid import UUID
 
 if TYPE_CHECKING:
@@ -1113,6 +1115,27 @@ async def list_audit_log(
         )
         for r, email in rows
     ]
+
+
+# ---------------------------------------------------------------------------
+# Self-service history deletion
+# ---------------------------------------------------------------------------
+
+class _ConfirmDelete(BaseModel):
+    confirm: Literal[True]
+
+
+@router.delete("/me/conversations")
+async def delete_my_conversations(
+    body: _ConfirmDelete, request: Request, user: User = Depends(get_current_user),
+) -> dict[str, int]:
+    """Delete all of the caller's conversations. Requires ``{"confirm": true}``."""
+    db: AsyncSession = request.state.db
+    removed = await ConversationsRepository(db).delete_all_for_user(user.id)
+    # The count only: what was deleted is not written back into the log.
+    await _record_audit(db, user.id, "delete_my_history", "conversations", {"count": removed})
+    await db.commit()
+    return {"deleted": removed}
 
 
 # ---------------------------------------------------------------------------

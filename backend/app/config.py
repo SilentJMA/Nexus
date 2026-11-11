@@ -97,6 +97,9 @@ class AppConfig(BaseModel):
     default_project_id: str = ""
     query_log_retention_days: int = 90
     audit_log_retention_days: int = 365
+    # Conversations untouched for this many days are deleted. 0 = keep until
+    # the user deletes them.
+    conversation_retention_days: int = 0
     stale_sync_timeout_minutes: int = 120
     # Ask GitHub whether a newer version exists (admins see a banner). Off:
     # the app makes no outbound request for this.

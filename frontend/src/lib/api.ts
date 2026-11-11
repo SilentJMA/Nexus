@@ -796,6 +796,16 @@ export async function deleteConversation(id: string): Promise<void> {
   await request<void>(`/api/conversations/${id}`, { method: "DELETE", errorMessage: "Failed to delete conversation" });
 }
 
+/** Delete every conversation of the signed-in user. Returns how many went. */
+export async function deleteAllConversations(): Promise<number> {
+  const res = await request<{ deleted: number }>("/api/me/conversations", {
+    method: "DELETE",
+    body: { confirm: true },
+    errorMessage: "Failed to delete conversations",
+  });
+  return res.deleted;
+}
+
 export async function deleteMessages(conversationId: string, messageId: string, mode: "pair" | "from" = "pair"): Promise<void> {
   await request<void>(`/api/conversations/${conversationId}/messages/${messageId}?mode=${mode}`, {
     method: "DELETE",

@@ -934,4 +934,10 @@ export const en: Record<string, string> = {
   "signin.with": "Sign in with {provider}",
   "signin.ssoIntro": "Sign in with your organisation account.",
   "signin.ssoNote": "You will return here once you have signed in. No key is stored in this browser.",
+
+  // ---- Delete all conversations ----
+  "convo.deleteAll": "Delete all my conversations",
+  "convo.deleteAllTitle": "Delete all conversations?",
+  "convo.deleteAllBody": "This permanently deletes your {n} conversation(s) and the quality records of their answers. It cannot be undone.",
+  "convo.deleteAllConfirm": "Delete everything",
 };

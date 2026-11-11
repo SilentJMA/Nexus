@@ -900,4 +900,10 @@ export const es: Record<string, string> = {
   "signin.with": "Iniciar sesión con {provider}",
   "signin.ssoIntro": "Inicia sesión con la cuenta de tu organización.",
   "signin.ssoNote": "Volverás aquí cuando hayas iniciado sesión. No se guarda ninguna clave en este navegador.",
+
+  // ---- Delete all conversations ----
+  "convo.deleteAll": "Eliminar todas mis conversaciones",
+  "convo.deleteAllTitle": "¿Eliminar todas las conversaciones?",
+  "convo.deleteAllBody": "Esto elimina permanentemente tus {n} conversación(es) y los registros de calidad de sus respuestas. No se puede deshacer.",
+  "convo.deleteAllConfirm": "Eliminar todo",
 };

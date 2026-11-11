@@ -159,6 +159,19 @@ class ConversationsRepository:
         await self._db.flush()
         return conv
 
+    async def delete_all_for_user(self, user_id: UUID) -> int:
+        """Delete every conversation of ``user_id`` with the evaluations of its answers.
+
+        Returns the number of conversations removed. Other users are untouched.
+        """
+        from app.models.schema import QueryEvaluation
+
+        own = select(Conversation.id).where(Conversation.user_id == user_id)
+        await self._db.execute(delete(QueryEvaluation).where(QueryEvaluation.conversation_id.in_(own)))
+        result = await self._db.execute(delete(Conversation).where(Conversation.user_id == user_id))
+        await self._db.flush()
+        return int(result.rowcount or 0)
+
     async def delete_messages(
         self,
         conversation_id: UUID,

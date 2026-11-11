@@ -11,6 +11,8 @@ interface ConversationListProps {
   onNew: () => void;
   onDelete: (id: string) => void;
   onRename: (id: string, title: string) => void;
+  /** Delete every conversation; the list shows its own confirmation first. */
+  onDeleteAll?: () => Promise<void> | void;
 }
 
 function groupLabel(iso: string, t: TFunc): string {
@@ -24,7 +26,9 @@ function groupLabel(iso: string, t: TFunc): string {
   return t("convo.group.older");
 }
 
-export default function ConversationList({ conversations, activeId, onSelect, onNew, onDelete, onRename }: ConversationListProps) {
+export default function ConversationList({ conversations, activeId, onSelect, onNew, onDelete, onRename, onDeleteAll }: ConversationListProps) {
+  const [confirmingAll, setConfirmingAll] = useState(false);
+  const [deletingAll, setDeletingAll] = useState(false);
   const { t } = useI18n();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -135,6 +139,39 @@ export default function ConversationList({ conversations, activeId, onSelect, on
           </div>
         ))}
       </div>
+      {onDeleteAll && conversations.length > 0 && (
+        <div className="border-t border-border p-2">
+          <button
+            onClick={() => setConfirmingAll(true)}
+            className="w-full rounded-md px-2 py-1.5 text-start text-2xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+          >
+            {t("convo.deleteAll")}
+          </button>
+        </div>
+      )}
+      {confirmingAll && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="delete-all-title">
+          <div className="w-full max-w-sm rounded-xl border border-border bg-card p-5 shadow-xl">
+            <h2 id="delete-all-title" className="text-sm font-semibold text-card-foreground">{t("convo.deleteAllTitle")}</h2>
+            <p className="mt-2 text-2sm text-muted-foreground">{t("convo.deleteAllBody", { n: conversations.length })}</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button onClick={() => setConfirmingAll(false)} disabled={deletingAll} autoFocus className="rounded-lg border border-border px-3 py-1.5 text-2sm text-foreground hover:bg-secondary">
+                {t("common.cancel")}
+              </button>
+              <button
+                disabled={deletingAll}
+                onClick={async () => {
+                  setDeletingAll(true);
+                  try { await onDeleteAll?.(); } finally { setDeletingAll(false); setConfirmingAll(false); }
+                }}
+                className="rounded-lg bg-destructive px-3 py-1.5 text-2sm font-medium text-destructive-foreground hover:opacity-90 disabled:opacity-60"
+              >
+                {deletingAll ? t("common.saving") : t("convo.deleteAllConfirm")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

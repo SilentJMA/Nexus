@@ -13,7 +13,7 @@ import {
   queryKnowledgeBase,
   fetchConversations,
   fetchConversation,
-  deleteConversation,
+  deleteConversation, deleteAllConversations,
   renameConversation,
   deleteMessages,
   submitFeedback,
@@ -771,6 +771,11 @@ function QueryContent() {
           onNew={startNewChat}
           onDelete={removeConversation}
           onRename={renameChat}
+          onDeleteAll={async () => {
+            await deleteAllConversations();
+            setConversations([]);
+            startNewChat();
+          }}
         />
       </aside>
 

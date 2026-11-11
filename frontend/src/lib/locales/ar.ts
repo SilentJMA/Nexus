@@ -898,4 +898,10 @@ export const ar: Record<string, string> = {
   "signin.with": "تسجيل الدخول عبر {provider}",
   "signin.ssoIntro": "سجّل الدخول بحساب مؤسستك.",
   "signin.ssoNote": "ستعود إلى هنا بعد تسجيل الدخول. لا يُخزَّن أي مفتاح في هذا المتصفح.",
+
+  // ---- Delete all conversations ----
+  "convo.deleteAll": "حذف جميع محادثاتي",
+  "convo.deleteAllTitle": "حذف جميع المحادثات؟",
+  "convo.deleteAllBody": "سيؤدي هذا إلى حذف محادثاتك ({n}) وسجلات جودة إجاباتها نهائيًا. لا يمكن التراجع عن ذلك.",
+  "convo.deleteAllConfirm": "حذف الكل",
 };

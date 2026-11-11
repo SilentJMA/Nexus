@@ -900,4 +900,10 @@ export const de: Record<string, string> = {
   "signin.with": "Mit {provider} anmelden",
   "signin.ssoIntro": "Melden Sie sich mit Ihrem Unternehmenskonto an.",
   "signin.ssoNote": "Nach der Anmeldung kehren Sie hierher zurück. In diesem Browser wird kein Schlüssel gespeichert.",
+
+  // ---- Delete all conversations ----
+  "convo.deleteAll": "Alle meine Unterhaltungen löschen",
+  "convo.deleteAllTitle": "Alle Unterhaltungen löschen?",
+  "convo.deleteAllBody": "Dies löscht Ihre {n} Unterhaltung(en) und die Qualitätsdatensätze ihrer Antworten dauerhaft. Das kann nicht rückgängig gemacht werden.",
+  "convo.deleteAllConfirm": "Alles löschen",
 };

@@ -101,7 +101,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     scheduler.start()
     app.state.scheduler = scheduler
 
-    retention_task = asyncio.create_task(_retention_loop(app))
+    from app.retention import retention_loop
+    retention_task = asyncio.create_task(retention_loop(app))
 
     yield
 
@@ -114,63 +115,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await close_redis()
     from app import cache as embed_cache
     await embed_cache.close()
-
-
-async def _retention_loop(app: FastAPI) -> None:
-    """Purge audit/query log rows past the configured retention, once an hour."""
-    from sqlalchemy import text as sql_text
-
-    while True:
-        try:
-            cfg = app.state.settings.app
-            async with app.state.session_factory() as session:
-                await session.execute(
-                    sql_text(
-                        "DELETE FROM audit_log WHERE action = 'query' "
-                        "AND created_at < NOW() - make_interval(days => :d)"
-                    ),
-                    {"d": int(cfg.query_log_retention_days)},
-                )
-                await session.execute(
-                    sql_text(
-                        "DELETE FROM audit_log WHERE action <> 'query' "
-                        "AND created_at < NOW() - make_interval(days => :d)"
-                    ),
-                    {"d": int(cfg.audit_log_retention_days)},
-                )
-                # token_usage retention — driven by cost_caps.usage_retention_days.
-                cost_caps = getattr(app.state.settings, "cost_caps", None)
-                if cost_caps is not None and cost_caps.usage_retention_days > 0:
-                    await session.execute(
-                        sql_text(
-                            "DELETE FROM token_usage "
-                            "WHERE occurred_at < NOW() - make_interval(days => :d)"
-                        ),
-                        {"d": int(cost_caps.usage_retention_days)},
-                    )
-                for table, block in (
-                    ("query_evaluations", "evals"),
-                    ("guardrail_events", "guardrails"),
-                ):
-                    days = int(getattr(getattr(app.state.settings, block, None), "retention_days", 0) or 0)
-                    if days > 0:
-                        await session.execute(
-                            sql_text(
-                                f"DELETE FROM {table} "
-                                "WHERE created_at < NOW() - make_interval(days => :d)"
-                            ),
-                            {"d": days},
-                        )
-                from app.repositories.sessions import SessionsRepository
-                await SessionsRepository(session).purge_expired(
-                    idle_minutes=app.state.settings.auth.session_idle_minutes,
-                )
-                await session.commit()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logging.getLogger(__name__).exception("Retention cleanup failed")
-        await asyncio.sleep(3600)
 
 
 def create_app() -> FastAPI:
