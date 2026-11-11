@@ -181,6 +181,66 @@ async def check_rate_limit(
 
 
 # ---------------------------------------------------------------------------
+# Small per-action limits (exports, identity reveals, failed sign-ins)
+# ---------------------------------------------------------------------------
+
+# Used when Redis is unreachable, so these limits still hold on one worker.
+_local_hits: dict[str, list[float]] = {}
+_LOCAL_HITS_MAX_KEYS = 10_000
+
+
+async def hit_action_limit(
+    request: Request, key: str, *, limit: int, window_seconds: int, count: bool = True,
+) -> bool:
+    """Record one use of ``key`` and say whether it is now over ``limit``.
+
+    A sliding window. Counted in Redis when it is reachable; otherwise in this
+    process, which still stops a single client hammering a single worker.
+    ``count=False`` only checks.
+    """
+    if limit <= 0:
+        return False
+    now = time.time()
+    r = None
+    try:
+        r = await get_redis(request)
+    except Exception:
+        r = None
+    if r is not None:
+        try:
+            full = f"nexus:action:{key}"
+            pipe = r.pipeline()
+            pipe.zremrangebyscore(full, 0, now - window_seconds)
+            if count:
+                pipe.zadd(full, {f"{now}:{id(request)}": now})
+            pipe.zcard(full)
+            pipe.expire(full, window_seconds)
+            results = await pipe.execute()
+            return int(results[2 if count else 1]) > limit - (0 if count else 1)
+        except Exception:
+            logger.warning("Action limit fell back to in-process counting", exc_info=True)
+    hits = [t for t in _local_hits.get(key, ()) if t > now - window_seconds]
+    if count:
+        hits.append(now)
+    if len(_local_hits) >= _LOCAL_HITS_MAX_KEYS and key not in _local_hits:
+        _local_hits.clear()
+    _local_hits[key] = hits
+    return len(hits) > limit - (0 if count else 1)
+
+
+async def enforce_action_limit(
+    request: Request, key: str, *, limit: int, window_seconds: int, what: str,
+) -> None:
+    """Raise 429 once ``key`` has been used more than ``limit`` times in the window."""
+    if await hit_action_limit(request, key, limit=limit, window_seconds=window_seconds):
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many {what}. At most {limit} per {max(1, window_seconds // 60)} minutes.",
+            headers={"Retry-After": str(window_seconds)},
+        )
+
+
+# ---------------------------------------------------------------------------
 # Anonymous IP bucket
 # ---------------------------------------------------------------------------
 

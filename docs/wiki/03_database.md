@@ -147,6 +147,26 @@ request for the same user returns `404`.
 it brings them back until the erasure is applied again; keep that in mind when you restore, and
 keep backup retention short enough to honour your erasure deadline.
 
+## Export
+
+`GET /api/me/export` returns one JSON document with everything stored about the caller;
+administrators can produce it for any user with `GET /api/admin/users/{id}/export`.
+
+| Section | Contents |
+|---|---|
+| `profile` | id, e-mail, name, role, created, preferences |
+| `api_keys` | name, prefix, created, last used, expiry. Never the key or its hash |
+| `project_memberships` | project and role |
+| `conversations` | every conversation with its messages and citations |
+| `evaluations` | scores, flags, the user's rating and comment, and the text if it was stored |
+| `guardrail_events` | what was blocked, redacted or flagged |
+| `audit_entries` | the user's own actions |
+| `token_usage` | per-call token counts and cost |
+| `invitations_sent`, `policy_acceptances`, `sessions` | as named; sessions without their tokens |
+
+The document carries `schema_version: 1`. The download is named with a pseudonym, not the address.
+Each export writes an `export_user_data` audit entry. After erasure the export answers `404`.
+
 ## Retention
 
 A background task prunes hourly:

@@ -13,7 +13,9 @@ if TYPE_CHECKING:
     from app.sync.scheduler import SyncScheduler
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import StreamingResponse
+from datetime import datetime, timezone
+
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from pathlib import Path
@@ -1111,6 +1113,53 @@ async def list_audit_log(
         )
         for r, email in rows
     ]
+
+
+# ---------------------------------------------------------------------------
+# Data-subject export
+# ---------------------------------------------------------------------------
+
+async def _export_response(request: Request, actor: User, subject_id: UUID) -> Response:
+    from datetime import date
+
+    from app.api.ratelimit import enforce_action_limit
+    from app.repositories.export import UserExport
+    from app.repositories.users import user_pseudonym
+
+    await enforce_action_limit(
+        request, f"export:{actor.id}", limit=5, window_seconds=3600, what="exports",
+    )
+    db: AsyncSession = request.state.db
+    document = await UserExport(db).build(subject_id)
+    if document is None:
+        from app.repositories.errors import UserNotFoundError
+        raise UserNotFoundError()
+    pseudonym = user_pseudonym(subject_id)
+    await _record_audit(db, actor.id, "export_user_data", f"users/{pseudonym}", {})
+    await db.commit()
+    document["exported_at"] = datetime.now(timezone.utc).isoformat()
+    return Response(
+        content=json.dumps(document, ensure_ascii=False, indent=2),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="nexus-export-{pseudonym}-{date.today().isoformat()}.json"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get("/me/export")
+async def export_my_data(request: Request, user: User = Depends(get_current_user)) -> Response:
+    """Everything the system holds about the caller, as one JSON document."""
+    return await _export_response(request, user, user.id)
+
+
+@router.get("/admin/users/{user_id}/export")
+async def export_user_data(
+    user_id: UUID, request: Request, admin: User = Depends(require_role("admin")),
+) -> Response:
+    """The same document for any user (administrators only)."""
+    return await _export_response(request, admin, user_id)
 
 
 # ---------------------------------------------------------------------------

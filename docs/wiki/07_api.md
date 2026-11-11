@@ -159,6 +159,7 @@ member of and the sources linked to them; administrators see everything.
 | GET / PUT | `/me` | profile and preferences |
 | GET / POST / DELETE | `/keys`, `/keys/{id}` | API keys |
 | GET | `/usage` | your requests and tokens against your limits |
+| GET | `/me/export` | everything held about you, as one JSON download (5 per hour) |
 | GET | `/policy` | the AI notice, privacy link, acceptable-use text and version, and whether you have accepted |
 | POST | `/me/policy-acceptance` | accept the current policy version |
 | GET / POST | `/notifications`, `/notifications/read` | sync failures and other notices |
@@ -177,6 +178,7 @@ member of and the sources linked to them; administrators see everything.
 | GET | `/admin/quality/summary` | scores, answer rate, trend, flags, unanswered questions, guardrail counts |
 | GET | `/admin/quality/evaluations` | evaluated answers (`days`, `flag`, `feedback`, `review`, `limit`, `offset`) |
 | GET | `/admin/quality/guardrail-events` | guardrail findings |
+| GET | `/admin/users/{id}/export` | the same export for any user |
 | GET | `/admin/policy-acceptances` | who has accepted the current policy version, and the share |
 | GET | `/audit-log` | who did what; each entry carries `user` (the actor's e-mail, `null` once erased) |
 | GET / POST | `/graph/stats`, `/graph/communities/rebuild` | knowledge graph |
