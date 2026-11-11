@@ -1,4 +1,4 @@
-.PHONY: quickstart local docker prod doctor status update stop seed up down build logs db-shell schema-revision backend frontend dev lint test clean load-test backup restore
+.PHONY: test test-unit quickstart local docker prod doctor status update stop seed up down build logs db-shell schema-revision backend frontend dev lint test clean load-test backup restore
 
 # One command from a fresh clone to a running stack. Asks which mode the
 # first time, then remembers it (NEXUS_MODE in .env).
@@ -82,6 +82,20 @@ setup:
 	cd frontend && npm install
 	cd backend && pip install -r requirements.txt
 	@echo "Setup complete. Edit .env and config.yaml, then run 'make up' (or 'make dev')"
+
+# Full suite against a throwaway Postgres (needs Docker). The database tests
+# delete rows, so they only ever run against a database named *_test.
+TEST_PG_PORT ?= 55432
+TEST_COMPOSE = docker compose -f docker/test-compose.yml
+test:
+	TEST_POSTGRES_PORT=$(TEST_PG_PORT) $(TEST_COMPOSE) up -d --wait
+	cd backend && TEST_DATABASE_URL=postgresql+asyncpg://nexus_test:nexus_test@localhost:$(TEST_PG_PORT)/nexus_test \
+		python -m pytest tests -q; status=$$?; \
+		cd .. && $(TEST_COMPOSE) down -v; exit $$status
+
+# The tests that need no database.
+test-unit:
+	cd backend && python -m pytest tests -q -m "not db"
 
 clean:
 	docker compose down -v

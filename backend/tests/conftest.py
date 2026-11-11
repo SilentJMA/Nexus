@@ -12,12 +12,14 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 # Point at a disposable database: the session fixtures TRUNCATE users, projects
-# and data_sources. Override with TEST_DATABASE_URL (e.g. the dev compose
-# Postgres on 5433) -- DATABASE_URL is deliberately not read, so a dev .env can't
-# aim the suite at real data by accident.
+# and data_sources. Set TEST_DATABASE_URL (`make test` starts a throwaway
+# Postgres and sets it). DATABASE_URL is deliberately not read, so a dev .env
+# can't aim the suite at real data by accident -- and the fixtures refuse any
+# database whose name does not end in "_test" (see destructive_guard_error).
 DB_URL = os.environ.get(
     "TEST_DATABASE_URL",
     "postgresql+asyncpg://ck_user:ck_password@localhost:5432/nexus",
@@ -33,8 +35,30 @@ os.environ.setdefault("DK_CONFIG_PATH", os.path.join(
 ))
 
 
+# Fixtures that reach the database; a test using any of them is marked `db`.
+_DB_FIXTURES = {"engine", "setup_test_data", "client", "auth_headers", "db"}
+
+
+def destructive_guard_error(url: str, environ: dict[str, str] | None = None) -> str | None:
+    """Why the destructive fixtures must not run against ``url``; None when safe.
+
+    Safe means the database name ends in ``_test`` or TEST_ALLOW_DESTRUCTIVE=1.
+    """
+    environ = os.environ if environ is None else environ
+    name = make_url(url).database or ""
+    if name.endswith("_test") or environ.get("TEST_ALLOW_DESTRUCTIVE") == "1":
+        return None
+    return (
+        f"Refusing to run database tests against '{name}': they delete every user, "
+        "project and source. Set TEST_DATABASE_URL to a database whose name ends in "
+        "'_test' (`make test` does this for you), or set TEST_ALLOW_DESTRUCTIVE=1 "
+        "if this database really is disposable. Run `make test-unit` for the tests "
+        "that need no database."
+    )
+
+
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Run every async test in the single session-wide event loop.
+    """Mark database tests, and run every async test in the session-wide loop.
 
     The engine, the seeded data and the app lifespan are session-scoped, and an
     asyncpg connection is bound to the loop that opened it. Running tests in
@@ -43,6 +67,8 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """
     session_loop = pytest.mark.asyncio(loop_scope="session")
     for item in items:
+        if _DB_FIXTURES & set(getattr(item, "fixturenames", ())):
+            item.add_marker(pytest.mark.db)
         if pytest_asyncio.is_async_test(item):
             item.add_marker(session_loop, append=False)
 
@@ -60,6 +86,14 @@ async def _reset_tables(session) -> None:
 
 @pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def engine():
+    problem = destructive_guard_error(DB_URL)
+    if problem:
+        pytest.exit(problem, returncode=2)
+    # Repository tests never start the app, so bring the schema up to date here.
+    import asyncio
+
+    from app.schema_sync import apply_schema
+    await asyncio.to_thread(apply_schema, DB_URL)
     eng = create_async_engine(DB_URL, echo=False)
     yield eng
     await eng.dispose()

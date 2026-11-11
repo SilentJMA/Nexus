@@ -1,0 +1,20 @@
+# Throwaway PostgreSQL for the database-backed tests (`make test`).
+# Nothing here is persisted: the data lives in the container and goes with it.
+services:
+  postgres-test:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: nexus_test
+      POSTGRES_USER: nexus_test
+      POSTGRES_PASSWORD: nexus_test
+    ports:
+      - "${TEST_POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexus_test -d nexus_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

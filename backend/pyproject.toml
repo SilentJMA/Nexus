@@ -48,3 +48,6 @@ plugins = ["pydantic.mypy"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = [
+    "db: needs a disposable PostgreSQL database (TEST_DATABASE_URL); deletes rows",
+]

@@ -60,8 +60,8 @@ flowchart LR
 ## Tests
 
 ```bash
-cd backend
-.venv/bin/python -m pytest tests -q
+make test-unit     # the tests that need no database
+make test          # everything, against a throwaway PostgreSQL started with Docker
 ```
 
 | Kind | Files | Needs |
@@ -69,7 +69,47 @@ cd backend
 | Pure logic | `test_guardrails`, `test_evals`, `test_retry`, `test_cost_caps`, `test_rate_limit_tiers`, `test_secret_vault`, `test_schema_sync`, … | nothing |
 | Connector contracts | `test_connector_contracts` — vendor APIs faked with `httpx.MockTransport` | nothing |
 | Static | `test_static_checks` — no undefined names anywhere in `app/`; the app constructs with a session secret set | nothing |
-| Repositories and end-to-end | `test_*_repository`, `test_e2e` | a database. **They delete rows** from the one named in `tests/conftest.py` — point it at a scratch database |
+| Repositories and end-to-end | `test_*_repository`, `test_e2e`, `test_access_control` — marked `db` | a disposable database |
+
+### The database tests delete rows
+
+They truncate `users`, `projects` and `data_sources` and everything that references them. Two
+things keep that away from real data:
+
+- The suite reads **`TEST_DATABASE_URL`**, never `DATABASE_URL`, so a development `.env` cannot aim
+  it at your working database.
+- It **refuses to start** unless the database name ends in `_test`. `TEST_ALLOW_DESTRUCTIVE=1`
+  overrides the check for a database that is disposable under another name.
+
+Without Docker, create the database yourself and point the suite at it:
+
+```bash
+createdb nexus_test
+psql -d nexus_test -c 'CREATE EXTENSION vector; CREATE EXTENSION pg_trgm;'
+cd backend
+TEST_DATABASE_URL=postgresql+asyncpg://<user>:<password>@localhost:5432/nexus_test \
+  .venv/bin/python -m pytest tests -q
+```
+
+The fixtures create the schema. Select or skip the database tests with `-m db` / `-m "not db"`.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on every pull request and on `main`:
+
+```mermaid
+flowchart LR
+    PR[Pull request or push to main] --> B[Backend tests<br/>PostgreSQL 17 + pgvector service]
+    PR --> F[Frontend<br/>tsc and next build]
+    PR --> D[Docs<br/>every Mermaid block parses]
+    B --> OK{All green?}
+    F --> OK
+    D --> OK
+    OK -->|no| X[Merge blocked]
+    OK -->|yes| M[Mergeable]
+```
+
+Check the diagrams locally with `npm install --no-save mermaid jsdom && node scripts/check_mermaid.mjs`.
 
 Frontend: `cd frontend && npx tsc --noEmit`.
 

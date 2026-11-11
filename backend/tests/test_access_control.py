@@ -173,7 +173,7 @@ async def test_test_connection_refuses_internal_urls(client, auth_headers) -> No
                              json={"type": "custom", "config": {"urls": ["http://169.254.169.254/latest/meta-data/"]}})
     body = resp.json()
     assert body["ok"] is False
-    assert "link-local" in body["urls"][0]["error"]
+    assert "link-local" in body["error"]
 
 
 async def test_custom_source_local_paths_are_off_by_default() -> None:
