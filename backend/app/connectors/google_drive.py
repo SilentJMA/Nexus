@@ -125,6 +125,16 @@ class GoogleDriveConnector:
                     updated_at=modified_time,
                 )
 
+    def list_refs(self) -> AsyncIterator[str]:
+        """Every file currently under the configured folders (not in the bin)."""
+        return self._list_refs()
+
+    async def _list_refs(self) -> AsyncIterator[str]:
+        for folder_id in self._folder_ids:
+            async for file in self._walk_folder(folder_id):
+                if file.get("id"):
+                    yield f"gdrive://{file['id']}"
+
     async def transform(self, doc: RawDocument) -> list[EmbeddingRow]:
         chunks = chunk_markdown(doc.content)
         return chunks_to_rows(doc, chunks, self._source_id)

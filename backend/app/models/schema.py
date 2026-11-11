@@ -153,6 +153,12 @@ class DataSource(Base):
     approved_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
     )
+    # Deletion propagation (migration 023): when indexed content was last
+    # compared with what still exists at the source, and what that removed.
+    last_reconcile_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_reconcile_deleted: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reconcile_warning: Mapped[str | None] = mapped_column(Text, nullable=True)
+    syncs_since_reconcile: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 # ---------------------------------------------------------------------------

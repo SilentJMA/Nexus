@@ -39,6 +39,11 @@ class CustomConnector:
             allowed_domains=config.get("allowed_domains", []),
         )
 
+    @property
+    def fetches_everything(self) -> bool:
+        """URLs are crawled in full every time; local paths only yield changed files."""
+        return bool(self._urls) and not self._paths
+
     async def fetch(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:
         last_sync = None
         if watermark and watermark.get("since"):

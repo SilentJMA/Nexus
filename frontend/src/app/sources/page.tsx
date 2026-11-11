@@ -264,6 +264,12 @@ export default function SourcesPage() {
           source={governanceTarget}
           isAdmin={isAdmin}
           onClose={() => setGovernanceTarget(null)}
+          onReconciled={(patch) => {
+            const id = governanceTarget.id;
+            setSources((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+            // Removed documents change the count: read the list again.
+            if (patch.lastReconcileDeleted) void fetchSources().then(setSources).catch(() => {});
+          }}
           onSaved={(updated) => {
             setSources((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
             setGovernanceTarget(null);

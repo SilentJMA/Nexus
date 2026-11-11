@@ -130,6 +130,7 @@ class TestSources:
             "id", "name", "type", "sync_status", "last_sync_at", "last_error",
             "document_count", "project_ids", "config", "sync_schedule",
             "classification", "steward_email", "purpose", "approved_at", "awaiting_approval",
+            "last_reconcile_at", "last_reconcile_deleted", "reconcile_warning",
         }
 
 

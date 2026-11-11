@@ -123,6 +123,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         max_concurrent_manual=settings.sync.max_concurrent_manual,
     )
     scheduler.governance = settings.governance
+    scheduler.sync_config = settings.sync
     scheduler.start()
     app.state.scheduler = scheduler
 

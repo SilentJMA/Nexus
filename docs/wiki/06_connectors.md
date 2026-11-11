@@ -95,6 +95,49 @@ Schedules are *every 15 min*, *30 min*, *1 hour*, *6 hours*, *24 hours* or *manu
 sync stores its message on the source (shown in the UI) and raises a notification. Every HTTP
 call a connector makes is retried on rate limits and transient errors.
 
+## What happens when something is deleted at the source
+
+A sync fetches what *changed*. A page, issue, file or message that was deleted (or moved out of
+scope, or that the connecting account can no longer see) is not a change the source reports, so
+Nexus checks for it separately: it asks the source for everything that exists now and removes the
+indexed documents that are no longer there. This is called a **reconcile**.
+
+```mermaid
+flowchart TD
+    T["Every 24th successful sync, or an administrator clicks Check now"] --> L[Ask the source what exists now]
+    L --> E{Listing failed or cut short?}
+    E -->|yes| W[Remove nothing, record a warning]
+    E -->|no| Z{Listed nothing, but documents are indexed?}
+    Z -->|yes| W
+    Z -->|no| M[Missing = indexed documents not in the listing]
+    M --> F{More than half of the source missing?}
+    F -->|"yes, not forced"| W
+    F -->|"no, or forced by an administrator"| D[Delete their rows]
+    D --> G[Drop graph facts drawn from them and entities nothing cites any more]
+    G --> C[Invalidate cached answers for the source's projects]
+    C --> A[Audit entry source_reconciled with counts]
+```
+
+| Source | How the current contents are listed |
+|---|---|
+| Confluence | every page id in the configured spaces (ids and links only, never page bodies) |
+| Jira | every issue key matching the source's projects and JQL |
+| GitHub | the file tree of each repository's default branch; a tree GitHub cut short counts as a failed listing |
+| Google Drive | every file under the configured folders that is not in the bin |
+| Slack | Slack does not report deletions. With `sync.slack_reconcile_days: N` the last N days are read again and messages no longer returned are removed; older messages are never touched. Off by default. |
+| Web pages, uploads, Notion, Linear, local paths | not reconciled. A URL crawl already replaces its pages on every sync. |
+
+- **When:** after every `sync.reconcile_every_n_syncs` successful syncs (default 24; 0 turns the
+  automatic check off), and on demand: open the source's details and choose **Check now**, or
+  `POST /api/sources/{id}/reconcile` (administrators).
+- **Safety:** a pass that would remove more than `sync.reconcile_max_delete_fraction` of a source
+  (default half) removes nothing and leaves a warning on the source — usually the credentials
+  lost access rather than the content being gone. An administrator can confirm with **Remove
+  anyway** (`?force=true`).
+- **Never at the same time as a sync:** a reconcile takes the source's sync slot; a sync or a
+  second reconcile started meanwhile is refused with `409`.
+- The source's details show when it was last checked and how many documents that removed.
+
 ## Slack
 
 ```mermaid
@@ -245,8 +288,11 @@ the file and upload it.
    with `transport=RetryingTransport()`.
 2. Raise on API errors with a message a person can act on.
 3. Return a watermark that marks where this sync *started*.
-4. Register it in `backend/app/sync/scheduler.py`, list its secret fields in
+4. If the source can enumerate what exists, add `list_refs()`: an async iterator of every current
+   document's `source_ref`, exactly as `fetch` writes it. Raise (`ListingIncomplete`) rather than
+   yield part of a listing — whatever is absent gets deleted.
+5. Register it in `backend/app/sync/scheduler.py`, list its secret fields in
    `backend/app/secrets/vault.py`, and add its checks to `backend/app/connectors/validate.py`.
-5. Add a contract test: fake the vendor API with `httpx.MockTransport` and assert on the requests
+6. Add a contract test: fake the vendor API with `httpx.MockTransport` and assert on the requests
    your connector sends as well as the documents it yields
    (`backend/tests/test_connector_contracts.py`).

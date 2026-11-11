@@ -152,6 +152,7 @@ member of and the sources linked to them; administrators see everything.
 | PUT / DELETE | `/sources/{id}` | update, delete |
 | POST | `/sources/{id}/sync` | sync now |
 | POST ★ | `/sources/{id}/approve` | approve indexing a source (when approval is required) |
+| POST ★ | `/sources/{id}/reconcile` | remove documents that no longer exist at the source; `?force=true` lifts the removal limit; `409` while syncing |
 | POST | `/sources/test-connection` | test a config before saving (`source_id` reuses stored secrets) |
 | POST | `/sources/{id}/validate` | test a saved source |
 | GET / POST / DELETE | `/uploads`, `/uploads/{id}` | files for custom sources |

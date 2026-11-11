@@ -103,6 +103,11 @@ class SourceResponse(BaseModel):
     # True when the installation requires approval and this source has none:
     # it will not sync until an administrator approves it.
     awaiting_approval: bool = False
+    # Deletion propagation: the last comparison with the source, how many
+    # documents it removed, and why the last one was refused (if it was).
+    last_reconcile_at: str | None = None
+    last_reconcile_deleted: int | None = None
+    reconcile_warning: str | None = None
 
     model_config = {"from_attributes": True}
 

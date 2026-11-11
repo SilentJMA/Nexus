@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.connectors.github import GitHubConnector
@@ -30,7 +30,9 @@ from app.models.schema import (
     WikiEmbedding,
 )
 from app.providers.registry import ProviderRegistry
-from app.config import GraphConfig
+from app.config import GraphConfig, SyncConfig
+from app.repositories.errors import SourceNotFoundError, SyncInProgressError
+from app.sync.reconcile import ABORTED, DONE, ReconcileResult, reconcile
 from app.graph import ChunkInput, GraphExtractor, persist_extraction
 
 logger = logging.getLogger(__name__)
@@ -96,6 +98,8 @@ class SyncScheduler:
         self._graph_config = graph_config or GraphConfig()
         # settings.governance; set by the app (and again on settings reload).
         self.governance: Any = None
+        # settings.sync; set the same way. Defaults apply until it is.
+        self.sync_config: Any = None
         self._task: asyncio.Task[None] | None = None
         self._running = False
         self._active: set[UUID] = set()
@@ -295,6 +299,7 @@ class SyncScheduler:
                 else:
                     connector = connector_cls(source_id=source_id)
                 await connector.configure(decrypted_config)
+                fetches_everything = bool(getattr(connector, "fetches_everything", False))
 
                 embed_provider = self._registry.get_embed_provider()
                 embedding_cls = EMBEDDING_TABLE_MAP.get(source_type)
@@ -306,9 +311,28 @@ class SyncScheduler:
                 inserted = 0
                 updated = 0
                 skipped = 0
+                stale_count = 0
 
                 async for raw_doc in connector.fetch(source.watermark):
                     rows = await connector.transform(raw_doc)
+                    if rows:
+                        # A document that got shorter leaves chunks behind:
+                        # drop the ones this version no longer produces.
+                        base = raw_doc.source_ref
+                        leftover = await db.execute(
+                            delete(embedding_cls)
+                            .where(
+                                embedding_cls.source_id == source_id,
+                                or_(
+                                    embedding_cls.source_ref == base,
+                                    embedding_cls.source_ref == f"{base}#summary",
+                                    embedding_cls.source_ref.startswith(f"{base}#chunk-", autoescape=True),
+                                ),
+                                embedding_cls.source_ref.notin_({row.source_ref for row in rows}),
+                            )
+                            .returning(embedding_cls.id)
+                        )
+                        stale_count += len(leftover.all())
                     for row in rows:
                         content_hash = hashlib.sha256(row.content.encode()).hexdigest()
                         seen_refs.add(row.source_ref)
@@ -354,7 +378,11 @@ class SyncScheduler:
                                 ChunkInput(source_ref=row.source_ref, content=row.content)
                             )
 
-                if seen_refs:
+                # Only a connector that returns everything on every fetch may
+                # treat "not seen this time" as "gone". The others return what
+                # changed since the watermark; what they did not return is
+                # unchanged, and removing deleted documents is reconcile's job.
+                if seen_refs and fetches_everything:
                     stale = await db.execute(
                         delete(embedding_cls)
                         .where(
@@ -363,9 +391,7 @@ class SyncScheduler:
                         )
                         .returning(embedding_cls.id)
                     )
-                    stale_count = len(stale.all())
-                else:
-                    stale_count = 0
+                    stale_count += len(stale.all())
 
                 graph_entities, graph_relations = await self._run_graph_extraction(
                     db, source_id, changed_chunks, embed_provider
@@ -401,6 +427,14 @@ class SyncScheduler:
                 except Exception:
                     logger.debug("answer-cache invalidation failed for %s", source_id, exc_info=True)
 
+                # Every Nth successful sync, remove what was deleted at the
+                # source. Still inside this sync's slot, so the two never overlap.
+                try:
+                    await self._reconcile_if_due(db, source_id, source.name, connector, embedding_cls)
+                except Exception:
+                    logger.exception("Reconcile after sync failed for source %s", source_id)
+                    await db.rollback()
+
                 await connector.close()
 
             except Exception as exc:
@@ -420,6 +454,164 @@ class SyncScheduler:
                 except Exception:
                     logger.debug("active_syncs dec failed", exc_info=True)
                 sem.release()
+
+    # ------------------------------------------------------------------
+    # Deletion propagation
+    # ------------------------------------------------------------------
+
+    def _sync_settings(self) -> Any:
+        return self.sync_config if self.sync_config is not None else SyncConfig()
+
+    async def _reconcile_if_due(
+        self, db: AsyncSession, source_id: UUID, name: str, connector: Any, embedding_cls: type,
+    ) -> None:
+        every = int(getattr(self._sync_settings(), "reconcile_every_n_syncs", 0) or 0)
+        if every <= 0:
+            return
+        done = (
+            await db.execute(select(DataSource.syncs_since_reconcile).where(DataSource.id == source_id))
+        ).scalar_one_or_none() or 0
+        if done + 1 < every:
+            await db.execute(
+                update(DataSource).where(DataSource.id == source_id).values(syncs_since_reconcile=done + 1)
+            )
+            await db.commit()
+            return
+        await self._reconcile_with(db, source_id, name, connector, embedding_cls, trigger="scheduled")
+
+    async def _reconcile_with(
+        self,
+        db: AsyncSession,
+        source_id: UUID,
+        name: str,
+        connector: Any,
+        embedding_cls: type,
+        *,
+        force: bool = False,
+        trigger: str = "scheduled",
+        actor_id: UUID | None = None,
+    ) -> ReconcileResult:
+        """Reconcile, record the outcome on the source and in the audit trail, commit."""
+        result = await reconcile(
+            db, source_id=source_id, connector=connector, embedding_cls=embedding_cls,
+            sync_config=self._sync_settings(), force=force,
+        )
+        values: dict[str, Any] = {"syncs_since_reconcile": 0}
+        if result.status == DONE:
+            values.update(
+                last_reconcile_at=datetime.now(timezone.utc),
+                last_reconcile_deleted=result.deleted_documents,
+                reconcile_warning=None,
+            )
+        elif result.status == ABORTED:
+            values["reconcile_warning"] = result.reason
+            logger.warning("Reconcile of source %s removed nothing: %s", source_id, result.reason)
+        await db.execute(update(DataSource).where(DataSource.id == source_id).values(**values))
+
+        if result.status in (DONE, ABORTED):
+            from app.repositories.audit import AuditRepository
+
+            await AuditRepository(db).record(
+                actor_id, "source_reconciled", f"sources/{source_id}",
+                {"name": name, "trigger": trigger, "forced": force, **result.as_dict()},
+            )
+        await db.commit()
+
+        if result.deleted_rows:
+            logger.info(
+                "Reconciled source %s: %d document(s) no longer at the source removed (%d rows)",
+                source_id, result.deleted_documents, result.deleted_rows,
+            )
+            try:
+                from app import cache as answer_cache
+
+                pid_rows = await db.execute(
+                    select(ProjectSource.project_id).where(ProjectSource.source_id == source_id)
+                )
+                await answer_cache.bump_project_generation([str(p) for p in pid_rows.scalars().all()])
+            except Exception:
+                logger.debug("answer-cache invalidation failed for %s", source_id, exc_info=True)
+        return result
+
+    async def reconcile_source(
+        self,
+        source_id: UUID,
+        *,
+        force: bool = False,
+        trigger: str = "manual",
+        actor_id: UUID | None = None,
+    ) -> ReconcileResult:
+        """Remove what no longer exists at the source, now.
+
+        Takes the same slot a sync would: raises ``SyncInProgressError`` when a
+        sync (or another reconcile) of this source is running, and a sync
+        started meanwhile is refused the same way.
+        """
+        if source_id in self._active:
+            raise SyncInProgressError()
+        sem = self._manual_sem if trigger == "manual" else self._scheduled_sem
+        await sem.acquire()
+        if source_id in self._active:
+            sem.release()
+            raise SyncInProgressError()
+        self._active.add(source_id)
+
+        connector: Any = None
+        claimed = False
+        try:
+            async with self._session_factory() as db:
+                source = await db.get(DataSource, source_id)
+                if source is None:
+                    raise SourceNotFoundError()
+                # Read before the commit below expires the row.
+                previous = source.sync_status
+                source_type = source.type.value
+                name = source.name
+                stored_config = dict(source.config or {})
+                # Claim the source in the database too, so another worker's
+                # sync or reconcile sees it as busy.
+                claim = await db.execute(
+                    update(DataSource)
+                    .where(DataSource.id == source_id, DataSource.sync_status != SyncStatus.running)
+                    .values(sync_status=SyncStatus.running, sync_started_at=datetime.now(timezone.utc))
+                    .returning(DataSource.id)
+                )
+                await db.commit()
+                if claim.first() is None:
+                    raise SyncInProgressError()
+                claimed = True
+                try:
+                    embedding_cls = EMBEDDING_TABLE_MAP.get(source_type)
+                    from app.secrets import decrypt_config
+
+                    config = decrypt_config(stored_config, source_type)
+                    connector_cls = _resolve_connector_cls(source_type, config)
+                    if connector_cls is None or embedding_cls is None:
+                        return ReconcileResult("unsupported", "This kind of source cannot list its documents.")
+                    connector = connector_cls(source_id=source_id)
+                    await connector.configure(config)
+                    return await self._reconcile_with(
+                        db, source_id, name, connector, embedding_cls,
+                        force=force, trigger=trigger, actor_id=actor_id,
+                    )
+                finally:
+                    await db.rollback()
+                    if claimed:
+                        # Hand the source back as it was (idle, or still showing its last error).
+                        await db.execute(
+                            update(DataSource)
+                            .where(DataSource.id == source_id)
+                            .values(sync_status=previous, sync_started_at=None)
+                        )
+                        await db.commit()
+        finally:
+            if connector is not None:
+                try:
+                    await connector.close()
+                except Exception:
+                    logger.debug("connector close failed", exc_info=True)
+            self._active.discard(source_id)
+            sem.release()
 
     async def _run_graph_extraction(
         self,

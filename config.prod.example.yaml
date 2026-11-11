@@ -156,6 +156,9 @@ cost_caps:
 sync:
   max_concurrent_scheduled: 3
   max_concurrent_manual: 2
+  reconcile_every_n_syncs: 24       # every Nth sync, remove what was deleted at the source (0 = never)
+  reconcile_max_delete_fraction: 0.5  # refuse to remove more than this share of a source in one pass
+  slack_reconcile_days: 0           # > 0: re-read the last N days of Slack and drop deleted messages
 
 # ---------------------------------------------------------------------------
 # Graph-augmented retrieval (optional; enabling adds LLM cost per sync)

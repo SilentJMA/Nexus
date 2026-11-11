@@ -76,6 +76,20 @@ export interface Source {
   purpose?: string | null;
   /** Will not sync until an administrator approves it. */
   awaitingApproval?: boolean;
+  /** When indexed content was last compared with what still exists at the source (ISO), if ever. */
+  lastReconcileAt?: string | null;
+  /** How many documents that comparison removed. */
+  lastReconcileDeleted?: number | null;
+  /** Why the last comparison removed nothing, when it was refused. */
+  reconcileWarning?: string | null;
+}
+
+export interface ReconcileResult {
+  status: "done" | "aborted" | "unsupported";
+  reason: string;
+  listed: number;
+  documents: number;
+  deletedDocuments: number;
 }
 
 export interface DashboardStats {
@@ -223,6 +237,9 @@ function mapSource(s: any): Source {
     stewardEmail: s.steward_email ?? null,
     purpose: s.purpose ?? null,
     awaitingApproval: Boolean(s.awaiting_approval),
+    lastReconcileAt: s.last_reconcile_at ?? null,
+    lastReconcileDeleted: s.last_reconcile_deleted ?? null,
+    reconcileWarning: s.reconcile_warning ?? null,
   };
 }
 
@@ -279,6 +296,17 @@ export async function updateSource(id: string, body: { name?: string; sync_sched
 export async function approveSource(id: string): Promise<Source> {
   const s = await request<any>(`/api/sources/${id}/approve`, { method: "POST", errorMessage: "Failed to approve source" });
   return mapSource(s);
+}
+
+/** Remove indexed documents that no longer exist at the source (administrators). */
+export async function reconcileSource(id: string, force = false): Promise<ReconcileResult> {
+  const r = await request<any>(`/api/sources/${id}/reconcile${force ? "?force=true" : ""}`, {
+    method: "POST", errorMessage: "Failed to check the source for deleted content",
+  });
+  return {
+    status: r.status, reason: r.reason || "", listed: r.listed || 0, documents: r.documents || 0,
+    deletedDocuments: r.deleted_documents || 0,
+  };
 }
 
 export async function syncSource(id: string): Promise<void> {

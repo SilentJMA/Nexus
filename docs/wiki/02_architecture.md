@@ -118,12 +118,20 @@ sequenceDiagram
     end
     S->>D: save new watermark, mark "idle" or "error"
     S->>D: bump project cache generation
+    opt every 24th successful sync
+        S->>C: list_refs() — everything that exists now
+        S->>D: delete documents no longer listed (refused if the listing failed or too much is missing)
+        S->>D: audit "source_reconciled", bump project cache generation
+    end
 ```
 
 - The **watermark** is a small JSON value each connector defines (a timestamp, a cursor) so the
   next sync only fetches what changed.
 - **Concurrency is bounded**: at most three scheduled and two manual syncs at once, so a wave of
   scheduled syncs cannot starve a user's "Sync now".
+- **Deletions are a separate pass.** A sync only removes chunks of documents it re-fetched (a page
+  that got shorter). Documents deleted at the source are found by a reconcile, which compares the
+  index with a full listing — see [Connectors](06_connectors.md#what-happens-when-something-is-deleted-at-the-source).
 - A sync stuck in "running" past `app.stale_sync_timeout_minutes` is reset by a watchdog.
 
 ## Request lifecycle and limits

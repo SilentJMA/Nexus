@@ -79,6 +79,11 @@ class WikiConnector:
             transport=GuardedTransport(RetryingTransport()),
         )
 
+    @property
+    def fetches_everything(self) -> bool:
+        """A URL crawl returns every page each time; the others only what changed."""
+        return self._platform not in ("confluence", "notion")
+
     async def fetch(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:
         if not self._client:
             raise RuntimeError("Connector not configured")
@@ -143,6 +148,33 @@ class WikiConnector:
                 next_link = (data.get("_links") or {}).get("next")
                 url = f"{self._base_url}{next_link}" if next_link else None
                 params = None  # the next link carries its own query string
+
+    def list_refs(self) -> AsyncIterator[str] | None:
+        """Every Confluence page currently in the configured spaces."""
+        if self._platform != "confluence":
+            return None
+        return self._list_confluence_refs()
+
+    async def _list_confluence_refs(self) -> AsyncIterator[str]:
+        if not self._client:
+            raise RuntimeError("Connector not configured")
+        headers = {
+            "Authorization": atlassian_auth_header(self._email, self._api_token),
+            "Accept": "application/json",
+        }
+        for space_key in self._space_keys:
+            url: str | None = f"{self._base_url}/rest/api/content/search"
+            # No ``expand``: ids and links only, never page bodies.
+            params: dict[str, Any] | None = {"cql": _confluence_cql(space_key, None), "limit": 200}
+            while url:
+                resp = await self._client.get(url, headers=headers, params=params)
+                _raise_for_confluence(resp, space_key)
+                data = resp.json()
+                for page in data.get("results", []):
+                    yield _confluence_ref(page, self._base_url)
+                next_link = (data.get("_links") or {}).get("next")
+                url = f"{self._base_url}{next_link}" if next_link else None
+                params = None
 
     # ------------------------------------------------------------------
     # Notion
@@ -318,6 +350,11 @@ def _confluence_cql(space_key: str, since: datetime | None) -> str:
     return cql + " ORDER BY lastmodified ASC"
 
 
+def _confluence_ref(page: dict[str, Any], base_url: str) -> str:
+    webui = (page.get("_links") or {}).get("webui", "")
+    return f"{base_url}{webui}" if webui else f"{base_url}/pages/{page.get('id', '')}"
+
+
 def _confluence_page_to_document(
     page: dict[str, Any], base_url: str, space_key: str,
 ) -> RawDocument | None:
@@ -332,9 +369,8 @@ def _confluence_page_to_document(
             updated_at = datetime.fromisoformat(when.replace("Z", "+00:00"))
         except ValueError:
             updated_at = None
-    webui = (page.get("_links") or {}).get("webui", "")
     return RawDocument(
-        source_ref=f"{base_url}{webui}" if webui else f"{base_url}/pages/{page.get('id', '')}",
+        source_ref=_confluence_ref(page, base_url),
         content=f"# {title}\n\n{body}" if title else body,
         metadata={
             "platform": "confluence",

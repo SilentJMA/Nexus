@@ -205,6 +205,9 @@ cost_caps:
 sync:
   max_concurrent_scheduled: 3       # cadence-driven polls
   max_concurrent_manual: 2          # user-triggered "Sync now" clicks
+  reconcile_every_n_syncs: 24       # every Nth sync, remove what was deleted at the source (0 = never)
+  reconcile_max_delete_fraction: 0.5  # refuse to remove more than this share of a source in one pass
+  slack_reconcile_days: 0           # > 0: re-read the last N days of Slack and drop deleted messages
 
 # ---------------------------------------------------------------------------
 # Ingestion policy (app/ingest_policy.py)

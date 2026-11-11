@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { approveSource, updateSource, type Source } from "@/lib/api";
+import { approveSource, reconcileSource, updateSource, type ReconcileResult, type Source } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 
 export const CLASSIFICATIONS = ["public", "internal", "confidential", "restricted"] as const;
@@ -51,14 +51,78 @@ export function GovernanceFields({
   );
 }
 
+/** When the index was last compared with the source, and (for administrators) a way to do it now. */
+function DeletedAtSource({ source, isAdmin, onChanged }: { source: Source; isAdmin: boolean; onChanged: (patch: Partial<Source>) => void }) {
+  const { t, locale } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<ReconcileResult | null>(null);
+  const [error, setError] = useState("");
+  const [warning, setWarning] = useState(source.reconcileWarning || "");
+  const [last, setLast] = useState<{ at: string | null; removed: number | null }>({
+    at: source.lastReconcileAt ?? null, removed: source.lastReconcileDeleted ?? null,
+  });
+
+  const check = async (force: boolean) => {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await reconcileSource(source.id, force);
+      setResult(r);
+      if (r.status === "done") {
+        const at = new Date().toISOString();
+        setLast({ at, removed: r.deletedDocuments });
+        setWarning("");
+        onChanged({ lastReconcileAt: at, lastReconcileDeleted: r.deletedDocuments, reconcileWarning: null });
+      } else if (r.status === "aborted") {
+        setWarning(r.reason);
+        onChanged({ reconcileWarning: r.reason });
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="mt-5 border-t border-border pt-4" aria-labelledby="gov-deleted">
+      <h3 id="gov-deleted" className="text-2sm font-medium text-card-foreground">{t("gov.deleted.title")}</h3>
+      <p className="mt-1 text-2xs text-muted-foreground">{t("gov.deleted.help")}</p>
+      <p className="mt-2 text-2sm text-foreground">
+        {last.at
+          ? t("gov.deleted.last", { when: new Date(last.at).toLocaleString(locale), count: last.removed ?? 0 })
+          : t("gov.deleted.never")}
+      </p>
+      {warning && <p role="status" className="mt-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-2sm text-warning">{warning}</p>}
+      {result?.status === "unsupported" && <p role="status" className="mt-2 text-2sm text-muted-foreground">{result.reason}</p>}
+      {result?.status === "done" && <p role="status" className="mt-2 text-2sm text-success">{t("gov.deleted.done", { count: result.deletedDocuments })}</p>}
+      {error && <p role="alert" className="mt-2 text-2sm text-destructive">{error}</p>}
+      {isAdmin && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button onClick={() => check(false)} disabled={busy} className="rounded-lg border border-border px-3 py-1.5 text-2sm font-medium text-foreground hover:bg-secondary disabled:opacity-60">
+            {busy ? t("gov.deleted.checking") : t("gov.deleted.check")}
+          </button>
+          {warning && result?.status === "aborted" && (
+            <button onClick={() => check(true)} disabled={busy} className="rounded-lg border border-destructive/40 px-3 py-1.5 text-2sm font-medium text-destructive hover:bg-destructive/10 disabled:opacity-60">
+              {t("gov.deleted.force")}
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** Edit who answers for a source and how sensitive it is; administrators approve here. */
 export default function SourceGovernanceDialog({
-  source, isAdmin, onClose, onSaved,
+  source, isAdmin, onClose, onSaved, onReconciled,
 }: {
   source: Source;
   isAdmin: boolean;
   onClose: () => void;
   onSaved: (updated: Source) => void;
+  /** The deletion check ran: fields to merge into the listed source. */
+  onReconciled?: (patch: Partial<Source>) => void;
 }) {
   const { t } = useI18n();
   const [form, setForm] = useState({
@@ -95,6 +159,7 @@ export default function SourceGovernanceDialog({
           <p className="mt-3 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-2sm text-warning">{t("gov.awaitingNote")}</p>
         )}
         <div className="mt-4"><GovernanceFields value={form} onChange={setForm} /></div>
+        <DeletedAtSource source={source} isAdmin={isAdmin} onChanged={onReconciled ?? (() => {})} />
         {error && <p role="alert" className="mt-3 text-2sm text-destructive">{error}</p>}
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <button onClick={onClose} disabled={busy} className="rounded-lg border border-border px-3 py-1.5 text-2sm text-foreground hover:bg-secondary">{t("common.cancel")}</button>

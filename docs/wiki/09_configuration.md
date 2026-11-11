@@ -173,7 +173,7 @@ flowchart LR
 | `cost_caps` | instance-wide spending | `daily_usd_ceiling`, `warn_at_fraction` |
 | `guardrails` | request and answer safety | see [10. Quality and safety](10_quality-and-safety.md) |
 | `evals` | answer evaluation | see [10. Quality and safety](10_quality-and-safety.md) |
-| `sync` | concurrent syncs | `max_concurrent_scheduled`, `max_concurrent_manual` |
+| `sync` | concurrent syncs; removing content deleted at the source | `max_concurrent_scheduled`, `max_concurrent_manual`, `reconcile_every_n_syncs` (24), `reconcile_max_delete_fraction` (0.5), `slack_reconcile_days` (0 = off) |
 | `ingestion` | files, recordings, and where sources may fetch from | `enable_ocr`, `transcription.*`, `allowed_internal_hosts`, `local_path_roots` |
 | `graph` | knowledge graph | `enabled`, `max_chunks_per_sync` |
 | `auth` | sign-in | `oidc_*`, `default_role`, `allow_api_keys`, `invite_expiry_days`, `invite_allowed_domains` |
@@ -260,6 +260,7 @@ are written.
 | `policy_accepted` | acceptable-use policy accepted (version) |
 | `privacy_reveal` | an administrator looked up a pseudonym (with the reason) |
 | `create_source`, `update_source`, `delete_source`, `sync_source`, `source_approved` | source changes (field names, never credentials) |
+| `source_reconciled` | content deleted at the source was removed, or the pass was refused (counts and the reason) |
 | `create_project`, `delete_project` | project changes |
 | `update_settings` | settings changed: section and key names only, never values |
 | `guardrail_block` | a question was refused (the rule only; the text is not in the audit trail) |

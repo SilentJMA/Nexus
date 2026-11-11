@@ -137,6 +137,9 @@ def _source_response(details: SourceWithDetails, governance: Any = None) -> Sour
         purpose=s.purpose,
         approved_at=s.approved_at.isoformat() if s.approved_at else None,
         awaiting_approval=awaiting_approval(s, governance),
+        last_reconcile_at=s.last_reconcile_at.isoformat() if s.last_reconcile_at else None,
+        last_reconcile_deleted=s.last_reconcile_deleted,
+        reconcile_warning=s.reconcile_warning,
     )
 
 
@@ -908,6 +911,33 @@ async def sync_source(
     return {"status": "started"}
 
 
+@router.post("/sources/{source_id}/reconcile")
+async def reconcile_source(
+    source_id: UUID,
+    request: Request,
+    force: bool = False,
+    admin: User = Depends(require_role("admin")),
+) -> dict[str, Any]:
+    """Remove indexed documents that no longer exist at the source.
+
+    ``force=true`` lifts the limit on how much of a source one pass may remove.
+    Answers ``409`` while the source is syncing.
+    """
+    db: AsyncSession = request.state.db
+    source = await SourcesRepository(db).get(source_id)
+    if source is None:
+        raise SourceNotFoundError()
+    if source.sync_status == SyncStatus.running:
+        raise SyncInProgressError()
+    # The scheduler works in its own transaction and records the audit entry;
+    # end this one first so it holds nothing while the source is listed.
+    admin_id = admin.id
+    await db.rollback()
+    scheduler: "SyncScheduler" = request.app.state.scheduler
+    result = await scheduler.reconcile_source(source_id, force=force, trigger="manual", actor_id=admin_id)
+    return result.as_dict()
+
+
 @router.post("/sources/{source_id}/approve")
 async def approve_source(
     source_id: UUID,
@@ -1514,6 +1544,7 @@ async def update_settings(
     request.app.state.settings = new_settings
     ingest_policy.configure(new_settings.ingestion)
     request.app.state.scheduler.governance = new_settings.governance
+    request.app.state.scheduler.sync_config = new_settings.sync
     from app import audit_sink
     audit_sink.configure(new_settings)
 

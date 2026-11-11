@@ -104,6 +104,39 @@ class SlackConnector:
             async for doc in self._fetch_channel(channel_id, oldest, seen_events):
                 yield doc
 
+    async def list_refs_since(self, oldest: float) -> set[str]:
+        """Top-level messages and threads still present since ``oldest`` (epoch seconds).
+
+        Slack cannot list what was deleted, so the recent window is read again
+        and whatever is missing from it is taken to be gone. Raises on any API
+        error: a partial window must not delete anything.
+        """
+        if not self._client:
+            raise RuntimeError("Connector not configured")
+        refs: set[str] = set()
+        for channel_id in self._channels:
+            cursor: str | None = None
+            while True:
+                params: dict[str, Any] = {
+                    "channel": channel_id, "oldest": f"{oldest:.6f}", "limit": 200, "inclusive": True,
+                }
+                if cursor:
+                    params["cursor"] = cursor
+                resp = await self._client.get("/conversations.history", params=params)
+                data = resp.json()
+                if not data.get("ok"):
+                    error = data.get("error", "unknown_error")
+                    raise RuntimeError(f"Slack channel {channel_id}: {SLACK_ERROR_HINTS.get(error, error)}")
+                for msg in data.get("messages", []):
+                    ts = msg.get("ts", "")
+                    if not ts or (msg.get("thread_ts") and msg["thread_ts"] != ts):
+                        continue
+                    refs.add(f"slack://{channel_id}/{ts}")
+                cursor = (data.get("response_metadata") or {}).get("next_cursor")
+                if not cursor:
+                    break
+        return refs
+
     async def _fetch_channel(
         self, channel_id: str, oldest: str, seen: set[str]
     ) -> AsyncIterator[RawDocument]:

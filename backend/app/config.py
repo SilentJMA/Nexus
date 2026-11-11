@@ -253,6 +253,15 @@ class SyncConfig(BaseModel):
 
     max_concurrent_scheduled: int = 3
     max_concurrent_manual: int = 2
+    # Deletion propagation: every Nth successful sync, compare what is indexed
+    # with what still exists at the source and remove the rest. 0 = never
+    # automatically (an administrator can still run it by hand).
+    reconcile_every_n_syncs: int = 24
+    # Refuse to remove more than this share of a source in one pass.
+    reconcile_max_delete_fraction: float = 0.5
+    # Slack cannot list deletions: when > 0, the last N days are read again
+    # and messages no longer returned are removed. 0 = off.
+    slack_reconcile_days: int = 0
 
 
 class CostCapsConfig(BaseModel):

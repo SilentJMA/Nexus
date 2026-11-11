@@ -44,6 +44,7 @@ logger = logging.getLogger(__name__)
 
 _FIELDS = "summary,description,status,assignee,reporter,labels,priority,issuetype,created,updated,comment"
 _PAGE_SIZE = 50
+_LIST_PAGE_SIZE = 100
 
 
 class JiraConnector:
@@ -99,6 +100,17 @@ class JiraConnector:
                 self._latest_updated = updated
             yield doc
 
+    def list_refs(self) -> AsyncIterator[str]:
+        """Every issue currently matched by the source's projects and JQL."""
+        return self._list_refs()
+
+    async def _list_refs(self) -> AsyncIterator[str]:
+        jql = _build_jql(self._projects, self._extra_jql, None)
+        async for issue in self._iter_issues(jql, fields="key", page_size=_LIST_PAGE_SIZE):
+            key = issue.get("key") or ""
+            if key:
+                yield f"jira://{key}"
+
     async def transform(self, doc: RawDocument) -> list[EmbeddingRow]:
         chunks = chunk_text(doc.content)
         return chunks_to_rows(doc, chunks, self._source_id)
@@ -111,14 +123,16 @@ class JiraConnector:
             await self._client.aclose()
             self._client = None
 
-    async def _iter_issues(self, jql: str) -> AsyncIterator[dict[str, Any]]:
+    async def _iter_issues(
+        self, jql: str, *, fields: str = _FIELDS, page_size: int = _PAGE_SIZE,
+    ) -> AsyncIterator[dict[str, Any]]:
         """Page through every issue matching ``jql``, Cloud API first."""
         use_cloud_api = True
         token: str | None = None
         start_at = 0
         while True:
             if use_cloud_api:
-                params: dict[str, Any] = {"jql": jql, "maxResults": _PAGE_SIZE, "fields": _FIELDS}
+                params: dict[str, Any] = {"jql": jql, "maxResults": page_size, "fields": fields}
                 if token:
                     params["nextPageToken"] = token
                 resp = await self._get("/rest/api/3/search/jql", params)
@@ -128,7 +142,7 @@ class JiraConnector:
                     continue
             else:
                 resp = await self._get("/rest/api/2/search", {
-                    "jql": jql, "startAt": start_at, "maxResults": _PAGE_SIZE, "fields": _FIELDS,
+                    "jql": jql, "startAt": start_at, "maxResults": page_size, "fields": fields,
                 })
             _raise_for_jira(resp)
             data = resp.json()

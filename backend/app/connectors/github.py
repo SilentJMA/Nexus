@@ -11,7 +11,7 @@ import httpx
 
 from app.net import RetryingTransport
 
-from app.connectors.base import EmbeddingRow, RawDocument
+from app.connectors.base import ListingIncomplete, EmbeddingRow, RawDocument
 from app.connectors.chunking import chunk_code, chunk_markdown, chunks_to_rows, is_code_language
 
 logger = logging.getLogger(__name__)
@@ -73,6 +73,27 @@ class GitHubConnector:
         for repo in self._repos:
             async for doc in self._fetch_repo(repo, since):
                 yield doc
+
+    def list_refs(self) -> AsyncIterator[str]:
+        """Every indexable file on the default branch of each repository."""
+        return self._list_refs()
+
+    async def _list_refs(self) -> AsyncIterator[str]:
+        if not self._client:
+            raise RuntimeError("Connector not configured")
+        for repo in self._repos:
+            response = await self._client.get(f"/repos/{repo}/git/trees/HEAD", params={"recursive": "1"})
+            if response.status_code != 200:
+                raise ListingIncomplete(f"GitHub answered {response.status_code} for the tree of {repo}")
+            body = response.json()
+            if body.get("truncated"):
+                # GitHub cuts very large trees short; a partial listing would
+                # make every file beyond the cut look deleted.
+                raise ListingIncomplete(f"GitHub truncated the tree of {repo}")
+            for item in body.get("tree", []):
+                path = item.get("path", "")
+                if item.get("type") == "blob" and self._should_include(path):
+                    yield f"github://{repo}/{path}"
 
     async def _fetch_repo(
         self, repo: str, since: str | None

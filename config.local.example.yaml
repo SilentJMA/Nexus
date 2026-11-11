@@ -208,6 +208,16 @@ audit:
   queue_size: 10000                # events held while the sink is slow; oldest dropped beyond this
 
 # ---------------------------------------------------------------------------
+# Sync. Content deleted at the source is removed here too.
+# ---------------------------------------------------------------------------
+sync:
+  max_concurrent_scheduled: 3
+  max_concurrent_manual: 2
+  reconcile_every_n_syncs: 24       # every Nth sync, remove what was deleted at the source (0 = never)
+  reconcile_max_delete_fraction: 0.5  # refuse to remove more than this share of a source in one pass
+  slack_reconcile_days: 0           # > 0: re-read the last N days of Slack and drop deleted messages
+
+# ---------------------------------------------------------------------------
 # Backups and erasure. Every erasure is recorded (a random id and a time, no
 # personal data) so it can be applied again to a restored backup.
 # ---------------------------------------------------------------------------
