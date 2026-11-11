@@ -61,6 +61,9 @@ auth:
   bootstrap_admin_email: ""         # this address becomes an admin at first sign-in
   session_idle_minutes: 30          # signed out after this long without activity
   session_max_hours: 12             # signed out this long after signing in, regardless
+  api_key_max_age_days: 0           # new API keys expire after this many days; 0 = never
+  failed_auth_limit: 20             # failed sign-ins per address (and per key prefix) ...
+  failed_auth_window_minutes: 10    # ... within this window, before further attempts get 429
 
 # ---------------------------------------------------------------------------
 # Database — right-sized for a single-user local instance.

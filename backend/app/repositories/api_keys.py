@@ -11,6 +11,8 @@ from __future__ import annotations
 from uuid import UUID
 
 from sqlalchemy import select
+from datetime import datetime
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.schema import ApiKey
@@ -37,14 +39,16 @@ class ApiKeysRepository:
         key_hash: str,
         key_prefix: str,
         project_id: UUID | None = None,
+        expires_at: datetime | None = None,
     ) -> ApiKey:
-        """Create and flush a new API key."""
+        """Create and flush a new API key. ``expires_at`` None = no expiry."""
         api_key = ApiKey(
             user_id=user_id,
             name=name,
             key_hash=key_hash,
             key_prefix=key_prefix,
             project_id=project_id,
+            expires_at=expires_at,
         )
         self._db.add(api_key)
         await self._db.flush()
@@ -61,3 +65,15 @@ class ApiKeysRepository:
         await self._db.delete(api_key)
         await self._db.flush()
         return api_key
+
+
+def key_lifetime_days(requested: int | None, max_age_days: int) -> int | None:
+    """How long a new key lives: the shorter of the request and the policy.
+
+    ``None`` means it does not expire, which is only possible when the
+    installation sets no maximum and the creator asks for none.
+    """
+    requested = requested if requested and requested > 0 else None
+    if max_age_days > 0:
+        return min(requested, max_age_days) if requested else max_age_days
+    return requested

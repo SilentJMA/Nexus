@@ -186,6 +186,7 @@ class ApiKeyResponse(BaseModel):
     key_prefix: str
     created_at: str
     last_used_at: str | None
+    expires_at: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -193,6 +194,8 @@ class ApiKeyResponse(BaseModel):
 class ApiKeyCreateRequest(BaseModel):
     name: str
     project_id: str | None = None
+    # A shorter life than the installation's maximum; never longer.
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
 
 
 class ApiKeyCreateResponse(BaseModel):
@@ -201,6 +204,7 @@ class ApiKeyCreateResponse(BaseModel):
     key: str
     key_prefix: str
     created_at: str
+    expires_at: str | None = None
 
 
 # ---------------------------------------------------------------------------

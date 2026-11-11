@@ -949,4 +949,10 @@ export const en: Record<string, string> = {
   "priv.reasonPlaceholder": "For example: incident number and why the identity is needed",
   "priv.revealConfirm": "Reveal identity",
   "priv.revealFailed": "Could not look up this identity",
+
+  // ---- API key expiry ----
+  "prof.col.expires": "Expires",
+  "prof.noExpiry": "Does not expire",
+  "prof.expired": "Expired",
+  "prof.expiresSoon": "Expires soon: {n} day(s) left",
 };

@@ -235,6 +235,8 @@ auth:
 | `auth.bootstrap_admin_email` | empty | first sign-in of this address is an admin, so a fresh install has one |
 | `auth.session_idle_minutes` | 30 | sign-out after inactivity |
 | `auth.session_max_hours` | 12 | sign-out after this long regardless |
+| `auth.api_key_max_age_days` | 0 | new API keys expire after this many days; 0 = never |
+| `auth.failed_auth_limit` / `failed_auth_window_minutes` | 20 / 10 | failed sign-ins per address and per key prefix before `429` |
 
 Multi-factor authentication, password rules and leaver handling stay with the identity provider.
 API keys keep working for scripts and the MCP server.

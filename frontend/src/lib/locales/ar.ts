@@ -913,4 +913,10 @@ export const ar: Record<string, string> = {
   "priv.reasonPlaceholder": "مثال: رقم الحادثة وسبب الحاجة إلى الهوية",
   "priv.revealConfirm": "كشف الهوية",
   "priv.revealFailed": "تعذّر البحث عن هذه الهوية",
+
+  // ---- API key expiry ----
+  "prof.col.expires": "تنتهي الصلاحية",
+  "prof.noExpiry": "لا تنتهي صلاحيته",
+  "prof.expired": "منتهي الصلاحية",
+  "prof.expiresSoon": "تنتهي قريبًا: بقي {n} يوم",
 };

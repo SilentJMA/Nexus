@@ -395,6 +395,8 @@ export interface ApiKeyInfo {
   key_prefix: string;
   created_at: string;
   last_used_at: string | null;
+  /** null: the key does not expire. */
+  expires_at?: string | null;
 }
 
 export interface ApiKeyCreateResult {

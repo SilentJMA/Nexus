@@ -487,14 +487,15 @@ function ProfileContent() {
                     <th className="px-6 py-3 text-start text-2xs font-medium uppercase tracking-wider text-muted-foreground">{t("common.name")}</th>
                     <th className="px-6 py-3 text-start text-2xs font-medium uppercase tracking-wider text-muted-foreground">{t("prof.col.key")}</th>
                     <th className="px-6 py-3 text-start text-2xs font-medium uppercase tracking-wider text-muted-foreground">{t("prof.col.lastUsed")}</th>
+                    <th className="px-6 py-3 text-start text-2xs font-medium uppercase tracking-wider text-muted-foreground">{t("prof.col.expires")}</th>
                     <th className="px-6 py-3 text-end text-2xs font-medium uppercase tracking-wider text-muted-foreground">{t("common.actions")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {keysLoading ? (
-                    <tr><td colSpan={4} className="px-6 py-8 text-center text-2sm text-muted-foreground">{t("common.loading")}</td></tr>
+                    <tr><td colSpan={5} className="px-6 py-8 text-center text-2sm text-muted-foreground">{t("common.loading")}</td></tr>
                   ) : apiKeys.length === 0 ? (
-                    <tr><td colSpan={4} className="px-6 py-8 text-center text-2sm text-muted-foreground">{t("prof.noKeys")}</td></tr>
+                    <tr><td colSpan={5} className="px-6 py-8 text-center text-2sm text-muted-foreground">{t("prof.noKeys")}</td></tr>
                   ) : apiKeys.map((key) => (
                     <tr key={key.id}>
                       <td className="px-6 py-3.5">
@@ -506,6 +507,16 @@ function ProfileContent() {
                       </td>
                       <td className="px-6 py-3.5 text-2sm text-muted-foreground">
                         {key.last_used_at ? formatTimeAgo(key.last_used_at, t) : t("adm.never")}
+                      </td>
+                      <td className="px-6 py-3.5 text-2sm text-muted-foreground">
+                        {(() => {
+                          if (!key.expires_at) return t("prof.noExpiry");
+                          const days = Math.ceil((new Date(key.expires_at).getTime() - Date.now()) / 86_400_000);
+                          const date = new Date(key.expires_at).toLocaleDateString();
+                          if (days <= 0) return <span className="font-medium text-destructive">{t("prof.expired")}</span>;
+                          if (days < 14) return <span className="font-medium text-warning">{t("prof.expiresSoon", { n: days })}</span>;
+                          return date;
+                        })()}
                       </td>
                       <td className="px-6 py-3.5 text-end">
                         <button onClick={() => handleRevokeKey(key.id)} className="text-2sm font-medium text-destructive hover:underline">{t("adm.revoke")}</button>

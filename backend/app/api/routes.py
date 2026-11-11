@@ -1271,6 +1271,7 @@ async def list_api_keys(
             key_prefix=k.key_prefix,
             created_at=k.created_at.isoformat(),
             last_used_at=k.last_used_at.isoformat() if k.last_used_at else None,
+            expires_at=k.expires_at.isoformat() if k.expires_at else None,
         )
         for k in keys
     ]
@@ -1290,6 +1291,10 @@ async def create_api_key(
         raise HTTPException(status_code=403, detail="API key authentication is disabled by an administrator")
     if auth_cfg.require_project_scope and not getattr(body, "project_id", None):
         raise HTTPException(status_code=400, detail="API keys must be scoped to a project")
+    from datetime import timedelta
+
+    from app.repositories.api_keys import key_lifetime_days
+    lifetime = key_lifetime_days(body.expires_in_days, auth_cfg.api_key_max_age_days)
     raw_key = f"dk_{secrets.token_urlsafe(32)}"
     key_hash = _hash_key(raw_key)
     prefix = raw_key[:8] + "..."
@@ -1300,6 +1305,9 @@ async def create_api_key(
         key_hash=key_hash,
         key_prefix=prefix,
         project_id=UUID(body.project_id) if body.project_id else None,
+        expires_at=(
+            datetime.now(timezone.utc) + timedelta(days=lifetime) if lifetime else None
+        ),
     )
     await _record_audit(db, user.id, "create_key", f"api_keys/{api_key.id}", {"name": body.name})
     await db.commit()
@@ -1311,6 +1319,7 @@ async def create_api_key(
         key=raw_key,
         key_prefix=prefix,
         created_at=api_key.created_at.isoformat(),
+        expires_at=api_key.expires_at.isoformat() if api_key.expires_at else None,
     )
 
 

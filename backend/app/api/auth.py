@@ -5,12 +5,13 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from fastapi import Depends, HTTPException, Request, Security, status
 from fastapi.security import APIKeyHeader, HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import load_settings
@@ -56,6 +57,8 @@ async def get_current_user(
             detail="Missing authentication credentials",
         )
 
+    await _refuse_if_locked_out(request, token)
+
     # API key authentication
     key_hash = _hash_key(token)
     result = await db.execute(
@@ -63,11 +66,20 @@ async def get_current_user(
     )
     api_key_row = result.scalar_one_or_none()
     if api_key_row is not None:
+        now = datetime.now(timezone.utc)
+        if api_key_row.expires_at is not None and now >= api_key_row.expires_at:
+            await _note_expired_use(request, db, api_key_row)
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API key expired")
         user_result = await db.execute(
             select(User).where(User.id == api_key_row.user_id)
         )
         user = user_result.scalar_one_or_none()
         if user is not None:
+            # "Last used" moves at most once a minute, so reads stay cheap.
+            last = api_key_row.last_used_at
+            if last is None or now - last >= _LAST_USED_INTERVAL:
+                await db.execute(update(ApiKey).where(ApiKey.id == api_key_row.id).values(last_used_at=now))
+                await db.commit()
             return user
 
     # OIDC JWT validation
@@ -75,10 +87,64 @@ async def get_current_user(
     if user is not None:
         return user
 
+    await _count_failed_auth(request, token)
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid authentication credentials",
     )
+
+
+_LAST_USED_INTERVAL = timedelta(minutes=1)
+
+
+def _client_address(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _failed_auth_keys(request: Request, token: str) -> list[str]:
+    # The first characters of a key identify it without being the key.
+    return [f"authfail:ip:{_client_address(request)}", f"authfail:key:{token[:8]}"]
+
+
+async def _refuse_if_locked_out(request: Request, token: str) -> None:
+    """Too many failed attempts from this address, or for this key prefix: wait."""
+    from app.api.ratelimit import hit_action_limit
+
+    auth = request.app.state.settings.auth
+    window = max(1, int(auth.failed_auth_window_minutes)) * 60
+    for key in _failed_auth_keys(request, token):
+        if await hit_action_limit(request, key, limit=auth.failed_auth_limit, window_seconds=window, count=False):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed sign-in attempts. Try again later.",
+                headers={"Retry-After": str(window)},
+            )
+
+
+async def _count_failed_auth(request: Request, token: str) -> None:
+    from app.api.ratelimit import hit_action_limit
+
+    auth = request.app.state.settings.auth
+    window = max(1, int(auth.failed_auth_window_minutes)) * 60
+    for key in _failed_auth_keys(request, token):
+        await hit_action_limit(request, key, limit=auth.failed_auth_limit, window_seconds=window)
+
+
+async def _note_expired_use(request: Request, db: AsyncSession, key: ApiKey) -> None:
+    """Audit the use of an expired key: at most one entry per key per hour."""
+    from app.api.ratelimit import hit_action_limit
+    from app.repositories.audit import AuditRepository
+
+    if await hit_action_limit(request, f"expired:{key.id}", limit=1, window_seconds=3600):
+        return
+    await AuditRepository(db).record(
+        key.user_id, "api_key_expired_use", f"api_keys/{key.id}", {"name": key.name},
+        _client_address(request),
+    )
+    await db.commit()
 
 
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}

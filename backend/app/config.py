@@ -82,6 +82,12 @@ class AuthConfig(BaseModel):
     bootstrap_admin_email: str = ""
     session_idle_minutes: int = 30
     session_max_hours: int = 12
+    # New API keys expire after this many days. 0 = they do not expire.
+    api_key_max_age_days: int = 0
+    # Failed sign-in attempts allowed per client address, and per key prefix,
+    # within the window, before further attempts are refused. 0 = no limit.
+    failed_auth_limit: int = 20
+    failed_auth_window_minutes: int = 10
     allow_api_keys: bool = True
     require_project_scope: bool = False
     # Invitations

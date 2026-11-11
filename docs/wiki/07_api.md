@@ -27,6 +27,13 @@ flowchart LR
 - **Bearer token:** a token from your identity provider, when `auth.oidc_*` is configured.
 - **Browser session:** with single sign-on configured, people sign in through the identity
   provider and the browser holds only an `HttpOnly` session cookie. No key is stored in the browser.
+- **Key expiry:** with `auth.api_key_max_age_days` set, new keys expire after that many days; a
+  creator may ask for less with `POST /api/keys {"expires_in_days": n}`, never more. An expired key
+  answers `401` with `"API key expired"`, and its use is recorded (`api_key_expired_use`, at most
+  once an hour per key). Profile → API Keys shows the expiry and warns under 14 days.
+- **Failed attempts:** after `auth.failed_auth_limit` failures (default 20) within
+  `auth.failed_auth_window_minutes` (default 10) from one address, or against one key prefix,
+  further attempts answer `429` with `Retry-After`. A successful sign-in does not reset the count.
 - **Roles:** `admin` (everything), `member` (query, manage sources and projects), `viewer`
   (query only). Admin-only endpoints are marked ★ below.
 

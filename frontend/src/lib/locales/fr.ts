@@ -915,4 +915,10 @@ export const fr: Record<string, string> = {
   "priv.reasonPlaceholder": "Par exemple : numéro d'incident et raison du besoin",
   "priv.revealConfirm": "Révéler l'identité",
   "priv.revealFailed": "Impossible de consulter cette identité",
+
+  // ---- API key expiry ----
+  "prof.col.expires": "Expire",
+  "prof.noExpiry": "N'expire pas",
+  "prof.expired": "Expirée",
+  "prof.expiresSoon": "Expire bientôt : {n} jour(s) restant(s)",
 };
