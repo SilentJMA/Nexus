@@ -1,4 +1,176 @@
+# Nexus — fully-local configuration for an Apple Silicon MacBook.
+#
+# Everything runs on-device: Ollama for embed / distill / rerank / synthesize,
+# Postgres + Redis in Docker, backend and frontend on the host (fast native
+# builds, no container memory overhead).
+#
+# `./setup.sh --local` generates this file for you; you can also copy it
+# manually to config.yaml and edit.
 
+app:
+  name: Nexus
+  url: http://localhost:3000
+  default_project_id: ""
+  query_log_retention_days: 90
+  audit_log_retention_days: 365
+  stale_sync_timeout_minutes: 120
+  update_check_enabled: true        # false: never ask GitHub whether a newer version exists
+  conversation_retention_days: 0     # delete conversations untouched this long; 0 = keep until the user deletes them
+
+# ---------------------------------------------------------------------------
+# LLM providers — everything on Ollama.
+# Tuned for M3 Max / 36 GB: nomic-embed-text (fast, 768-dim vectors),
+# llama3.2:3b for distill/rerank (small, latency-friendly),
+# qwen2.5:7b-instruct for synthesis (the biggest lever on answer quality).
+# Swap the synthesis model for something bigger (llama3.1:8b, qwen2.5:14b)
+# if you have the headroom — Nexus will happily use it.
+# ---------------------------------------------------------------------------
+providers:
+  embed:
+    provider: ollama
+    model: nomic-embed-text
+  distill:
+    provider: ollama
+    model: llama3.2:3b
+  rerank:
+    provider: ollama
+    model: llama3.2:3b
+  synthesize:
+    provider: ollama
+    model: qwen2.5:7b-instruct
+  embedding_dim: 768                # nomic-embed-text output size
+
+ollama:
+  base_url: http://localhost:11434  # host-native — not host.docker.internal
+
+# ---------------------------------------------------------------------------
+# Authentication — API keys only for local dev; no SSO.
+# ---------------------------------------------------------------------------
+auth:
+  default_role: admin               # single-user laptop — you are the admin
+  allow_api_keys: true
+  require_project_scope: false
+  session_secret: ${SESSION_SECRET}
+  # Browser sign-in: register https://<your host>/api/auth/callback with the
+  # identity provider and set app.url to that host. See docs/wiki/09_configuration.md.
+  groups_claim: groups
+  role_mapping: {}                  # e.g. {nexus-admins: admin, nexus-readers: viewer}; highest match wins
+  sync_role_on_login: true          # re-apply name and mapped role at every sign-in
+  allowed_email_domains: []         # e.g. [example.com]; empty = any
+  require_group: ""                 # only members of this group may sign in
+  bootstrap_admin_email: ""         # this address becomes an admin at first sign-in
+  session_idle_minutes: 30          # signed out after this long without activity
+  session_max_hours: 12             # signed out this long after signing in, regardless
+
+# ---------------------------------------------------------------------------
+# Database — right-sized for a single-user local instance.
+# ---------------------------------------------------------------------------
+database:
+  url: ${DATABASE_URL:-postgresql+asyncpg://ck_user:ck_password@localhost:5432/nexus}
+  pool_size: 5
+  max_overflow: 5
+
+# ---------------------------------------------------------------------------
+# Server — one worker is plenty locally (reload runs it single-process anyway).
+# ---------------------------------------------------------------------------
+server:
+  host: 0.0.0.0
+  port: 8000
+  log_level: info
+  cors_origins:
+    - http://localhost:3000
+
+# ---------------------------------------------------------------------------
+# Search — default weights work fine locally. Rerank stays on but its
+# timeout is a touch higher because local LLMs are slower than cloud ones.
+# ---------------------------------------------------------------------------
+search:
+  rrf_k: 60
+  rerank_enabled: true
+  rerank_top_n: 5
+  rerank_timeout_s: 8.0
+  max_results_per_source: 3
+  context_expansion_chunks: 2
+  age_decay:
+    slack_half_life_days: 90
+    wiki_half_life_days: 365
+    code_half_life_days: 180
+    custom_half_life_days: 365
+
+# ---------------------------------------------------------------------------
+# Graph-augmented retrieval — off by default. Turning it on runs the LLM
+# extractor over every synced chunk, which is heavy for a local model;
+# expect syncs to take proportionally longer with `enabled: true`.
+# ---------------------------------------------------------------------------
+graph:
+  enabled: false
+
+encryption:
+  key: ${ENCRYPTION_KEY}
+
+# ---------------------------------------------------------------------------
+# Guardrails — deterministic checks on every question, on retrieved documents
+# and on finished answers. No LLM call, no added latency. Findings show up
+# under Quality → Guardrail events.
+# ---------------------------------------------------------------------------
+guardrails:
+  enabled: true
+  max_query_chars: 4000
+  prompt_injection: block       # block | flag | off — "ignore previous instructions…" in a question
+  evidence_injection: flag      # flag | drop | off — instructions planted inside indexed documents
+  redact_secrets: true          # API keys / tokens pasted into a question never reach the LLM or the DB
+  redact_card_numbers: true
+  redact_emails: false
+  scan_output: true             # flag answers that contain credentials or recite the system prompt
+  blocked_terms: []             # case-insensitive phrases to refuse outright
+  retention_days: 90
+
+# ---------------------------------------------------------------------------
+# Answer evaluation — every answer gets citation scores for free; a sample is
+# also graded for groundedness + relevance by the distill model. Results show
+# up under Quality.
+# ---------------------------------------------------------------------------
+evals:
+  enabled: true
+  llm_judge: true
+  judge_sample_rate: 1.0         # share of answers sent to the LLM judge (1.0 = all)
+  low_score_threshold: 0.5      # below this an answer is flagged "needs review"
+  store_text: true              # keep question + answer text for admin review
+  retention_days: 90
+
+# ---------------------------------------------------------------------------
+# Audio and video — uploaded recordings are transcribed, then indexed like any
+# document, with timestamps.
+# ---------------------------------------------------------------------------
+ingestion:
+  transcription:
+    enabled: true
+    provider: local        # local = on this machine (no key, nothing leaves it) | openai = hosted
+    model: base            # local: tiny | base | small | medium | large-v3   openai: whisper-1, gpt-4o-mini-transcribe
+    language: ""           # "" = detect automatically, or "en", "fr", "ar", …
+    max_upload_mb: 500
+
+# ---------------------------------------------------------------------------
+# Privacy — who may see what other people asked.
+# The audit log and other users' questions are always admin-only.
+# ---------------------------------------------------------------------------
+privacy:
+  show_top_queries_to_all: false   # true shows the "most asked" list to every signed-in user
+
+# ---------------------------------------------------------------------------
+# Transparency — what users are told, and what they must accept.
+# The AI notice is always shown under the question box. Set app.ai_notice to
+# replace the built-in text (which is translated); set app.privacy_notice_url
+# to link your privacy notice; set app.acceptable_use to markdown, or to the
+# name of a .md file next to this file (start from docs/legal/acceptable-use.en.md).
+# ---------------------------------------------------------------------------
+compliance:
+  require_policy_acceptance: false   # true: users accept the policy before their first question
+  # Model providers this installation may use. Empty = any. Example for
+  # "models run on our own hardware only": [ollama, lmstudio]
+  allowed_providers: []
+  # Endpoints providers may talk to: hostnames, "*.example.com" or CIDRs. Empty = any.
+  allowed_base_urls: []
 
 # ---------------------------------------------------------------------------
 # Read access.
@@ -10,24 +182,3 @@
 # ---------------------------------------------------------------------------
 access:
   scope_by_project: false
-
-# ---------------------------------------------------------------------------
-# Single sign-on (OpenID Connect). Leave oidc_issuer empty to sign in with
-# personal API keys instead. Register this redirect address with your
-# identity provider:   https://<your host>/api/auth/callback
-# Set app.url to that host. OIDC_CLIENT_ID / OIDC_CLIENT_SECRET come from .env.
-# ---------------------------------------------------------------------------
-auth:
-  oidc_provider: ""                # name shown on the button: okta, entra, keycloak, google ...
-  oidc_issuer: ""                  # e.g. https://login.example.com/realms/acme
-  oidc_client_id: ${OIDC_CLIENT_ID:-}
-  oidc_client_secret: ${OIDC_CLIENT_SECRET:-}
-  default_role: member             # role when no group matches
-  groups_claim: groups
-  role_mapping: {}                 # e.g. {nexus-admins: admin, nexus-readers: viewer}; highest match wins
-  sync_role_on_login: true         # re-apply name and mapped role at every sign-in
-  allowed_email_domains: []        # e.g. [example.com]; empty = any
-  require_group: ""                # only members of this group may sign in
-  bootstrap_admin_email: ""        # this address becomes an admin at first sign-in
-  session_idle_minutes: 30         # signed out after this long without activity
-  session_max_hours: 12            # signed out this long after signing in, regardless
