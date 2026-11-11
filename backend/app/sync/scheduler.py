@@ -94,6 +94,8 @@ class SyncScheduler:
         self._registry = registry
         self._stale_sync_timeout = stale_sync_timeout
         self._graph_config = graph_config or GraphConfig()
+        # settings.governance; set by the app (and again on settings reload).
+        self.governance: Any = None
         self._task: asyncio.Task[None] | None = None
         self._running = False
         self._active: set[UUID] = set()
@@ -247,6 +249,16 @@ class SyncScheduler:
 
                 source = await db.get(DataSource, source_id)
                 if source is None:
+                    return
+
+                # Not approved yet: nothing is fetched, and the source says why.
+                from app.governance import AWAITING_APPROVAL, awaiting_approval
+                if self.governance is not None and awaiting_approval(source, self.governance):
+                    await self._mark_status(db, source_id, SyncStatus.idle)
+                    await db.execute(
+                        update(DataSource).where(DataSource.id == source_id).values(last_error=AWAITING_APPROVAL)
+                    )
+                    await db.commit()
                     return
 
                 from app.secrets import decrypt_config

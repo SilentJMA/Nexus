@@ -12,6 +12,7 @@ owns the unit of work -- and audit logging stays in the API adapter.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from uuid import UUID
 
@@ -125,12 +126,23 @@ class SourcesRepository:
         type: SourceType,
         config: dict | None = None,
         sync_schedule: str | None = None,
+        classification: str = "internal",
+        steward_email: str | None = None,
+        purpose: str | None = None,
+        approved_by: UUID | None = None,
+        approved: bool = True,
     ) -> DataSource:
+        """Create a source. ``approved=False`` leaves it waiting for an administrator."""
         # Encrypt any secret fields before flushing. Unknown source types /
         # non-secret keys pass through untouched.
         sealed_config = encrypt_config(config or {}, type.value)
         source = DataSource(
-            name=name, type=type, config=sealed_config, sync_schedule=sync_schedule
+            name=name, type=type, config=sealed_config, sync_schedule=sync_schedule,
+            classification=classification,
+            steward_email=(steward_email or "").strip().lower() or None,
+            purpose=(purpose or "").strip()[:500] or None,
+            approved_at=datetime.now(timezone.utc) if approved else None,
+            approved_by=approved_by if approved else None,
         )
         self._db.add(source)
         await self._db.flush()
@@ -144,10 +156,31 @@ class SourcesRepository:
         name: str | None = None,
         config: dict | None = None,
         sync_schedule: str | None = None,
+        classification: str | None = None,
+        steward_email: str | None = None,
+        purpose: str | None = None,
+        reapprove_on_change: bool = False,
     ) -> DataSource:
+        """Update a source.
+
+        With ``reapprove_on_change`` (approval is required), changing what is
+        indexed or how sensitive it is — the config or the classification —
+        clears the approval. Renaming, rescheduling or naming a steward does not.
+        """
         source = await self.get(source_id)
         if source is None:
             raise SourceNotFoundError()
+        if reapprove_on_change and (
+            config is not None or (classification is not None and classification != source.classification)
+        ):
+            source.approved_at = None
+            source.approved_by = None
+        if classification is not None:
+            source.classification = classification
+        if steward_email is not None:
+            source.steward_email = steward_email.strip().lower() or None
+        if purpose is not None:
+            source.purpose = purpose.strip()[:500] or None
         if name is not None:
             source.name = name
         if config is not None:
@@ -161,6 +194,20 @@ class SourcesRepository:
             source.config = encrypt_config(merged, source.type.value)
         if sync_schedule is not None:
             source.sync_schedule = sync_schedule
+        await self._db.flush()
+        await self._db.refresh(source)
+        return source
+
+    async def approve(self, source_id: UUID, *, approved_by: UUID) -> DataSource:
+        source = await self.get(source_id)
+        if source is None:
+            raise SourceNotFoundError()
+        source.approved_at = datetime.now(timezone.utc)
+        source.approved_by = approved_by
+        # The "awaiting approval" note is no longer true.
+        from app.governance import AWAITING_APPROVAL
+        if source.last_error == AWAITING_APPROVAL:
+            source.last_error = None
         await self._db.flush()
         await self._db.refresh(source)
         return source

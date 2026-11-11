@@ -27,6 +27,7 @@ from app.query.orchestrator import HISTORY_TURNS
 from app import cache as answer_cache
 from app.api.auth import get_current_user, require_role, _hash_key
 from app.repositories.api_keys import ApiKeysRepository
+from app.repositories.errors import SourceAwaitingApprovalError, SourceGovernanceError
 from app.repositories.errors import (
     ApiKeyNotFoundError,
     InvalidInvitationError,
@@ -108,8 +109,12 @@ router = APIRouter(prefix="/api")
 require_writer = require_role("admin", "member")
 
 
-def _source_response(details: SourceWithDetails) -> SourceResponse:
+def _source_response(details: SourceWithDetails, governance: Any = None) -> SourceResponse:
+    from app.config import GovernanceConfig
+    from app.governance import awaiting_approval
     from app.secrets import redact_config
+
+    governance = governance or GovernanceConfig()
 
     s = details.source
     # Redact secret fields (Slack tokens, API keys, etc.) — the UI receives
@@ -127,6 +132,11 @@ def _source_response(details: SourceWithDetails) -> SourceResponse:
         last_error=s.last_error,
         document_count=details.document_count,
         project_ids=details.project_ids,
+        classification=s.classification or "internal",
+        steward_email=s.steward_email,
+        purpose=s.purpose,
+        approved_at=s.approved_at.isoformat() if s.approved_at else None,
+        awaiting_approval=awaiting_approval(s, governance),
     )
 
 
@@ -801,7 +811,7 @@ async def list_sources(
     db: AsyncSession = request.state.db
     scope = await read_scope(db, user, request.app.state.settings)
     sources = await SourcesRepository(db).list_with_details(await scope.readable_source_ids(db))
-    return [_source_response(d) for d in sources]
+    return [_source_response(d, request.app.state.settings.governance) for d in sources]
 
 
 @router.post("/sources", status_code=status.HTTP_201_CREATED)
@@ -811,13 +821,23 @@ async def create_source(
     user: User = Depends(require_writer),
 ) -> SourceResponse:
     db: AsyncSession = request.state.db
+    from app import governance
+    rules = request.app.state.settings.governance
+    problem = governance.creation_problem(body.classification, body.steward_email, rules)
+    if problem:
+        raise SourceGovernanceError(problem)
     source = await SourcesRepository(db).create(
-        name=body.name, type=body.type, config=body.config, sync_schedule=body.sync_schedule
+        name=body.name, type=body.type, config=body.config, sync_schedule=body.sync_schedule,
+        classification=body.classification, steward_email=body.steward_email, purpose=body.purpose,
+        # Without the approval rule a new source is usable at once.
+        approved=not rules.require_source_approval, approved_by=user.id,
     )
     await _record_audit(db, user.id, "create_source", f"sources/{source.id}", {"name": source.name, "type": source.type.value})
     await db.commit()
     await db.refresh(source)
-    return _source_response(SourceWithDetails(source=source, document_count=0, project_ids=[]))
+    return _source_response(
+        SourceWithDetails(source=source, document_count=0, project_ids=[]), rules,
+    )
 
 
 @router.put("/sources/{source_id}")
@@ -830,12 +850,25 @@ async def update_source(
     await _ensure_source_access(request, user, source_id)
     db: AsyncSession = request.state.db
     repo = SourcesRepository(db)
-    await repo.update(source_id, name=body.name, config=body.config, sync_schedule=body.sync_schedule)
+    from app import governance
+    rules = request.app.state.settings.governance
+    if body.classification is not None and body.classification not in governance.CLASSIFICATIONS:
+        raise SourceGovernanceError(
+            f"Classification must be one of: {', '.join(governance.CLASSIFICATIONS)}."
+        )
+    await repo.update(
+        source_id, name=body.name, config=body.config, sync_schedule=body.sync_schedule,
+        classification=body.classification, steward_email=body.steward_email, purpose=body.purpose,
+        reapprove_on_change=rules.require_source_approval,
+    )
     # Field names only -- config values may hold credentials.
-    changed = [f for f in ("name", "config", "sync_schedule") if getattr(body, f) is not None]
+    changed = [
+        f for f in ("name", "config", "sync_schedule", "classification", "steward_email", "purpose")
+        if getattr(body, f) is not None
+    ]
     await _record_audit(db, user.id, "update_source", f"sources/{source_id}", {"fields": changed})
     await db.commit()
-    return _source_response(await repo.get_with_details(source_id))
+    return _source_response(await repo.get_with_details(source_id), rules)
 
 
 @router.post("/sources/{source_id}/sync")
@@ -851,6 +884,9 @@ async def sync_source(
         raise SourceNotFoundError()
     if source.sync_status == SyncStatus.running:
         raise SyncInProgressError()
+    from app import governance
+    if governance.awaiting_approval(source, request.app.state.settings.governance):
+        raise SourceAwaitingApprovalError()
 
     # Fail fast with an actionable message instead of a sync that errors mid-way.
     problems = provider_readiness(request.app.state.settings.providers)
@@ -870,6 +906,32 @@ async def sync_source(
     import asyncio
     asyncio.create_task(scheduler._sync_source(source.id, source.type.value, trigger="manual"))
     return {"status": "started"}
+
+
+@router.post("/sources/{source_id}/approve")
+async def approve_source(
+    source_id: UUID,
+    request: Request,
+    admin: User = Depends(require_role("admin")),
+) -> SourceResponse:
+    """Approve indexing this source. Refused above the installation's maximum classification."""
+    from app import governance
+
+    db: AsyncSession = request.state.db
+    repo = SourcesRepository(db)
+    source = await repo.get(source_id)
+    if source is None:
+        raise SourceNotFoundError()
+    problem = governance.approval_problem(source, request.app.state.settings.governance)
+    if problem:
+        raise SourceGovernanceError(problem)
+    await repo.approve(source_id, approved_by=admin.id)
+    await _record_audit(
+        db, admin.id, "source_approved", f"sources/{source_id}",
+        {"name": source.name, "classification": source.classification},
+    )
+    await db.commit()
+    return _source_response(await repo.get_with_details(source_id), request.app.state.settings.governance)
 
 
 @router.post("/sources/test-connection")
@@ -1003,7 +1065,7 @@ async def list_project_sources(
 ) -> list[SourceResponse]:
     (await read_scope(request.state.db, user, request.app.state.settings)).ensure_project(project_id)
     sources = await SourcesRepository(request.state.db).list_for_project(project_id)
-    return [_source_response(d) for d in sources]
+    return [_source_response(d, request.app.state.settings.governance) for d in sources]
 
 
 @router.put("/projects/{project_id}/sources")
@@ -1437,6 +1499,7 @@ async def update_settings(
     new_settings = load_settings()
     request.app.state.settings = new_settings
     ingest_policy.configure(new_settings.ingestion)
+    request.app.state.scheduler.governance = new_settings.governance
 
     if body.providers or body.search:
         new_registry = ProviderRegistry(new_settings.providers)

@@ -186,3 +186,12 @@ compliance:
 # ---------------------------------------------------------------------------
 access:
   scope_by_project: false
+
+# ---------------------------------------------------------------------------
+# Source governance. Every source records a classification, a steward (the
+# person responsible for its content) and a purpose.
+# ---------------------------------------------------------------------------
+governance:
+  require_source_approval: false   # true: a new source does not sync until an administrator approves it
+  max_classification: restricted   # most sensitive level this installation may index:
+                                   # public | internal | confidential | restricted

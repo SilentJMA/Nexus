@@ -15,6 +15,7 @@ import {
   type Source,
   type TestConnectionResult,
 } from "@/lib/api";
+import { GovernanceFields } from "@/components/SourceGovernanceDialog";
 import { useI18n } from "@/lib/i18n";
 import { useCurrentUser } from "@/lib/useCurrentUser";
 
@@ -67,6 +68,7 @@ export default function AddSourcePage() {
   const { canWrite } = useCurrentUser();
 
   const [name, setName] = useState("");
+  const [governance, setGovernance] = useState({ classification: "internal", steward: "", purpose: "" });
   const [kind, setKind] = useState<Kind>("github");
   const [type, setType] = useState<SourceType>("code");
   const [schedule, setSchedule] = useState("Every 1 hour");
@@ -307,6 +309,9 @@ export default function AddSourcePage() {
         type,
         sync_schedule: schedule || undefined,
         config: buildConfig(),
+        classification: governance.classification,
+        steward_email: governance.steward.trim() || undefined,
+        purpose: governance.purpose.trim() || undefined,
       });
       if (selectedProjectId) {
         try {
@@ -924,6 +929,15 @@ export default function AddSourcePage() {
               </div>
             )}
           </div>
+        </section>
+
+        {/* Governance: who answers for this content, and how sensitive it is */}
+        <section className={`rounded-xl border border-border bg-card ${isUploadKind ? "hidden" : ""}`}>
+          <div className="border-b border-border px-6 py-4">
+            <h2 className="text-sm font-semibold text-card-foreground">{t("gov.section")}</h2>
+            <p className="mt-0.5 text-2xs text-muted-foreground">{t("gov.sectionSub")}</p>
+          </div>
+          <div className="px-6 py-5"><GovernanceFields value={governance} onChange={setGovernance} /></div>
         </section>
 
         {/* Section 4: Sync Schedule */}

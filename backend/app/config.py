@@ -366,6 +366,15 @@ class AccessConfig(BaseModel):
     scope_by_project: bool = False
 
 
+class GovernanceConfig(BaseModel):
+    # A new source is not synced until an administrator approves it. Sources
+    # that already existed when this version was installed count as approved.
+    require_source_approval: bool = False
+    # The most sensitive classification this installation may index:
+    # public | internal | confidential | restricted.
+    max_classification: str = "restricted"
+
+
 class ComplianceConfig(BaseModel):
     # Users must accept the current acceptable-use policy before asking.
     require_policy_acceptance: bool = False
@@ -400,6 +409,7 @@ class Settings(BaseSettings):
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     compliance: ComplianceConfig = Field(default_factory=ComplianceConfig)
     access: AccessConfig = Field(default_factory=AccessConfig)
+    governance: GovernanceConfig = Field(default_factory=GovernanceConfig)
     # REDIS_URL is what docker-compose sets; without it every container would
     # dial its own localhost and silently fall back to in-process caching.
     redis_url: str = Field(default_factory=lambda: os.environ.get("REDIS_URL", "redis://localhost:6379/0"))

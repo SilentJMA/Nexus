@@ -181,6 +181,14 @@ personal API key and keeps it in `localStorage` as before. Every request is sent
 a `401` returns the user to `/setup`; **Log out** calls `POST /api/auth/logout` and then leaves
 through the provider's sign-out page when there is one.
 
+## Source governance on screen
+
+Add Source has a "Responsibility and sensitivity" card (classification, steward, purpose). The
+Sources table shows the classification as a badge with a symbol as well as a colour, and replaces
+the sync status with "Awaiting approval" for a source that may not sync yet. **Governance** in a
+row's menu opens a dialog to edit the three fields; for an administrator it also offers
+**Save and approve**.
+
 ## Different users, different worlds
 
 The pages do not filter anything themselves: Projects, Sources, the project picker on Ask, uploads

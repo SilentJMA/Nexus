@@ -3,6 +3,40 @@
 A connector knows how to read one kind of source. The sync scheduler does everything else:
 scheduling, hashing, embedding, storing, error reporting.
 
+## Before you connect a source
+
+Connecting a source copies its content into the index, where everyone with access to the source's
+projects can find it. Every source therefore records three things:
+
+| Field | Meaning |
+|---|---|
+| Classification | `public`, `internal` (default), `confidential` or `restricted` |
+| Steward | the person responsible for the content: who to ask whether it belongs here |
+| Purpose | why it is indexed, and for whom |
+
+With `governance.require_source_approval: true` an administrator must approve a source before it
+is ever synced:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Awaiting: source created (steward required)
+    Awaiting --> Approved: administrator approves
+    Awaiting --> Awaiting: sync requested (refused, 409)\nscheduler skips it and notes why
+    Approved --> Awaiting: credentials, scope or classification changed
+    Approved --> Approved: renamed, rescheduled, steward or purpose edited
+    Approved --> Syncing: scheduled or manual sync
+    Syncing --> Approved
+```
+
+- A source classified above `governance.max_classification` cannot be approved.
+- Sources that existed before this feature count as approved, so turning the rule on later does
+  not stop running syncs.
+- Uploaded files are indexed as they arrive; the upload is recorded as approved by the uploader.
+- Approval writes a `source_approved` audit entry.
+
+Check with the content's owner, and review the service's API terms, before connecting anything
+that holds personal data or customer data.
+
 ## Supported sources
 
 | Add Source → | Connects to | Credentials | Indexed as |

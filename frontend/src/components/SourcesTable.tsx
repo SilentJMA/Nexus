@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect } from "react";
 import type { Source } from "@/lib/api";
 import { sourceKindLabel, sourceTypeMeta } from "@/lib/sourceType";
+import { ClassificationBadge } from "@/components/SourceGovernanceDialog";
 import { useI18n } from "@/lib/i18n";
 
 const SCHEDULE_KEYS: Record<string, string> = {
@@ -20,6 +21,7 @@ interface SourcesTableProps {
   onEdit?: (source: Source) => void;
   onDelete?: (source: Source) => void;
   onSync?: (source: Source) => void;
+  onGovernance?: (source: Source) => void;
   onBulkSync?: (ids: string[]) => void;
   onBulkDelete?: (ids: string[]) => void;
   /** Optional controlled status filter ("" = all). When provided with
@@ -42,11 +44,12 @@ const DOT_COLORS: Record<Source["status"], string> = {
 
 type SortKey = "name" | "type" | "status" | "documentCount" | "lastSync";
 
-function ActionMenu({ source, onEdit, onDelete, onSync }: {
+function ActionMenu({ source, onEdit, onDelete, onSync, onGovernance }: {
   source: Source;
   onEdit?: (source: Source) => void;
   onDelete?: (source: Source) => void;
   onSync?: (source: Source) => void;
+  onGovernance?: (source: Source) => void;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -60,7 +63,7 @@ function ActionMenu({ source, onEdit, onDelete, onSync }: {
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
-  if (!onEdit && !onDelete && !onSync) return null;
+  if (!onEdit && !onDelete && !onSync && !onGovernance) return null;
 
   return (
     <div className="relative" ref={ref}>
@@ -85,6 +88,17 @@ function ActionMenu({ source, onEdit, onDelete, onSync }: {
                 <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182" />
               </svg>
               {t("srct.syncNow")}
+            </button>
+          )}
+          {onGovernance && (
+            <button
+              onClick={() => { onGovernance(source); setOpen(false); }}
+              className="flex w-full items-center gap-2.5 px-3 py-2 text-2sm text-foreground hover:bg-secondary"
+            >
+              <svg className="h-4 w-4 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
+              </svg>
+              {source.awaitingApproval ? t("gov.review") : t("gov.menu")}
             </button>
           )}
           {onEdit && (
@@ -118,7 +132,7 @@ function ActionMenu({ source, onEdit, onDelete, onSync }: {
   );
 }
 
-export default function SourcesTable({ sources, projects, onEdit, onDelete, onSync, onBulkSync, onBulkDelete, statusFilter: statusFilterProp, onStatusFilterChange }: SourcesTableProps) {
+export default function SourcesTable({ sources, projects, onEdit, onDelete, onSync, onGovernance, onBulkSync, onBulkDelete, statusFilter: statusFilterProp, onStatusFilterChange }: SourcesTableProps) {
   const { t } = useI18n();
   const [search, setSearch] = useState("");
   const [statusFilterInternal, setStatusFilterInternal] = useState<string>("");
@@ -338,7 +352,7 @@ export default function SourcesTable({ sources, projects, onEdit, onDelete, onSy
                           onToggle={() => toggleOne(source.id)}
                           onEdit={onEdit}
                           onDelete={onDelete}
-                          onSync={onSync}
+                          onSync={onSync} onGovernance={onGovernance}
                           errorExpanded={expandedErrors.has(source.id)}
                           onToggleError={() => toggleError(source.id)}
                           t={t}
@@ -357,7 +371,7 @@ export default function SourcesTable({ sources, projects, onEdit, onDelete, onSy
                   onToggle={() => toggleOne(source.id)}
                   onEdit={onEdit}
                   onDelete={onDelete}
-                  onSync={onSync}
+                  onSync={onSync} onGovernance={onGovernance}
                   errorExpanded={expandedErrors.has(source.id)}
                   onToggleError={() => toggleError(source.id)}
                   t={t}
@@ -388,7 +402,7 @@ function SourceRow({
   onToggle,
   onEdit,
   onDelete,
-  onSync,
+  onSync, onGovernance,
   errorExpanded,
   onToggleError,
   t,
@@ -399,6 +413,7 @@ function SourceRow({
   onEdit?: (source: Source) => void;
   onDelete?: (source: Source) => void;
   onSync?: (source: Source) => void;
+  onGovernance?: (source: Source) => void;
   errorExpanded: boolean;
   onToggleError: () => void;
   t: (key: string, vars?: Record<string, any>) => string;
@@ -430,6 +445,7 @@ function SourceRow({
               <span className="text-2xs text-muted-foreground">
                 {kindLabel} · {SCHEDULE_KEYS[source.schedule] ? t(SCHEDULE_KEYS[source.schedule]) : source.schedule}
               </span>
+              <span className="mt-1"><ClassificationBadge level={source.classification} /></span>
             </div>
           </div>
         </td>
@@ -437,6 +453,12 @@ function SourceRow({
           {kindLabel}
         </td>
         <td className="px-6 py-3.5">
+          {source.awaitingApproval ? (
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-warning/50 bg-warning/10 px-2.5 py-1 text-2xs font-medium text-warning">
+              <span aria-hidden>⏸</span>
+              {t("gov.awaiting")}
+            </span>
+          ) : (
           <button
             onClick={source.status === "error" && source.lastError ? onToggleError : undefined}
             className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-2xs font-medium ${statusInfo.color} ${
@@ -451,6 +473,7 @@ function SourceRow({
               </svg>
             )}
           </button>
+          )}
         </td>
         <td className="px-6 py-3.5 text-2sm text-card-foreground">
           {source.documentCount.toLocaleString()}
@@ -459,7 +482,7 @@ function SourceRow({
           {source.lastSync}
         </td>
         <td className="px-6 py-3.5 text-center">
-          <ActionMenu source={source} onEdit={onEdit} onDelete={onDelete} onSync={onSync} />
+          <ActionMenu source={source} onEdit={onEdit} onDelete={onDelete} onSync={onSync} onGovernance={onGovernance} />
         </td>
       </tr>
       {errorExpanded && source.lastError && (

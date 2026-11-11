@@ -241,6 +241,15 @@ auth:
 Multi-factor authentication, password rules and leaver handling stay with the identity provider.
 API keys keep working for scripts and the MCP server.
 
+## Source governance
+
+| Key | Default | Meaning |
+|---|---|---|
+| `governance.require_source_approval` | `false` | a new source does not sync until an administrator approves it; a steward becomes mandatory |
+| `governance.max_classification` | `restricted` | the most sensitive classification that may be approved |
+
+See [Before you connect a source](06_connectors.md#before-you-connect-a-source).
+
 ## Read access
 
 By default every signed-in user can search and list every project and source, and the app says so

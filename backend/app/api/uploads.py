@@ -144,6 +144,10 @@ async def upload_file(
         id=uuid.UUID(file_id),
         name=file.filename,
         type=SourceType.custom,
+        # An upload is indexed as it arrives: uploading it is the decision to
+        # index it, so it is recorded as approved by the person who did.
+        approved_at=datetime.now(timezone.utc),
+        approved_by=user.id,
         config={
             "upload": True,
             "original_name": file.filename,

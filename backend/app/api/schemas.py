@@ -70,12 +70,19 @@ class SourceCreateRequest(BaseModel):
     type: SourceType
     config: dict[str, Any] = Field(default_factory=dict)
     sync_schedule: str | None = None
+    # Governance: how sensitive, who answers for it, why it is indexed.
+    classification: str = "internal"
+    steward_email: str | None = Field(default=None, max_length=320)
+    purpose: str | None = Field(default=None, max_length=500)
 
 
 class SourceUpdateRequest(BaseModel):
     name: str | None = None
     config: dict[str, Any] | None = None
     sync_schedule: str | None = None
+    classification: str | None = None
+    steward_email: str | None = Field(default=None, max_length=320)
+    purpose: str | None = Field(default=None, max_length=500)
 
 
 class SourceResponse(BaseModel):
@@ -89,6 +96,13 @@ class SourceResponse(BaseModel):
     last_error: str | None
     document_count: int
     project_ids: list[str] = Field(default_factory=list)
+    classification: str = "internal"
+    steward_email: str | None = None
+    purpose: str | None = None
+    approved_at: str | None = None
+    # True when the installation requires approval and this source has none:
+    # it will not sync until an administrator approves it.
+    awaiting_approval: bool = False
 
     model_config = {"from_attributes": True}
 

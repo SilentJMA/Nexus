@@ -19,13 +19,15 @@ import {
   type SourceConfig,
   type TestConnectionResult,
 } from "@/lib/api";
+import SourceGovernanceDialog from "@/components/SourceGovernanceDialog";
 import { useI18n } from "@/lib/i18n";
 import { useCurrentUser } from "@/lib/useCurrentUser";
 
 export default function SourcesPage() {
   const { t } = useI18n();
   const router = useRouter();
-  const { canWrite } = useCurrentUser();
+  const { canWrite, isAdmin } = useCurrentUser();
+  const [governanceTarget, setGovernanceTarget] = useState<Source | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
   const [loading, setLoading] = useState(true);
   const [editTarget, setEditTarget] = useState<Source | null>(null);
@@ -249,10 +251,23 @@ export default function SourcesPage() {
           onEdit={canWrite ? (source) => setEditTarget(source) : undefined}
           onDelete={canWrite ? (source) => setDeleteTarget(source) : undefined}
           onSync={canWrite ? handleSync : undefined}
+          onGovernance={canWrite ? (source) => setGovernanceTarget(source) : undefined}
           onBulkSync={canWrite ? handleBulkSync : undefined}
           onBulkDelete={canWrite ? handleBulkDelete : undefined}
           statusFilter={statusFilter}
           onStatusFilterChange={setStatusFilter}
+        />
+      )}
+
+      {governanceTarget && (
+        <SourceGovernanceDialog
+          source={governanceTarget}
+          isAdmin={isAdmin}
+          onClose={() => setGovernanceTarget(null)}
+          onSaved={(updated) => {
+            setSources((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+            setGovernanceTarget(null);
+          }}
         />
       )}
 

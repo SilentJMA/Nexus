@@ -70,6 +70,12 @@ export interface Source {
   config?: SourceConfig;
   lastError?: string | null;
   projectIds?: string[];
+  /** public | internal | confidential | restricted */
+  classification?: string;
+  stewardEmail?: string | null;
+  purpose?: string | null;
+  /** Will not sync until an administrator approves it. */
+  awaitingApproval?: boolean;
 }
 
 export interface DashboardStats {
@@ -213,6 +219,10 @@ function mapSource(s: any): Source {
     config: s.config || {},
     lastError: s.last_error || null,
     projectIds: s.project_ids || [],
+    classification: s.classification || "internal",
+    stewardEmail: s.steward_email ?? null,
+    purpose: s.purpose ?? null,
+    awaitingApproval: Boolean(s.awaiting_approval),
   };
 }
 
@@ -253,13 +263,21 @@ export async function fetchSources(): Promise<Source[]> {
   return data.map(mapSource);
 }
 
-export async function createSource(body: { name: string; type: string; sync_schedule?: string; config?: Record<string, any> }): Promise<Source> {
+export interface SourceGovernance { classification?: string; steward_email?: string; purpose?: string }
+
+export async function createSource(body: { name: string; type: string; sync_schedule?: string; config?: Record<string, any> } & SourceGovernance): Promise<Source> {
   const s = await request<any>("/api/sources", { method: "POST", body, errorMessage: "Failed to create source" });
   return mapSource(s);
 }
 
-export async function updateSource(id: string, body: { name?: string; sync_schedule?: string; config?: SourceConfig }): Promise<Source> {
+export async function updateSource(id: string, body: { name?: string; sync_schedule?: string; config?: SourceConfig } & SourceGovernance): Promise<Source> {
   const s = await request<any>(`/api/sources/${id}`, { method: "PUT", body, errorMessage: "Failed to update source" });
+  return mapSource(s);
+}
+
+/** Approve indexing a source (administrators). */
+export async function approveSource(id: string): Promise<Source> {
+  const s = await request<any>(`/api/sources/${id}/approve`, { method: "POST", errorMessage: "Failed to approve source" });
   return mapSource(s);
 }
 

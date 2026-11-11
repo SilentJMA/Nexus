@@ -144,6 +144,15 @@ class DataSource(Base):
     sync_status: Mapped[SyncStatus] = mapped_column(
         Enum(SyncStatus, name="sync_status"), default=SyncStatus.idle,
     )
+    # Governance (migration 020): how sensitive the content is, who answers
+    # for it, why it is indexed, and whether an administrator approved that.
+    classification: Mapped[str] = mapped_column(String(16), default="internal", server_default="internal")
+    steward_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    purpose: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+    )
 
 
 # ---------------------------------------------------------------------------

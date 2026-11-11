@@ -72,6 +72,17 @@ class CredentialReentryRequiredError(DomainError):
         super().__init__(detail)
 
 
+class SourceAwaitingApprovalError(ConflictError):
+    def __init__(self, detail: str = "This source is awaiting approval by an administrator") -> None:
+        super().__init__(detail)
+
+
+class SourceGovernanceError(DomainError):
+    """A governance rule (classification, steward) refuses this change."""
+
+    status_code = 422
+
+
 # --- Project invariants ----------------------------------------------------
 
 
