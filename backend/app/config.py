@@ -174,6 +174,10 @@ class TranscriptionConfig(BaseModel):
 
 class IngestionConfig(BaseModel):
     enable_ocr: bool = False
+    # The optional OCR packages (surya-ocr, marker-pdf) carry licence terms that
+    # restrict commercial use. Set this once someone has read them and confirmed
+    # this installation may use them; with enable_ocr on and this off, startup fails.
+    ocr_terms_acknowledged: bool = False
     # Internal hosts sources may fetch from (hostnames, "*.corp.example", or CIDRs
     # like "10.0.0.0/8"). Everything non-public is refused otherwise; link-local
     # (cloud metadata) always is. See app/ingest_policy.py.

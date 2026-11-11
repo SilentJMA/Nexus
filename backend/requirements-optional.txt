@@ -11,5 +11,14 @@ crawl4ai>=0.6.0
 
 # OCR-based document ingestion (PDFs with images, scanned docs)
 # These pull in PyTorch — expect a large install.
+#
+# LICENCES TO REVIEW BEFORE USE. Unlike everything in requirements.txt these are
+# not permissively licensed:
+#   surya-ocr   code GPL-3.0-or-later; model weights under a modified
+#               OpenRAIL-M licence that limits commercial use
+#   marker-pdf  the same pair of licences
+# Check the current terms in each project's repository. Nexus refuses to start
+# with ingestion.enable_ocr: true until ingestion.ocr_terms_acknowledged: true
+# records that someone has. See docs/licenses/README.md.
 surya-ocr>=0.8.0
 marker-pdf>=1.0.0

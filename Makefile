@@ -1,4 +1,4 @@
-.PHONY: restore-drill test test-unit quickstart local docker prod doctor status update stop seed up down build logs db-shell schema-revision backend frontend dev lint test clean load-test backup restore
+.PHONY: lock lock-upgrade notices licenses audit restore-drill test test-unit quickstart local docker prod doctor status update stop seed up down build logs db-shell schema-revision backend frontend dev lint test clean load-test backup restore
 
 # One command from a fresh clone to a running stack. Asks which mode the
 # first time, then remembers it (NEXUS_MODE in .env).
@@ -136,3 +136,40 @@ restore-drill:
 	  --manifest "/backups/'"$$stamp"'.manifest.json" --erasures /backups/erasures.jsonl' || status=$$?; \
 	docker compose --profile backup run --rm -e DRILL_DB=$(DRILL_DB) backup drill-drop >/dev/null; \
 	exit $$status
+
+
+# ---------------------------------------------------------------------------
+# Supply chain (docs/wiki/11_development.md)
+# ---------------------------------------------------------------------------
+PY ?= backend/.venv/bin/python
+LOCK = uv pip compile backend/requirements.txt --universal --generate-hashes \
+	--python-version 3.12 --no-header --no-annotate -q -o backend/requirements.lock
+LOCK_HEADER = "\# Exact versions and hashes of everything requirements.txt pulls in, for every\n\# platform. The backend image installs from this file with --require-hashes.\n\# Regenerate with \`make lock\` after changing requirements.txt (\`make lock-upgrade\`\n\# to move to newer releases). Do not edit by hand.\n"
+
+# Rewrite backend/requirements.lock from requirements.txt, keeping the versions
+# already locked wherever requirements.txt still allows them. Needs uv.
+lock:
+	@sed -i.bak '/^\#/d' backend/requirements.lock 2>/dev/null; true
+	$(LOCK)
+	@printf $(LOCK_HEADER) | cat - backend/requirements.lock > backend/requirements.lock.tmp && mv backend/requirements.lock.tmp backend/requirements.lock
+	@unlink backend/requirements.lock.bak 2>/dev/null; true
+
+# The same, moving every package to the newest release requirements.txt allows.
+lock-upgrade:
+	$(LOCK) --upgrade
+	@printf $(LOCK_HEADER) | cat - backend/requirements.lock > backend/requirements.lock.tmp && mv backend/requirements.lock.tmp backend/requirements.lock
+
+# Rewrite THIRD_PARTY_NOTICES.md (install both dependency sets first).
+notices:
+	$(PY) scripts/gen_notices.py
+
+# Fail when a production dependency has a licence outside the allow-list.
+licenses:
+	$(PY) scripts/check_licenses.py
+
+# Known vulnerabilities in Python and npm production dependencies.
+audit:
+	-uvx -q pip-audit -r backend/requirements.lock --require-hashes --disable-pip -f json -o /tmp/nexus-pip-audit.json
+	$(PY) scripts/check_vulns.py pip /tmp/nexus-pip-audit.json
+	-cd frontend && npm audit --omit=dev --json > /tmp/nexus-npm-audit.json
+	$(PY) scripts/check_vulns.py npm /tmp/nexus-npm-audit.json

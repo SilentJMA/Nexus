@@ -165,3 +165,18 @@ def check_local_path(path: str | Path) -> Path:
         raise BlockedDestinationError(f"{path} is outside ingestion.local_path_roots")
     return resolved
 
+
+OCR_TERMS_MESSAGE = (
+    "ingestion.enable_ocr is on but ingestion.ocr_terms_acknowledged is not. The OCR packages "
+    "(surya-ocr, marker-pdf) are GPL-licensed code with model weights under terms that "
+    "limit commercial use. Have their licences reviewed (docs/licenses/README.md, "
+    "\"Optional OCR packages\"), then set ingestion.ocr_terms_acknowledged: true - or turn "
+    "ingestion.enable_ocr off."
+)
+
+
+def check_ocr_terms(settings) -> None:
+    """Refuse to start with OCR enabled until its licence terms are acknowledged."""
+    ingestion = settings.ingestion
+    if ingestion.enable_ocr and not ingestion.ocr_terms_acknowledged:
+        raise RuntimeError(OCR_TERMS_MESSAGE)

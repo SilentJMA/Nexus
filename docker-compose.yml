@@ -55,6 +55,10 @@ services:
       # Erasures are also appended here, next to the dumps, so a restored
       # database can be brought back in line with them.
       ERASURE_LEDGER_FILE: /backups/erasures.jsonl
+      # The application runs unprivileged. Empty = the owner of config.yaml,
+      # or uid 10001 when that is root. See backend/drop-privileges.sh.
+      NEXUS_UID: ${NEXUS_UID:-}
+      NEXUS_GID: ${NEXUS_GID:-}
     volumes:
       - nexus_backups:/backups
       # config.yaml is created from config.example.yaml by setup.sh before the

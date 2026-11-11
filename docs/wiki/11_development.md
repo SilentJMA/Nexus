@@ -102,9 +102,15 @@ flowchart LR
     PR[Pull request or push to main] --> B[Backend tests<br/>PostgreSQL 17 + pgvector service]
     PR --> F[Frontend<br/>tsc and next build]
     PR --> D[Docs<br/>every Mermaid block parses]
+    PR --> S[Supply chain<br/>vulnerabilities, licences, notices]
+    PR --> K[Secret scan]
+    PR --> I[Images<br/>build, run unprivileged, scan]
     B --> OK{All green?}
     F --> OK
     D --> OK
+    S --> OK
+    K --> OK
+    I --> OK
     OK -->|no| X[Merge blocked]
     OK -->|yes| M[Mergeable]
 ```
@@ -114,6 +120,64 @@ Check the diagrams locally with `npm install --no-save mermaid jsdom && node scr
 Frontend: `cd frontend && npx tsc --noEmit`.
 
 Load: `make load-test` (k6; 300 virtual users).
+
+## Supply chain
+
+What Nexus is built from is pinned, scanned and listed. Every check below runs in CI and has a
+`make` target for running it before you push.
+
+```mermaid
+flowchart LR
+    R[requirements.txt] -->|make lock| L[requirements.lock with hashes]
+    P[package-lock.json] --> A
+    L --> A[Vulnerability scan]
+    L --> G[Licence gate]
+    P --> G
+    L --> N[THIRD_PARTY_NOTICES.md]
+    P --> N
+    L -->|"pip install --require-hashes"| I[Backend image, base pinned by digest]
+    I --> T[Image scan, runs unprivileged]
+    L --> S[SBOMs]
+    P --> S
+    A -->|"finding not excepted, or exception expired"| X[CI fails]
+    G -->|"licence not allowed, no exception"| X
+    N -->|"file does not match the lock files"| X
+    T -->|"fixable high or critical"| X
+```
+
+| Check | Locally | Fails when |
+|---|---|---|
+| Python and npm vulnerabilities (`pip-audit`, `npm audit --omit=dev`) | `make audit` | a finding (npm: high or critical) is not in `docs/security/audit-allowlist.yml`, or its exception has passed its `expires` date |
+| Licence gate (`scripts/check_licenses.py`) | `make licenses` | a production dependency's licence is outside the allow-list and has no entry in `docs/licenses/exceptions.yml` |
+| Notices (`scripts/gen_notices.py --check`) | `make notices` rewrites the file | `THIRD_PARTY_NOTICES.md` does not list exactly what the lock files pin |
+| Secret scan (`gitleaks`) | - | something that looks like a credential is in the repository or its history |
+| Image scan (`trivy image`) | - | an image has a high or critical vulnerability for which a fix exists |
+| SBOMs (CycloneDX) | - | never; the two files are uploaded as the `sbom` build artifact |
+
+**Changing a Python dependency.** Edit `backend/requirements.txt`, then `make lock` (needs
+[uv](https://docs.astral.sh/uv/)) and `make notices`, and commit all three files.
+`backend/requirements.lock` holds the exact version and hashes of every package for every
+platform; the image installs from it with `--require-hashes`, so nothing that is not in the file
+can be installed. `make lock` keeps versions already locked; `make lock-upgrade` moves everything
+to the newest release `requirements.txt` allows. A test fails when an `==` pin in
+`requirements.txt` and the lock disagree, which is what a Dependabot pull request looks like until
+`make lock` has been run on it.
+
+**Exceptions expire.** A vulnerability you cannot fix yet goes into
+`docs/security/audit-allowlist.yml` with a reason and a date; after the date it fails the build
+again. A licence exception names the one licence it covers, so a package that changes its licence
+is looked at again. See [docs/licenses/README.md](../licenses/README.md).
+
+**Containers.** Base images are pinned by digest (Dependabot proposes new digests weekly). The
+backend container starts as root only long enough for `backend/drop-privileges.sh` to hand the
+uploads and backups volumes to an unprivileged user, then runs everything - the server and any
+`docker compose run backend ...` command - as that user: the owner of the mounted `config.yaml`,
+or uid 10001 when that is root (`NEXUS_UID` / `NEXUS_GID` override it). Volumes created by an older
+image keep working. The frontend container runs as uid 1001.
+
+**Optional OCR.** `surya-ocr` and `marker-pdf` are not permissively licensed. Nexus refuses to
+start with `ingestion.enable_ocr: true` until `ingestion.ocr_terms_acknowledged: true` records that
+someone has reviewed their terms.
 
 ## Verify by running it
 

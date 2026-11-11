@@ -146,6 +146,9 @@ evals:
 # document, with timestamps.
 # ---------------------------------------------------------------------------
 ingestion:
+  enable_ocr: false                # OCR for scanned PDFs (needs requirements-optional.txt)
+  ocr_terms_acknowledged: false    # required with enable_ocr: the OCR packages restrict
+                                   # commercial use - see docs/licenses/README.md
   transcription:
     enabled: true
     provider: local        # local = on this machine (no key, nothing leaves it) | openai = hosted

@@ -1,4 +1,5 @@
-FROM node:22-alpine AS base
+# Pinned by digest so a rebuild gets the same base; Dependabot moves the pin.
+FROM node:22-alpine@sha256:5b05da3f938f1c604b24c633646d48805a6667f378cb4908438616f3cc48a0bf AS base
 
 # --- Dependencies ---
 FROM base AS deps

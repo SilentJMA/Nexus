@@ -49,6 +49,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from app import privacy
     privacy.check_startup(settings)
 
+    from app.ingest_policy import check_ocr_terms
+    check_ocr_terms(settings)
+
     from app import audit_sink
     audit_sink.configure(settings)
 

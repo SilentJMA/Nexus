@@ -1,0 +1,67 @@
+# Dependencies whose licence is outside the allow-list in scripts/check_licenses.py,
+# and why each is acceptable. An entry applies to one licence string: when a
+# package changes its licence the gate fails again and the entry is reviewed.
+#
+#   package    name, or a pattern with * (npm scope included)
+#   ecosystem  python | npm
+#   licence    exactly what the package declares
+#   reason     why this use is acceptable
+#   reviewer   the person who checked it. "pending" = nobody has yet; the gate
+#              passes but says so on every run.
+exceptions:
+  - package: "@img/sharp-libvips-*"
+    ecosystem: npm
+    licence: LGPL-3.0-or-later
+    reason: >-
+      Prebuilt libvips image library pulled in by Next.js image optimisation. Used
+      unmodified as a separate shared library loaded at run time (dynamic use); not
+      linked into or combined with Nexus source.
+    reviewer: pending
+
+  - package: "@img/sharp-win32-*"
+    ecosystem: npm
+    licence: Apache-2.0 AND LGPL-3.0-or-later
+    reason: Same library as above; the Windows packages ship sharp (Apache-2.0) and libvips (LGPL) together, unmodified.
+    reviewer: pending
+
+  - package: "@img/sharp-wasm32"
+    ecosystem: npm
+    licence: Apache-2.0 AND LGPL-3.0-or-later AND MIT
+    reason: Same library as above, WebAssembly build; an optional package that is not installed on the platforms Nexus ships for.
+    reviewer: pending
+
+  - package: numpy
+    ecosystem: python
+    licence: BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0
+    reason: All parts are permissive; Zlib is the only one missing from the allow-list and carries no conditions beyond attribution.
+    reviewer: pending
+
+  - package: pillow
+    ecosystem: python
+    licence: MIT-CMU
+    reason: Permissive MIT-style licence (the historical PIL licence); attribution only.
+    reviewer: pending
+
+  - package: pypdfium2
+    ecosystem: python
+    licence: BSD-3-Clause, Apache-2.0, dependency licenses
+    reason: >-
+      The package is BSD-3-Clause or Apache-2.0; the bundled PDFium binary carries
+      permissive third-party licences (BSD, MIT, Apache-2.0 and similar). The
+      "dependency licenses" have not been read one by one.
+    reviewer: pending
+
+  - package: regex
+    ecosystem: python
+    licence: Apache-2.0 AND CNRI-Python
+    reason: CNRI-Python is the permissive licence of early Python releases; attribution only.
+    reviewer: pending
+
+  - package: tld
+    ecosystem: python
+    licence: MPL-1.1 OR GPL-2.0-only OR LGPL-2.1-or-later
+    reason: >-
+      A choice of three; none is on the allow-list. Used unmodified as an imported
+      library (a dependency of the web-page extractor), which MPL-1.1 and
+      LGPL-2.1-or-later both permit without affecting Nexus source.
+    reviewer: pending
