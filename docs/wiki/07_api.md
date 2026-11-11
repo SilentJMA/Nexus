@@ -83,7 +83,8 @@ curl -N -X POST http://localhost:3000/api/query \
 | GET | `/conversations` | your conversations |
 | GET / PATCH / DELETE | `/conversations/{id}` | read, rename, delete |
 | DELETE | `/conversations/{id}/messages/{message_id}` | delete an exchange (`mode=pair`) or everything after it (`mode=from`) |
-| GET | `/queries/recent` | recent questions |
+| GET | `/queries/recent` | your recent questions (everyone's for an administrator) |
+| GET | `/analytics` | question volume and source usage; `top_queries` only for administrators unless `privacy.show_top_queries_to_all` is on |
 
 ### Sources and projects
 
@@ -119,12 +120,11 @@ curl -N -X POST http://localhost:3000/api/query \
 | POST / DELETE | `/invitations/{id}/resend`, `/invitations/{id}` | resend, revoke |
 | GET / PUT | `/settings` | providers, search and cache settings |
 | POST | `/settings/test-provider`, `/settings/provider-models` | check a provider, list its models |
-| GET | `/analytics` | question volume, top questions, source usage, cache counters |
 | GET | `/analytics/cost` | spend today and over a window, by user and provider |
 | GET | `/admin/quality/summary` | scores, answer rate, trend, flags, unanswered questions, guardrail counts |
 | GET | `/admin/quality/evaluations` | evaluated answers (`days`, `flag`, `feedback`, `review`, `limit`, `offset`) |
 | GET | `/admin/quality/guardrail-events` | guardrail findings |
-| GET | `/audit-log` | who did what |
+| GET | `/audit-log` | who did what; each entry carries `user` (the actor's e-mail, `null` once erased) |
 | GET / POST | `/graph/stats`, `/graph/communities/rebuild` | knowledge graph |
 
 ### Public

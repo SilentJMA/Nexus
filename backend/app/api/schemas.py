@@ -170,6 +170,8 @@ class AuditLogResponse(BaseModel):
     resource: str
     details: dict[str, Any]
     created_at: str
+    # Who acted. Only the admin audit log fills it; None for an erased user.
+    user: str | None = None
 
     model_config = {"from_attributes": True}
 

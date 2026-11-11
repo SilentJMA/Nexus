@@ -189,6 +189,17 @@ network such as `10.20.0.0/16`) — list your intranet Confluence or self-hosted
 Cloud-metadata addresses are always refused. The same rule applies to **Test connection**.
 Local folders can be ingested only inside `ingestion.local_path_roots`.
 
+## Privacy
+
+What one person asks is not shown to another:
+
+| Data | Who sees it |
+|---|---|
+| Audit log | administrators |
+| Recent questions | each user sees their own; administrators see all |
+| "Most asked" list (Home, Usage) | administrators; everyone when `privacy.show_top_queries_to_all: true` |
+| Question volume, source usage | every signed-in user (counts only) |
+
 ## Limits and cost
 
 ```mermaid

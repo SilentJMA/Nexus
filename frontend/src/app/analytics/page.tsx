@@ -39,22 +39,24 @@ export default function AnalyticsPage() {
       </div>
 
       {/* Stats row */}
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className={`grid gap-4 ${loading || data?.top_queries ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
         <StatBox
           label={t("an.totalQueries")}
           value={loading ? "…" : (data?.total_queries ?? 0).toLocaleString()}
         />
-        <StatBox
-          label={t("an.uniquePatterns")}
-          value={loading ? "…" : (data?.top_queries?.length ?? 0).toLocaleString()}
-        />
+        {(loading || data?.top_queries) && (
+          <StatBox
+            label={t("an.uniquePatterns")}
+            value={loading ? "…" : (data?.top_queries?.length ?? 0).toLocaleString()}
+          />
+        )}
         <StatBox
           label={t("an.dataSources")}
           value={loading ? "…" : (data?.source_usage?.length ?? 0).toLocaleString()}
         />
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className={`grid gap-6 ${loading || data?.top_queries ? "lg:grid-cols-2" : ""}`}>
         {/* Query volume chart */}
         <div className="rounded-xl border border-border bg-card">
           <div className="border-b border-border px-5 py-4">
@@ -90,6 +92,7 @@ export default function AnalyticsPage() {
         </div>
 
         {/* Top queries */}
+        {(loading || data?.top_queries) && (
         <div className="rounded-xl border border-border bg-card">
           <div className="border-b border-border px-5 py-4">
             <h2 className="text-sm font-semibold text-card-foreground">{t("an.topQueries")}</h2>
@@ -97,7 +100,7 @@ export default function AnalyticsPage() {
           <div className="divide-y divide-border">
             {loading ? (
               <div className="px-5 py-8 text-center text-2sm text-muted-foreground">{t("common.loading")}</div>
-            ) : !data || data.top_queries.length === 0 ? (
+            ) : !data?.top_queries || data.top_queries.length === 0 ? (
               <div className="px-5 py-8 text-center text-2sm text-muted-foreground">{t("an.noQueries")}</div>
             ) : (
               data.top_queries.map((q, i) => (
@@ -111,6 +114,7 @@ export default function AnalyticsPage() {
             )}
           </div>
         </div>
+        )}
       </div>
 
       {/* Source usage */}

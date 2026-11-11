@@ -1002,8 +1002,10 @@ async def recent_queries(
     user: User = Depends(get_current_user),
     limit: int = 10,
 ) -> list[AuditLogResponse]:
+    """Recent questions: your own, or everyone's for an administrator."""
     db: AsyncSession = request.state.db
-    rows = await AuditRepository(db).recent_queries(limit)
+    only_user = None if user.role.value == "admin" else user.id
+    rows = await AuditRepository(db).recent_queries(limit, user_id=only_user)
     return [
         AuditLogResponse(
             id=str(r.id),
@@ -1019,7 +1021,7 @@ async def recent_queries(
 @router.get("/audit-log")
 async def list_audit_log(
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role("admin")),
     limit: int = 50,
     offset: int = 0,
 ) -> list[AuditLogResponse]:
@@ -1032,8 +1034,9 @@ async def list_audit_log(
             resource=r.resource,
             details=r.details or {},
             created_at=r.created_at.isoformat(),
+            user=email,
         )
-        for r in rows
+        for r, email in rows
     ]
 
 
@@ -1609,11 +1612,15 @@ async def get_analytics(
 ) -> dict[str, Any]:
     """Return aggregated analytics for the dashboard."""
     analytics = AnalyticsRepository(request.state.db)
+    # Question text across all users is for administrators, unless the
+    # installation opts everyone in. The key is absent, not empty, otherwise.
+    privacy = request.app.state.settings.privacy
+    show_top = user.role.value == "admin" or privacy.show_top_queries_to_all
     return {
         "period_days": days,
         "total_queries": await analytics.total_queries(days),
         "query_volume": await analytics.query_volume(days),
-        "top_queries": await analytics.top_queries(days),
+        **({"top_queries": await analytics.top_queries(days)} if show_top else {}),
         "source_usage": await analytics.source_usage(),
         # Process-wide counters since this worker started: cache hit/miss per layer
         # (embedding, rerank, answer) and LLM token usage incl. provider-cached reads.

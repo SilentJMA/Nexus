@@ -199,3 +199,10 @@ ingestion:
     model: base            # local: tiny | base | small | medium | large-v3   openai: whisper-1, gpt-4o-mini-transcribe
     language: ""           # "" = detect automatically, or "en", "fr", "ar", …
     max_upload_mb: 500
+
+# ---------------------------------------------------------------------------
+# Privacy — who may see what other people asked.
+# The audit log and other users' questions are always admin-only.
+# ---------------------------------------------------------------------------
+privacy:
+  show_top_queries_to_all: false   # true shows the "most asked" list to every signed-in user

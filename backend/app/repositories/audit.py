@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.schema import AuditLog
+from app.models.schema import AuditLog, User
 
 
 class AuditRepository:
@@ -45,27 +45,30 @@ class AuditRepository:
 
     # --- reads ----------------------------------------------------------------
 
-    async def recent_queries(self, limit: int = 10) -> list[AuditLog]:
-        """Audit rows where ``action='query'``, newest first."""
-        result = await self._db.execute(
-            select(AuditLog)
-            .where(AuditLog.action == "query")
-            .order_by(AuditLog.created_at.desc())
-            .limit(limit)
-        )
+    async def recent_queries(self, limit: int = 10, *, user_id: UUID | None = None) -> list[AuditLog]:
+        """Audit rows where ``action='query'``, newest first.
+
+        ``user_id`` restricts the result to that user's own questions; ``None``
+        returns everyone's and is for administrators only.
+        """
+        stmt = select(AuditLog).where(AuditLog.action == "query")
+        if user_id is not None:
+            stmt = stmt.where(AuditLog.user_id == user_id)
+        result = await self._db.execute(stmt.order_by(AuditLog.created_at.desc()).limit(limit))
         return list(result.scalars().all())
 
     async def list_all(
         self, limit: int = 50, offset: int = 0
-    ) -> list[AuditLog]:
-        """All audit rows, newest first, with pagination."""
+    ) -> list[tuple[AuditLog, str | None]]:
+        """All audit rows with the actor's e-mail (None once erased), newest first."""
         result = await self._db.execute(
-            select(AuditLog)
+            select(AuditLog, User.email)
+            .outerjoin(User, User.id == AuditLog.user_id)
             .order_by(AuditLog.created_at.desc())
             .limit(limit)
             .offset(offset)
         )
-        return list(result.scalars().all())
+        return [(row[0], row[1]) for row in result.all()]
 
     async def recent_for_user(
         self,

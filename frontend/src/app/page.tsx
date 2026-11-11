@@ -213,7 +213,7 @@ export default function Dashboard() {
               </div>
             ))}
           </div>
-          {analytics && analytics.top_queries.length > 0 && (
+          {analytics?.top_queries && analytics.top_queries.length > 0 && (
             <div className="mt-5 border-t border-border pt-4">
               <p className="mb-2 text-2xs font-semibold uppercase tracking-wide text-muted-foreground">{t("dash.mostAsked")}</p>
               <ul className="space-y-1.5">

@@ -155,6 +155,14 @@ How to use it:
 Admins can read the questions and answers listed here. Set `evals.store_text: false` if they
 should see scores only.
 
+## Who can read questions
+
+Question and answer text is personal data about the person who asked. The Quality page, the audit
+log and the cost breakdown are administrator-only; other users see only their own recent questions,
+and the "most asked" list is hidden from them unless `privacy.show_top_queries_to_all` is on. A
+test (`tests/test_privacy_access.py`) lists every endpoint that returns data about other users and
+asserts its role requirement, so a new one cannot ship open by accident.
+
 ## Offline evaluation
 
 For comparing configurations before rolling them out, `backend/eval/` runs a fixed set of

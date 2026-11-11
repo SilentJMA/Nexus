@@ -376,6 +376,8 @@ export interface AuditLogEntry {
   resource: string;
   details: Record<string, any>;
   created_at: string;
+  /** Who acted; null once that user has been deleted. */
+  user?: string | null;
 }
 
 export async function fetchAuditLog(limit = 50, offset = 0): Promise<AuditLogEntry[]> {
@@ -686,7 +688,8 @@ export interface AnalyticsData {
   period_days: number;
   total_queries: number;
   query_volume: Array<{ date: string; count: number }>;
-  top_queries: Array<{ query: string; count: number }>;
+  /** Absent unless the caller may see what other people asked. */
+  top_queries?: Array<{ query: string; count: number }>;
   source_usage: Array<{ source_name: string; source_type: string; document_count: number }>;
 }
 

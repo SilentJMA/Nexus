@@ -312,6 +312,14 @@ class GraphConfig(BaseModel):
     community_min_size: int = 3
 
 
+class PrivacyConfig(BaseModel):
+    """Who may see what other people asked."""
+
+    # The "most asked" list shows question text across all users. Admins always
+    # see it; everyone else only when this is on.
+    show_top_queries_to_all: bool = False
+
+
 class ServerConfig(BaseModel):
     host: str = "0.0.0.0"
     port: int = 8000
@@ -333,6 +341,7 @@ class Settings(BaseSettings):
     sync: SyncConfig = Field(default_factory=SyncConfig)
     guardrails: GuardrailsConfig = Field(default_factory=GuardrailsConfig)
     evals: EvalsConfig = Field(default_factory=EvalsConfig)
+    privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     # REDIS_URL is what docker-compose sets; without it every container would
     # dial its own localhost and silently fall back to in-process caching.
     redis_url: str = Field(default_factory=lambda: os.environ.get("REDIS_URL", "redis://localhost:6379/0"))
