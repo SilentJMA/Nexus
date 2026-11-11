@@ -143,6 +143,7 @@ async function request<T>(path: string, opts: RequestOptions<T> = {}): Promise<T
   const hasFallback = "fallback" in opts;
   try {
     const res = await fetch(`${API_BASE}${path}`, {
+      credentials: "include",
       method: opts.method ?? "GET",
       headers: buildHeaders(opts.auth !== false, opts.body !== undefined),
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
@@ -151,7 +152,7 @@ async function request<T>(path: string, opts: RequestOptions<T> = {}): Promise<T
       if (res.status === 401 && opts.auth !== false) {
         try {
           localStorage.removeItem("nexus-api-key");
-          window.location.href = "/setup";
+          if (!window.location.pathname.startsWith("/setup")) window.location.href = "/setup";
         } catch { /* SSR guard */ }
       }
       let detail = opts.errorMessage ?? `Request failed (${res.status})`;
@@ -487,6 +488,7 @@ export async function uploadFile(file: File, tags: string[] = []): Promise<Uploa
   } catch {}
 
   const res = await fetch(`${API_BASE}/api/uploads`, {
+      credentials: "include",
     method: "POST",
     headers,
     body: formData,
@@ -523,6 +525,7 @@ export async function testProvider(body: {
   // Result contract: never throws; failures come back as { ok: false, error }.
   try {
     const res = await fetch(`${API_BASE}/api/settings/test-provider`, {
+      credentials: "include",
       method: "POST",
       headers: apiHeaders(),
       body: JSON.stringify(body),
@@ -562,6 +565,7 @@ export async function fetchProviderModels(body: {
   // Result contract: never throws; failures come back as { ok: false, models: [], error }.
   try {
     const res = await fetch(`${API_BASE}/api/settings/provider-models`, {
+      credentials: "include",
       method: "POST",
       headers: apiHeaders(),
       body: JSON.stringify(body),
@@ -812,6 +816,7 @@ export function queryKnowledgeBase(
     async start(streamController) {
       try {
         const res = await fetch(`${API_BASE}/api/query`, {
+      credentials: "include",
           method: "POST",
           headers: apiHeaders(),
           body: JSON.stringify({
@@ -1020,4 +1025,37 @@ export async function acceptPolicy(policyVersion: string): Promise<void> {
     errorMessage: "Could not record acceptance",
   });
   policyPromise = null;
+}
+
+// ---------------------------------------------------------------------------
+// Sign-in
+// ---------------------------------------------------------------------------
+
+export interface AuthConfig {
+  sso_enabled: boolean;
+  provider_label: string | null;
+  login_url: string | null;
+  api_keys_enabled: boolean;
+  bootstrap_admin_configured: boolean;
+}
+
+export async function fetchAuthConfig(): Promise<AuthConfig | null> {
+  return request<AuthConfig | null>("/api/auth/config", { auth: false, fallback: null });
+}
+
+/**
+ * End the session. Clears a stored API key (key mode), ends the server-side
+ * session (single sign-on), then leaves through the identity provider's
+ * sign-out page when it has one.
+ */
+export async function signOut(): Promise<void> {
+  let next = "/setup";
+  try {
+    const res = await request<{ end_session_url?: string | null }>("/api/auth/logout", { method: "POST", body: {} });
+    if (res?.end_session_url) next = res.end_session_url;
+  } catch {
+    // Already signed out, or the server is unreachable: leave anyway.
+  }
+  try { localStorage.removeItem("nexus-api-key"); } catch { /* storage unavailable */ }
+  window.location.href = next;
 }

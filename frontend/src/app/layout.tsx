@@ -38,15 +38,16 @@ export default function RootLayout({
     }
 
     if (!isPublicPath) {
+      // Signed in by API key (stored here) or by session cookie (single
+      // sign-on: nothing is stored in the browser). The server decides.
       const key = localStorage.getItem("nexus-api-key");
-      if (!key) {
-        router.replace("/setup");
-        return;
-      }
       const apiBase = process.env.NEXT_PUBLIC_API_URL || "";
-      fetch(`${apiBase}/api/me`, { headers: { "DK-API-Key": key } })
+      fetch(`${apiBase}/api/me`, {
+        credentials: "include",
+        headers: key ? { "DK-API-Key": key } : {},
+      })
         .then((res) => {
-          if (!res.ok) {
+          if (res.status === 401 || res.status === 403) {
             localStorage.removeItem("nexus-api-key");
             router.replace("/setup");
           } else {

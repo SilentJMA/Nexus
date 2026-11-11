@@ -2,12 +2,17 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { useI18n } from "@/lib/i18n";
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || "";
 
 export default function SetupPage() {
   const router = useRouter();
+  const { t } = useI18n();
+  // Single sign-on: the page offers the provider's button and never asks for,
+  // shows or stores an API key.
+  const [sso, setSso] = useState<{ label: string; loginUrl: string; firstAdminByHand: boolean } | null>(null);
   const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -27,8 +32,24 @@ export default function SetupPage() {
         .then((data) => {
           if (cancelled) return;
           setBackendDown(false);
-          setCanCreateAdmin(!data.has_api_keys);
-          setChecking(false);
+          fetch(`${API_BASE}/api/auth/config`)
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+            .then((cfg) => {
+              if (cancelled) return;
+              if (cfg?.sso_enabled) {
+                // Already signed in (returning from the provider, or a live session)?
+                fetch(`${API_BASE}/api/me`, { credentials: "include" })
+                  .then((r) => { if (r.ok && !cancelled) router.replace("/"); })
+                  .catch(() => undefined);
+                const firstAdminByHand = !cfg.bootstrap_admin_configured && !data.has_users;
+                setSso({ label: cfg.provider_label || "SSO", loginUrl: `${API_BASE}${cfg.login_url}`, firstAdminByHand });
+                setCanCreateAdmin(firstAdminByHand && !data.has_api_keys);
+              } else {
+                setCanCreateAdmin(!data.has_api_keys);
+              }
+              setChecking(false);
+            });
         })
         .catch(() => {
           if (cancelled) return;
@@ -187,7 +208,9 @@ export default function SetupPage() {
               ? "Your admin account has been created."
               : canCreateAdmin
                 ? "No admin account exists yet. Create one to get started."
-                : "Enter your API key to connect."}
+                : sso
+                  ? t("signin.ssoIntro")
+                  : "Enter your API key to connect."}
           </p>
         </div>
 
@@ -259,6 +282,18 @@ export default function SetupPage() {
               </button>
             </div>
           </div>
+        ) : sso ? (
+          <div>
+            <a
+              href={sso.loginUrl}
+              style={{ ...btnStyle(false), display: "block", textAlign: "center", textDecoration: "none", boxSizing: "border-box", cursor: "pointer" }}
+            >
+              {t("signin.with", { provider: sso.label })}
+            </a>
+            <p style={{ marginTop: 12, fontSize: 12, textAlign: "center", color: "var(--text-secondary, #64748b)" }}>
+              {t("signin.ssoNote")}
+            </p>
+          </div>
         ) : (
           <form onSubmit={handleSubmit}>
             <label
@@ -290,7 +325,7 @@ export default function SetupPage() {
           </form>
         )}
 
-        {!generatedKey && (
+        {!generatedKey && !sso && (
           <div
             style={{
               marginTop: 24, padding: "14px 16px",

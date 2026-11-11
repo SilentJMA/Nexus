@@ -10,3 +10,24 @@
 # ---------------------------------------------------------------------------
 access:
   scope_by_project: false
+
+# ---------------------------------------------------------------------------
+# Single sign-on (OpenID Connect). Leave oidc_issuer empty to sign in with
+# personal API keys instead. Register this redirect address with your
+# identity provider:   https://<your host>/api/auth/callback
+# Set app.url to that host. OIDC_CLIENT_ID / OIDC_CLIENT_SECRET come from .env.
+# ---------------------------------------------------------------------------
+auth:
+  oidc_provider: ""                # name shown on the button: okta, entra, keycloak, google ...
+  oidc_issuer: ""                  # e.g. https://login.example.com/realms/acme
+  oidc_client_id: ${OIDC_CLIENT_ID:-}
+  oidc_client_secret: ${OIDC_CLIENT_SECRET:-}
+  default_role: member             # role when no group matches
+  groups_claim: groups
+  role_mapping: {}                 # e.g. {nexus-admins: admin, nexus-readers: viewer}; highest match wins
+  sync_role_on_login: true         # re-apply name and mapped role at every sign-in
+  allowed_email_domains: []        # e.g. [example.com]; empty = any
+  require_group: ""                # only members of this group may sign in
+  bootstrap_admin_email: ""        # this address becomes an admin at first sign-in
+  session_idle_minutes: 30         # signed out after this long without activity
+  session_max_hours: 12            # signed out this long after signing in, regardless

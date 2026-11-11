@@ -206,6 +206,39 @@ Everything Nexus reaches outside its own containers, and how to stop it.
 
 On a network with an egress allow-list, the run-time rows are the ones to permit.
 
+## Single sign-on
+
+Without it, people sign in by pasting a personal API key. With it, they use your identity provider
+and the browser stores no key.
+
+1. Register an application (confidential client, authorisation-code flow) with your identity
+   provider. Redirect address: `https://<host>/api/auth/callback`.
+2. Put the client id and secret in `.env` (`OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`).
+3. In `config.yaml` set `app.url` to `https://<host>` and fill in `auth`:
+
+```yaml
+auth:
+  oidc_provider: keycloak
+  oidc_issuer: https://login.example.com/realms/acme
+  role_mapping: {nexus-admins: admin, nexus-readers: viewer}   # highest match wins
+  default_role: member
+  bootstrap_admin_email: you@example.com    # becomes an admin at first sign-in
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `auth.groups_claim` | `groups` | the claim that lists a user's groups |
+| `auth.role_mapping` | `{}` | group to role; no match gives `default_role` |
+| `auth.sync_role_on_login` | `true` | name and mapped role are re-applied at each sign-in |
+| `auth.allowed_email_domains` | `[]` | only these domains may sign in |
+| `auth.require_group` | empty | only members of this group may sign in |
+| `auth.bootstrap_admin_email` | empty | first sign-in of this address is an admin, so a fresh install has one |
+| `auth.session_idle_minutes` | 30 | sign-out after inactivity |
+| `auth.session_max_hours` | 12 | sign-out after this long regardless |
+
+Multi-factor authentication, password rules and leaver handling stay with the identity provider.
+API keys keep working for scripts and the MCP server.
+
 ## Read access
 
 By default every signed-in user can search and list every project and source, and the app says so

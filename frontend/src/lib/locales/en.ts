@@ -929,4 +929,9 @@ export const en: Record<string, string> = {
   "st.loc.local": "Runs on your infrastructure",
   "st.loc.hosted": "Hosted: content leaves your network",
   "st.loc.notAllowed": "Not allowed by this installation's policy",
+
+  // ---- Sign-in ----
+  "signin.with": "Sign in with {provider}",
+  "signin.ssoIntro": "Sign in with your organisation account.",
+  "signin.ssoNote": "You will return here once you have signed in. No key is stored in this browser.",
 };

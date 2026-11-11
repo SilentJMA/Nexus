@@ -172,6 +172,15 @@ Colours are CSS variables defined once for light and dark themes and exposed to 
 those rather than literal colours so both themes stay correct. Semantic status colours
 (emerald = good, amber = attention, red = problem) are used consistently for scores and health.
 
+## Signing in
+
+`/setup` asks the API how this installation signs people in (`GET /api/auth/config`). With single
+sign-on it shows one button, "Sign in with <provider>", and hides the key field; the browser then
+holds only an `HttpOnly` session cookie that page scripts cannot read. Without it, the page takes a
+personal API key and keeps it in `localStorage` as before. Every request is sent with credentials;
+a `401` returns the user to `/setup`; **Log out** calls `POST /api/auth/logout` and then leaves
+through the provider's sign-out page when there is one.
+
 ## Different users, different worlds
 
 The pages do not filter anything themselves: Projects, Sources, the project picker on Ask, uploads

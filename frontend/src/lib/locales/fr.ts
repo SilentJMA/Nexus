@@ -895,4 +895,9 @@ export const fr: Record<string, string> = {
   "st.loc.local": "S'exécute sur votre infrastructure",
   "st.loc.hosted": "Hébergé : le contenu quitte votre réseau",
   "st.loc.notAllowed": "Non autorisé par la politique de cette installation",
+
+  // ---- Sign-in ----
+  "signin.with": "Se connecter avec {provider}",
+  "signin.ssoIntro": "Connectez-vous avec votre compte d'entreprise.",
+  "signin.ssoNote": "Vous reviendrez ici une fois connecté. Aucune clé n'est stockée dans ce navigateur.",
 };

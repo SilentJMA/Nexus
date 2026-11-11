@@ -11,8 +11,7 @@ import {
   fetchNotifications,
   markNotificationsRead,
   type CurrentUser,
-  type Notification,
-} from "@/lib/api";
+  type Notification, signOut } from "@/lib/api";
 
 const KIND_DOT: Record<Notification["kind"], string> = {
   info: "bg-primary",
@@ -283,10 +282,7 @@ export default function Header({
                 </div>
                 <div className="border-t border-border pt-1">
                   <button
-                    onClick={() => {
-                      localStorage.removeItem("nexus-api-key");
-                      window.location.href = "/setup";
-                    }}
+                    onClick={() => { void signOut(); }}
                     className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-2sm text-destructive hover:bg-accent"
                   >
                     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>

@@ -893,4 +893,9 @@ export const ar: Record<string, string> = {
   "st.loc.local": "يعمل على بنيتك التحتية",
   "st.loc.hosted": "مستضاف: المحتوى يغادر شبكتك",
   "st.loc.notAllowed": "غير مسموح به وفق سياسة هذا التثبيت",
+
+  // ---- Sign-in ----
+  "signin.with": "تسجيل الدخول عبر {provider}",
+  "signin.ssoIntro": "سجّل الدخول بحساب مؤسستك.",
+  "signin.ssoNote": "ستعود إلى هنا بعد تسجيل الدخول. لا يُخزَّن أي مفتاح في هذا المتصفح.",
 };

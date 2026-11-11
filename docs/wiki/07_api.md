@@ -5,20 +5,68 @@ Everything the web UI does goes through this API. Base path: `/api`. Interactive
 
 ## Authentication
 
+Three ways in, tried in this order. A request that presents a key or a token is judged on that
+alone.
+
 ```mermaid
 flowchart LR
     R[Request] --> K{DK-API-Key header?}
-    K -->|yes| H[Hash → look up key] --> U[User + role]
+    K -->|yes| H[Hash and look up the key] --> U[User and role]
     K -->|no| B{Authorization: Bearer?}
-    B -->|yes| O[Verify OIDC token against issuer keys] --> U
-    B -->|no| X[401]
+    B -->|yes| O[Verify the token against the issuer's keys] --> U
+    B -->|no| C{Session cookie?}
+    C -->|no| X[401]
+    C -->|yes| V{Known, not idle too long, not past its lifetime?}
+    V -->|no| X
+    V -->|yes| W{A write? Then Origin or Referer must be ours}
+    W -->|no| F[403]
+    W -->|yes| U
 ```
 
 - **API key:** `DK-API-Key: dk_…`. Create keys under Profile → API Keys. A key is shown once.
-- **OIDC:** a bearer token from your identity provider, when `auth.oidc_*` is configured. A
-  first-time user is created with `auth.default_role`.
+- **Bearer token:** a token from your identity provider, when `auth.oidc_*` is configured.
+- **Browser session:** with single sign-on configured, people sign in through the identity
+  provider and the browser holds only an `HttpOnly` session cookie. No key is stored in the browser.
 - **Roles:** `admin` (everything), `member` (query, manage sources and projects), `viewer`
   (query only). Admin-only endpoints are marked ★ below.
+
+### Signing in through the identity provider
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant N as Nexus
+    participant I as Identity provider
+    B->>N: GET /api/auth/login
+    N->>N: remember state, nonce and PKCE verifier (10 minutes, single use)
+    N-->>B: redirect to the provider (code challenge S256)
+    B->>I: sign in
+    I-->>B: redirect to /api/auth/callback with code and state
+    B->>N: GET /api/auth/callback
+    N->>N: state must match and is consumed
+    N->>I: exchange code (client secret and PKCE verifier)
+    I-->>N: ID token
+    N->>N: verify signature, issuer, audience, expiry, nonce, verified e-mail
+    N->>N: gates (allowed domains, required group), then create or update the user, map groups to a role
+    N-->>B: session cookie (HttpOnly, SameSite=Lax, Secure over HTTPS), redirect to /
+```
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/auth/config` | public: is single sign-on on, the provider's name, the sign-in address |
+| GET | `/auth/login` | start sign-in (redirects to the provider) |
+| GET | `/auth/callback` | finish sign-in; a refusal is a plain page with the reason |
+| POST | `/auth/logout` | end the session; returns the provider's sign-out address when it has one |
+| GET ★ | `/admin/sessions` | active sessions: id prefix, user, created, last seen, address |
+| DELETE ★ | `/admin/sessions/{id}` | end one session now |
+
+Sessions end after `auth.session_idle_minutes` without activity (default 30) and
+`auth.session_max_hours` after sign-in whatever the activity (default 12). Deleting a user,
+changing their role, or the admin action above ends their sessions immediately. The database stores
+only a hash of the session token. The ID token is not stored, and no long-lived refresh is requested.
+
+Audit entries: `login_success`, `login_failure` (a reason code and a fingerprint of the address,
+never the address), `logout`, `session_revoked`.
 
 ## Asking a question
 

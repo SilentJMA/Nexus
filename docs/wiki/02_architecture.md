@@ -131,7 +131,7 @@ sequenceDiagram
 ```mermaid
 flowchart LR
     A[Request] --> H[Security headers]
-    H --> AU{API key or OIDC token?}
+    H --> AU{API key, bearer token or session cookie?}
     AU -->|no| X1[401]
     AU -->|yes| RL{Within hourly request limit?}
     RL -->|no| X2[429]
