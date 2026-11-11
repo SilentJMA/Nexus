@@ -79,15 +79,24 @@ class AnalyticsRepository:
         )
         return result.scalar() or 0
 
-    async def source_usage(self) -> list[dict[str, Any]]:
-        """Document counts per source, summed across the embedding tables."""
+    async def source_usage(self, only_source_ids: set | None = None) -> list[dict[str, Any]]:
+        """Document counts per source, summed across the embedding tables.
+
+        ``only_source_ids`` narrows the result to those sources (an empty set
+        yields nothing); ``None`` counts every source.
+        """
         usage: list[dict[str, Any]] = []
+        if only_source_ids is not None and not only_source_ids:
+            return usage
         for tbl in _EMBEDDING_TABLES:
-            result = await self._db.execute(
+            stmt = (
                 select(DataSource.name, DataSource.type, func.count(tbl.id).label("doc_count"))
                 .join(DataSource, DataSource.id == tbl.source_id)
                 .group_by(DataSource.name, DataSource.type)
             )
+            if only_source_ids is not None:
+                stmt = stmt.where(DataSource.id.in_(only_source_ids))
+            result = await self._db.execute(stmt)
             for row in result.fetchall():
                 usage.append({
                     "source_name": row.name,

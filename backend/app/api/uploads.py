@@ -236,10 +236,15 @@ async def list_uploads(
     )
     sources = result.scalars().all()
 
+    from app.access import read_scope
+    readable = await (await read_scope(db, user, request.app.state.settings)).readable_source_ids(db)
+
     responses = []
     for s in sources:
         cfg = s.config or {}
         if not cfg.get("upload"):
+            continue
+        if readable is not None and s.id not in readable:
             continue
 
         doc_count_result = await db.execute(
@@ -282,6 +287,9 @@ async def delete_upload(
 ) -> None:
     """Delete an uploaded file and its embeddings."""
     db: AsyncSession = request.state.db
+    from app.access import read_scope
+    if not await (await read_scope(db, user, request.app.state.settings)).can_touch_source(db, uuid.UUID(upload_id)):
+        raise HTTPException(status_code=404, detail="Upload not found")
     uid = uuid.UUID(upload_id)
 
     result = await db.execute(select(DataSource).where(DataSource.id == uid))
@@ -412,6 +420,9 @@ async def reprocess_upload(
 ) -> dict[str, str]:
     """Transcribe an audio / video upload again (after an error, or a model change)."""
     db: AsyncSession = request.state.db
+    from app.access import read_scope
+    if not await (await read_scope(db, user, request.app.state.settings)).can_touch_source(db, uuid.UUID(upload_id)):
+        raise HTTPException(status_code=404, detail="Upload not found")
     source = await db.get(DataSource, uuid.UUID(upload_id))
     cfg = (source.config or {}) if source else {}
     if source is None or not cfg.get("upload") or cfg.get("kind") not in ("audio", "video"):

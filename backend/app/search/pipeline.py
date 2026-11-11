@@ -150,7 +150,19 @@ class SearchPipeline:
         project_ids: list[str] | None = None,
         tools: list[str] | None = None,
         filters: SearchFilters | None = None,
+        *,
+        restricted: bool = False,
     ) -> SearchResult:
+        """Search the listed projects.
+
+        ``restricted`` decides what an empty ``project_ids`` means. False (the
+        default, for callers that are not acting for a scoped user): search
+        every source. True: search exactly the listed projects, so an empty
+        list finds nothing. Routes acting for a user pass the scope computed
+        by ``app.access`` and never rely on the empty-means-everything rule.
+        """
+        if restricted and not project_ids:
+            return SearchResult(evidence=[], active_tools=[], fused_count=0, rerank_ran=False)
         available_retrievers = {
             "vector": self._vector_search,
             "fulltext": self._fulltext_search,

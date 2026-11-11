@@ -75,6 +75,19 @@ class ProjectsRepository:
             raise ProjectNotFoundError()
         return await self._with_counts(project)
 
+    async def readable_project_ids(self, user: User) -> set[UUID] | None:
+        """Projects ``user`` may read; ``None`` means every project (instance admins).
+
+        Anyone else — viewers included — reads the projects they have a
+        membership row in, whatever its role.
+        """
+        if user.role == UserRole.admin:
+            return None
+        rows = await self._db.scalars(
+            select(ProjectMember.project_id).where(ProjectMember.user_id == user.id)
+        )
+        return set(rows)
+
     async def editable_project_ids(self, user: User) -> set[UUID] | None:
         """Projects ``user`` may change; ``None`` means every project (instance admins)."""
         if user.role == UserRole.admin:

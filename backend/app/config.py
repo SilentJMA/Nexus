@@ -329,6 +329,14 @@ class PrivacyConfig(BaseModel):
     show_top_queries_to_all: bool = False
 
 
+class AccessConfig(BaseModel):
+    # On: a user reads only the projects they are a member of (admins read
+    # all), in search, listings and the MCP server. Off: every signed-in user
+    # reads everything. Off by default so an upgrade does not hide anything;
+    # run scripts/grant_all_memberships.py before turning it on.
+    scope_by_project: bool = False
+
+
 class ComplianceConfig(BaseModel):
     # Users must accept the current acceptable-use policy before asking.
     require_policy_acceptance: bool = False
@@ -362,6 +370,7 @@ class Settings(BaseSettings):
     evals: EvalsConfig = Field(default_factory=EvalsConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     compliance: ComplianceConfig = Field(default_factory=ComplianceConfig)
+    access: AccessConfig = Field(default_factory=AccessConfig)
     # REDIS_URL is what docker-compose sets; without it every container would
     # dial its own localhost and silently fall back to in-process caching.
     redis_url: str = Field(default_factory=lambda: os.environ.get("REDIS_URL", "redis://localhost:6379/0"))

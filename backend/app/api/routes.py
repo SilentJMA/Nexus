@@ -44,6 +44,7 @@ from app.repositories.sources import SourcesRepository, SourceWithDetails
 from app.repositories.policy import PolicyRepository
 from app.repositories.users import UsersRepository
 from app.policy import current_policy
+from app.access import read_scope
 from app.settings_store import SettingsResponse, SettingsStore, SettingsUpdateRequest
 from app.providers.registry import provider_readiness
 from app.api.ratelimit import check_rate_limit, check_rate_limit_anon, check_token_budget, track_token_usage, get_usage_stats
@@ -403,11 +404,15 @@ async def query(
     db: AsyncSession = request.state.db
     conversations_repo = ConversationsRepository(db)
 
+    # What this question may search: the requested projects, narrowed to the
+    # ones the user can read. Asking for a project they cannot read is a 403.
+    scope = await (await read_scope(db, user, settings)).query_projects(db, body.project_ids)
+
     conversation = await conversations_repo.get_or_create(
         user_id=user.id,
         conversation_id=body.conversation_id,
         title=query_text.strip()[:80] or "New conversation",
-        project_ids=body.project_ids,
+        project_ids=scope.project_ids,
     )
 
     history_rows = await conversations_repo.recent_messages(
@@ -454,7 +459,8 @@ async def query(
 
         async for evt in orchestrator.query(
             text=query_text,
-            project_ids=body.project_ids,
+            project_ids=scope.project_ids,
+            restricted=scope.restricted,
             pipeline=pipeline,
             history=history,
             tools=body.tools,
@@ -487,7 +493,7 @@ async def query(
         try:
             await _record_audit(
                 db, user.id, "query", f"conversations/{conversation_id}",
-                {"query": query_text, "project_ids": body.project_ids, "results": len(evidence)},
+                {"query": query_text, "project_ids": scope.project_ids, "results": len(evidence)},
             )
             assistant_msg = await conversations_repo.add_message(
                 conversation.id, "assistant", "".join(answer_parts), citations=evidence
@@ -775,12 +781,22 @@ async def delete_message(
 # Data Sources
 # ---------------------------------------------------------------------------
 
+async def _ensure_source_access(request: Request, user: User, source_id: UUID) -> None:
+    """Under project scoping, hide sources the user cannot read (404, not 403)."""
+    db: AsyncSession = request.state.db
+    scope = await read_scope(db, user, request.app.state.settings)
+    if not await scope.can_touch_source(db, source_id):
+        raise SourceNotFoundError()
+
+
 @router.get("/sources")
 async def list_sources(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> list[SourceResponse]:
-    sources = await SourcesRepository(request.state.db).list_with_details()
+    db: AsyncSession = request.state.db
+    scope = await read_scope(db, user, request.app.state.settings)
+    sources = await SourcesRepository(db).list_with_details(await scope.readable_source_ids(db))
     return [_source_response(d) for d in sources]
 
 
@@ -807,6 +823,7 @@ async def update_source(
     request: Request,
     user: User = Depends(require_writer),
 ) -> SourceResponse:
+    await _ensure_source_access(request, user, source_id)
     db: AsyncSession = request.state.db
     repo = SourcesRepository(db)
     await repo.update(source_id, name=body.name, config=body.config, sync_schedule=body.sync_schedule)
@@ -823,6 +840,7 @@ async def sync_source(
     request: Request,
     user: User = Depends(require_writer),
 ) -> dict[str, str]:
+    await _ensure_source_access(request, user, source_id)
     db: AsyncSession = request.state.db
     source = await SourcesRepository(db).get(source_id)
     if source is None:
@@ -868,6 +886,7 @@ async def test_source_connection(
     config = dict(body.config or {})
     source_type = body.type
     if body.source_id:
+        await _ensure_source_access(request, user, UUID(body.source_id))
         source = await SourcesRepository(request.state.db).get(UUID(body.source_id))
         if source is None:
             raise SourceNotFoundError()
@@ -885,6 +904,7 @@ async def validate_saved_source(
     user: User = Depends(require_writer),
 ) -> dict[str, Any]:
     """Run the connection checks against a saved source's stored credentials."""
+    await _ensure_source_access(request, user, source_id)
     from app.connectors.validate import validate_source
     from app.secrets import decrypt_config
 
@@ -901,6 +921,7 @@ async def delete_source(
     request: Request,
     user: User = Depends(require_writer),
 ) -> None:
+    await _ensure_source_access(request, user, source_id)
     db: AsyncSession = request.state.db
     source = await SourcesRepository(db).delete(source_id)
     await _record_audit(db, user.id, "delete_source", f"sources/{source_id}", {"name": source.name})
@@ -931,9 +952,11 @@ async def list_projects(
 ) -> list[ProjectResponse]:
     repo = ProjectsRepository(request.state.db)
     editable = await repo.editable_project_ids(user)
+    scope = await read_scope(request.state.db, user, request.app.state.settings)
     return [
         _project_response(p, can_edit=editable is None or p.project.id in editable)
         for p in await repo.list_with_counts()
+        if scope.can_read_project(p.project.id)
     ]
 
 
@@ -974,6 +997,7 @@ async def list_project_sources(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> list[SourceResponse]:
+    (await read_scope(request.state.db, user, request.app.state.settings)).ensure_project(project_id)
     sources = await SourcesRepository(request.state.db).list_for_project(project_id)
     return [_source_response(d) for d in sources]
 
@@ -1733,13 +1757,14 @@ async def get_analytics(
     # Question text across all users is for administrators, unless the
     # installation opts everyone in. The key is absent, not empty, otherwise.
     privacy = request.app.state.settings.privacy
+    scope = await read_scope(request.state.db, user, request.app.state.settings)
     show_top = user.role.value == "admin" or privacy.show_top_queries_to_all
     return {
         "period_days": days,
         "total_queries": await analytics.total_queries(days),
         "query_volume": await analytics.query_volume(days),
         **({"top_queries": await analytics.top_queries(days)} if show_top else {}),
-        "source_usage": await analytics.source_usage(),
+        "source_usage": await analytics.source_usage(await scope.readable_source_ids(request.state.db)),
         # Process-wide counters since this worker started: cache hit/miss per layer
         # (embedding, rerank, answer) and LLM token usage incl. provider-cached reads.
         "cache": answer_cache.stats(),
@@ -1770,13 +1795,34 @@ async def graph_stats(
 ) -> dict[str, Any]:
     """Counts across the graph tables — useful for the Sources/Admin panels."""
     db: AsyncSession = request.state.db
+    enabled = request.app.state.settings.graph.enabled
+    scope = await read_scope(db, user, request.app.state.settings)
+    readable = await scope.readable_source_ids(db)
+    if readable is not None:
+        # Count only what was extracted from sources this user can read.
+        # Communities span sources, so they are not attributed to anyone.
+        ids = list(readable)
+        counts = (await db.execute(
+            text(
+                "SELECT (SELECT COUNT(*) FROM entities WHERE source_id = ANY(:ids)), "
+                "(SELECT COUNT(*) FROM relations WHERE source_id = ANY(:ids) AND valid_to IS NULL), "
+                "(SELECT COUNT(*) FROM relations WHERE source_id = ANY(:ids))"
+            ),
+            {"ids": ids},
+        )).one()
+        return {
+            "enabled": enabled,
+            "entities": int(counts[0]),
+            "relations_live": int(counts[1]),
+            "relations_superseded": int(counts[2]) - int(counts[1]),
+            "communities": 0,
+        }
     entities = (await db.execute(text("SELECT COUNT(*) FROM entities"))).scalar_one()
     relations_live = (
         await db.execute(text("SELECT COUNT(*) FROM relations WHERE valid_to IS NULL"))
     ).scalar_one()
     relations_total = (await db.execute(text("SELECT COUNT(*) FROM relations"))).scalar_one()
     communities = (await db.execute(text("SELECT COUNT(*) FROM communities"))).scalar_one()
-    enabled = request.app.state.settings.graph.enabled
     return {
         "enabled": enabled,
         "entities": int(entities),

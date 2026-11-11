@@ -95,8 +95,12 @@ class SourcesRepository:
             project_ids=await self.project_ids(source.id),
         )
 
-    async def list_with_details(self) -> list[SourceWithDetails]:
-        return [await self._details_for(s) for s in await self.list_all()]
+    async def list_with_details(self, only_ids: set[UUID] | None = None) -> list[SourceWithDetails]:
+        """Every source, or only those in ``only_ids`` (an empty set lists none)."""
+        sources = await self.list_all()
+        if only_ids is not None:
+            sources = [s for s in sources if s.id in only_ids]
+        return [await self._details_for(s) for s in sources]
 
     async def list_for_project(self, project_id: UUID) -> list[SourceWithDetails]:
         result = await self._db.execute(

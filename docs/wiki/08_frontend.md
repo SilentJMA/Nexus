@@ -172,6 +172,13 @@ Colours are CSS variables defined once for light and dark themes and exposed to 
 those rather than literal colours so both themes stay correct. Semantic status colours
 (emerald = good, amber = attention, red = problem) are used consistently for scores and health.
 
+## Different users, different worlds
+
+The pages do not filter anything themselves: Projects, Sources, the project picker on Ask, uploads
+and the usage counts render what the API returns, and the API returns only what the signed-in user
+can read when project scoping is on. Selecting a project you have lost access to produces the
+API's `403` message in the chat.
+
 ## No third-party assets
 
 The interface loads nothing from another origin. The Inter font is bundled in `src/fonts` (SIL Open

@@ -88,6 +88,9 @@ curl -N -X POST http://localhost:3000/api/query \
 
 ### Sources and projects
 
+With `access.scope_by_project` on, every listing here returns only the projects the caller is a
+member of and the sources linked to them; administrators see everything.
+
 | Method | Path | Purpose |
 |---|---|---|
 | GET / POST | `/sources` | list, create |
@@ -160,7 +163,8 @@ daily cost ceiling. The body says which.
 |---|---|
 | 400 / 422 | the request is malformed — the `detail` field says how |
 | 401 | missing or invalid credentials |
-| 403 | your role may not do this |
-| 404 | not found (or not yours) |
+| 403 | your role may not do this, or (with project scoping) the project is outside what you can read |
+| 404 | not found (or not yours, including a source outside your projects) |
+| 428 | accept the acceptable-use policy first (`detail.code` = `policy_acceptance_required`) |
 | 409 | conflicts with current state, e.g. a sync is already running |
 | 429 | a rate, token or cost limit |

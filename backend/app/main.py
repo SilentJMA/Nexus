@@ -46,6 +46,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from app.schema_sync import ensure_schema
     await ensure_schema(engine, settings.database.url, enabled=settings.database.auto_migrate)
 
+    if not settings.access.scope_by_project:
+        logging.getLogger(__name__).warning(
+            "Read access is instance-wide: every signed-in user can search and list every "
+            "project and source. Set access.scope_by_project: true to limit users to the "
+            "projects they are members of (run scripts/grant_all_memberships.py first)."
+        )
+
     # Provider registry
     registry = ProviderRegistry(settings.providers)
 

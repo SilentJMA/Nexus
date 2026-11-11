@@ -67,6 +67,7 @@ sequenceDiagram
 
     B->>R: question + project ids
     R->>R: rate limit, token budget, cost ceiling
+    R->>R: scope: requested projects ∩ projects the user can read (403 if outside)
     R->>G: check the question
     alt blocked
         G-->>B: error event (guardrail_blocked)
@@ -138,8 +139,13 @@ flowchart LR
     TB -->|no| X3[429]
     TB -->|yes| CC{Instance under daily cost ceiling?}
     CC -->|no| X4[429]
-    CC -->|yes| OK[Handle request]
+    CC -->|yes| SC{Projects in the request readable by this user?}
+    SC -->|no| X5[403]
+    SC -->|yes| OK[Handle request within that scope]
 ```
+
+The scope step applies when `access.scope_by_project` is on; see
+[Read access](09_configuration.md#read-access).
 
 Limits live in Redis. If Redis is unreachable the app keeps working and logs a warning that
 limits are not being enforced.

@@ -72,7 +72,8 @@ flowchart TB
 - **REST API** — everything the UI does, authenticated with an API key. See [7. API](07_api.md).
 - **MCP server** — exposes search tools (`search`, `search_slack`, `search_code`, `search_wiki`,
   `who_knows`, `recent_prs`, `ripgrep_code`) to any MCP-compatible client:
-  `python -m app.mcp` from `backend/`.
+  `python -m app.mcp` from `backend/`. With project scoping on it needs `NEXUS_MCP_API_KEY` and
+  searches as that key's user.
 
 ## Getting started
 

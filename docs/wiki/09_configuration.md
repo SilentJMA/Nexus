@@ -206,6 +206,44 @@ Everything Nexus reaches outside its own containers, and how to stop it.
 
 On a network with an egress allow-list, the run-time rows are the ones to permit.
 
+## Read access
+
+By default every signed-in user can search and list every project and source, and the app says so
+in a startup warning. `access.scope_by_project: true` limits each user to the projects they are a
+member of.
+
+```mermaid
+flowchart TD
+    U[User] --> R{Role}
+    R -->|admin| ALL[Reads every project and source]
+    R -->|member or viewer| M[Reads projects they have a membership in]
+    M --> S[A source is readable when it is linked to a readable project]
+    S --> Q[Ask: searches the selected projects<br/>empty selection = all readable projects<br/>a project outside the scope = 403]
+    S --> L[Projects, Sources, uploads, usage counts,<br/>graph counts: readable ones only]
+    S --> C[Answer cache: keyed by the effective scope,<br/>so answers are never shared across scopes]
+```
+
+| Situation | Behaviour with scoping on |
+|---|---|
+| A question with no projects selected | searches every project the user can read, never "everything" |
+| A question naming a project the user cannot read | `403`, nothing is searched |
+| A user with no memberships | answers "no matching documents"; lists are empty |
+| A source linked to no project | visible to administrators only. The person who creates a source can still attach it to a project they edit; until then only they (by its id) and administrators can act on it |
+| A source in someone else's project, addressed by id | `404` |
+| An old conversation whose project the user has since lost | the stored text and citations stay readable; nothing is searched again |
+| The MCP server | acts as one user: it needs `NEXUS_MCP_API_KEY`, refuses to start without it, and sees only that user's projects. `ripgrep_code` is unavailable because cloned repositories are not tied to projects |
+
+**Turning it on for an existing installation**
+
+```bash
+cd backend
+python -m scripts.grant_all_memberships --dry-run   # what would be added
+python -m scripts.grant_all_memberships             # every non-admin user joins every project
+```
+
+Then set `access.scope_by_project: true`, restart, and remove memberships project by project.
+Per-document permissions from the source systems are not mirrored: access is per project.
+
 ## Privacy
 
 What one person asks is not shown to another:

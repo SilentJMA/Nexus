@@ -7,6 +7,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import subprocess
 from typing import Any
 
@@ -41,6 +42,17 @@ def _build_mcp_filters(
 TOP_K = 20
 
 
+from app.access import AccessConfigurationError as McpConfigurationError  # noqa: E402
+
+
+async def _scoped_each(project_ids: list[str] | None, run, top_k: int) -> str:
+    """Run a single-project query over each readable project and merge."""
+    merged: list[Any] = []
+    for pid in project_ids or []:
+        merged.extend(json.loads(await run(pid)))
+    return json.dumps(merged[:top_k], indent=2)
+
+
 def _create_mcp_server() -> FastMCP:
     """Build and return a configured FastMCP server with all retrieval tools."""
     mcp = FastMCP(
@@ -49,6 +61,13 @@ def _create_mcp_server() -> FastMCP:
     )
 
     settings = load_settings()
+    scoped = bool(settings.access.scope_by_project)
+    api_key = os.environ.get("NEXUS_MCP_API_KEY", "").strip()
+    if scoped and not api_key:
+        raise McpConfigurationError(
+            "access.scope_by_project is on, so the MCP server acts as one user and needs that "
+            "user's API key. Set NEXUS_MCP_API_KEY (create a key under Profile -> API Keys)."
+        )
     engine = create_async_engine(
         settings.database.url,
         pool_size=5,
@@ -56,6 +75,20 @@ def _create_mcp_server() -> FastMCP:
     )
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     registry = ProviderRegistry(settings.providers)
+
+    async def _projects(db: AsyncSession, project_id: str | None) -> tuple[list[str] | None, bool]:
+        """The projects a tool call searches, and whether that list is exact.
+
+        Unscoped installs keep the old meaning: no project means everything.
+        Scoped installs resolve the key to its user on every call (a revoked
+        key stops working at once) and narrow to what that user can read.
+        """
+        if not scoped:
+            return ([project_id] if project_id else None), False
+        from app.access import scope_for_api_key
+        scope = await scope_for_api_key(db, api_key, settings)
+        resolved = await scope.query_projects(db, [project_id] if project_id else [])
+        return resolved.project_ids, True
 
     # ------------------------------------------------------------------
     # Tool: search
@@ -78,7 +111,8 @@ def _create_mcp_server() -> FastMCP:
         filters = _build_mcp_filters(source_types, date_after, date_before, metadata)
         async with session_factory() as db:
             pipeline = SearchPipeline(db, registry, settings.search)
-            results = await pipeline.search(query, [project_id] if project_id else None, tools=["vector", "fulltext"], filters=filters)
+            pids, exact = await _projects(db, project_id)
+            results = await pipeline.search(query, pids, tools=["vector", "fulltext"], filters=filters, restricted=exact)
             return _format_results(results.evidence[:top_k])
 
     # ------------------------------------------------------------------
@@ -92,7 +126,8 @@ def _create_mcp_server() -> FastMCP:
     async def search_slack(query: str, project_id: str | None = None, top_k: int = 10) -> str:
         async with session_factory() as db:
             pipeline = SearchPipeline(db, registry, settings.search)
-            results = await pipeline.search(query, [project_id] if project_id else None, tools=["slack_fts", "thread_summary"])
+            pids, exact = await _projects(db, project_id)
+            results = await pipeline.search(query, pids, tools=["slack_fts", "thread_summary"], restricted=exact)
             return _format_results(results.evidence[:top_k])
 
     # ------------------------------------------------------------------
@@ -106,7 +141,8 @@ def _create_mcp_server() -> FastMCP:
     async def search_code(query: str, project_id: str | None = None, top_k: int = 10) -> str:
         async with session_factory() as db:
             pipeline = SearchPipeline(db, registry, settings.search)
-            results = await pipeline.search(query, [project_id] if project_id else None, tools=["code"])
+            pids, exact = await _projects(db, project_id)
+            results = await pipeline.search(query, pids, tools=["code"], restricted=exact)
             return _format_results(results.evidence[:top_k])
 
     # ------------------------------------------------------------------
@@ -120,7 +156,8 @@ def _create_mcp_server() -> FastMCP:
     async def search_wiki(query: str, project_id: str | None = None, top_k: int = 10) -> str:
         async with session_factory() as db:
             pipeline = SearchPipeline(db, registry, settings.search)
-            results = await pipeline.search(query, [project_id] if project_id else None, tools=["wiki_vector"])
+            pids, exact = await _projects(db, project_id)
+            results = await pipeline.search(query, pids, tools=["wiki_vector"], restricted=exact)
             return _format_results(results.evidence[:top_k])
 
     # ------------------------------------------------------------------
@@ -133,6 +170,9 @@ def _create_mcp_server() -> FastMCP:
     )
     async def who_knows(topic: str, project_id: str | None = None, top_k: int = 5) -> str:
         async with session_factory() as db:
+            pids, exact = await _projects(db, project_id)
+            if exact:
+                return await _scoped_each(pids, lambda pid: _who_knows_query(db, registry, topic, pid, top_k), top_k)
             return await _who_knows_query(db, registry, topic, project_id, top_k)
 
     # ------------------------------------------------------------------
@@ -145,6 +185,9 @@ def _create_mcp_server() -> FastMCP:
     )
     async def recent_prs(topic: str, project_id: str | None = None, top_k: int = 10) -> str:
         async with session_factory() as db:
+            pids, exact = await _projects(db, project_id)
+            if exact:
+                return await _scoped_each(pids, lambda pid: _recent_prs_query(db, registry, topic, pid, top_k), top_k)
             return await _recent_prs_query(db, registry, topic, project_id, top_k)
 
     # ------------------------------------------------------------------
@@ -156,6 +199,10 @@ def _create_mcp_server() -> FastMCP:
         description="Lexical code search using ripgrep for exact string matches. Searches cloned repositories for error messages, function names, config keys, or any literal pattern.",
     )
     async def ripgrep_code(pattern: str, file_glob: str | None = None, max_results: int = 20) -> str:
+        if scoped:
+            # Cloned repositories on disk are not tied to projects, so this
+            # tool cannot honour a user's scope. Use search_code instead.
+            return json.dumps({"error": "ripgrep_code is unavailable when access.scope_by_project is on; use search_code."})
         return await _ripgrep_search(pattern, file_glob, max_results)
 
     return mcp
@@ -395,7 +442,12 @@ def main() -> None:
     """Run the MCP server over stdio."""
     import asyncio
 
-    mcp = _create_mcp_server()
+    try:
+        mcp = _create_mcp_server()
+    except McpConfigurationError as exc:
+        import sys
+        print(f"nexus-mcp: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
     asyncio.run(mcp.run_stdio_async())
 
 

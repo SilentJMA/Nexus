@@ -67,6 +67,7 @@ class QueryOrchestrator:
         max_results: int = 10,
         filters: Any | None = None,
         is_disconnected: Any | None = None,
+        restricted: bool = False,
     ) -> AsyncIterator[SSEEvent]:
         """Run the full query pipeline, yielding SSE events as they occur."""
         t_request = time.perf_counter()
@@ -78,7 +79,10 @@ class QueryOrchestrator:
 
         # A first question (no history to depend on) can be answered from the
         # cache. An empty allow-list means every project is eligible.
-        cacheable = ac_cfg.enabled and not hist and (
+        # Under project scoping ``project_ids`` is the caller's effective scope,
+        # so the cache key below differs between users who can read different
+        # projects; a scope of nothing is never cached.
+        cacheable = ac_cfg.enabled and not hist and not (restricted and not project_ids) and (
             not ac_cfg.project_ids
             or (bool(project_ids) and all(p in ac_cfg.project_ids for p in project_ids))
         )
@@ -152,6 +156,7 @@ class QueryOrchestrator:
                 project_ids=project_ids,
                 tools=tools,
                 filters=search_filters,
+                restricted=restricted,
             )
 
             yield SSEEvent("status", {"stage": "reading", "detail": {"result_count": search_result.fused_count}})
