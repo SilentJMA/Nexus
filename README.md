@@ -100,6 +100,21 @@ sequenceDiagram
     Nexus->>Nexus: score the answer
 ```
 
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><a href="docs/wiki/images/ask-answer.png"><img src="docs/wiki/images/ask-answer.png" alt="Ask: a streamed answer with numbered citations and follow-up questions"></a><br><sub><b>Ask</b> — a streamed answer, cited to its sources, with follow-ups and thumbs up / down</sub></td>
+    <td width="50%"><a href="docs/wiki/images/quality.png"><img src="docs/wiki/images/quality.png" alt="Quality: answer scores over time and what needs review"></a><br><sub><b>Quality</b> — how well answers hold up against their evidence</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="docs/wiki/images/dashboard.png"><img src="docs/wiki/images/dashboard.png" alt="Home: questions, documents, source health and recent conversations"></a><br><sub><b>Home</b> — activity, source health and recent conversations</sub></td>
+    <td width="50%"><a href="docs/wiki/images/add-source-media.png"><img src="docs/wiki/images/add-source-media.png" alt="Add Source: a catalogue of integrations including audio and video"></a><br><sub><b>Add Source</b> — one catalogue for tools, documents and recordings</sub></td>
+  </tr>
+</table>
+
+More in [docs/wiki/08_frontend.md](docs/wiki/08_frontend.md). All screenshots show demo data.
+
 ## Configure
 
 Two files, both created by setup and never committed:

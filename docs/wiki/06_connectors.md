@@ -193,6 +193,8 @@ sequenceDiagram
 | **Time** | on-device, roughly a tenth to a third of the recording's length, depending on model and hardware |
 | **If it fails** | the file shows the reason and a **Try again** link; nothing stays stuck in "processing" |
 
+![Add Source: audio and video](images/add-source-media.png)
+
 A hosted endpoint accepts at most 25 MB per request, so larger files are first reduced to a
 compact audio track and split — that step needs `ffmpeg` installed. Local transcription reads
 audio and video containers itself and does not.

@@ -130,6 +130,17 @@ flowchart TD
     end
 ```
 
+![The Quality page](images/quality.png)
+
+Opening an answer in the review list shows the question, the answer, each score, the judge's
+rationale and any claims it could not find in the sources:
+
+![An answer under review](images/quality-review.png)
+
+The Guardrail events tab lists every refusal, redaction and flag, with a secret-free preview:
+
+![Guardrail events](images/quality-guardrails.png)
+
 How to use it:
 
 - **Start with "Needs review".** Open a row and read the judge's rationale and the quoted

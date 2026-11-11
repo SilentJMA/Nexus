@@ -78,6 +78,15 @@ def test_no_evidence_counts_as_abstained() -> None:
     assert {"no_evidence", "no_answer"} <= set(s.flags)
 
 
+def test_lead_in_line_before_a_code_block_is_not_an_uncited_claim() -> None:
+    answer = (
+        "Push a tag matching `v*` to trigger the production deploy pipeline [1].\n\n"
+        "If the hotfix misbehaves, roll back with the following command:\n\n"
+        "```\nmake rollback TAG=<previous>\n```"
+    )
+    assert score_answer(answer, EVIDENCE).citation_coverage == 1.0
+
+
 def test_bullets_are_scored_individually() -> None:
     answer = (
         "- The orders service is deployed to eu-west-1 and us-east-1 regions [1]\n"

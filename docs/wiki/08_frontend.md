@@ -60,6 +60,47 @@ flowchart TD
 | Settings | LLM providers, search and cache tuning, language |
 | Profile | name, preferences, API keys, your usage |
 
+## Screens
+
+All screens show demo data.
+
+### Home
+
+![Home: questions, documents, source health, recent conversations](images/dashboard.png)
+
+### Ask
+
+A streamed answer with numbered citations, follow-up questions, and thumbs up / down. The project
+picker narrows what a question searches.
+
+![Ask: an answer with citations](images/ask-answer.png)
+
+![Ask: choosing which projects to search](images/ask-scope.png)
+
+### Knowledge
+
+![Sources](images/sources.png)
+
+![Add Source: the catalogue](images/add-source.png)
+
+![Projects, one opened to show its sources](images/projects.png)
+
+### Insights
+
+![Usage](images/usage.png)
+
+![Quality](images/quality.png)
+
+### Administration
+
+![Settings: LLM providers](images/providers.png)
+
+![Users](images/users.png)
+
+### Dark theme
+
+![Home in the dark theme](images/dashboard-dark.png)
+
 ## How the browser reaches the API
 
 ```mermaid

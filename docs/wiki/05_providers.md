@@ -60,6 +60,8 @@ capabilities, fills them from a starting point (Ollama, LM Studio, OpenAI, Anthr
 embeddings, OpenRouter), takes each provider's key once, and tests all four in one click; the
 per-capability cards below it remain for fine-tuning.
 
+![Settings → LLM Providers: quick setup](images/providers.png)
+
 Providers with identical settings share one HTTP client.
 
 ## Reliability and cost

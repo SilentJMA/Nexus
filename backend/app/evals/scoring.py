@@ -61,7 +61,9 @@ def _claim_blocks(answer: str) -> list[str]:
             blocks.append(" ".join(ln.strip() for ln in lines))
     return [
         b for b in blocks
-        if len(b) >= _MIN_CLAIM_CHARS and not b.startswith("#")
+        # A line ending in ":" introduces a list, table or code block that follows;
+        # it states nothing itself, so it is not held to the citation standard.
+        if len(b) >= _MIN_CLAIM_CHARS and not b.startswith("#") and not b.rstrip().endswith(":")
     ]
 
 
