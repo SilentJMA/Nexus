@@ -65,6 +65,23 @@ class AuthConfig(BaseModel):
     oidc_audience: str = ""
     oidc_jwks_url: str = ""
     default_role: str = "member"
+    # Browser sign-in through the identity provider (authorisation-code flow).
+    # Name shown on the sign-in button; defaults to the provider name.
+    oidc_provider_label: str = ""
+    # Role from group membership: {group claim value: admin|member|viewer}.
+    # The highest matching role wins; no match falls back to default_role.
+    groups_claim: str = "groups"
+    role_mapping: dict[str, str] = Field(default_factory=dict)
+    # Re-apply name and mapped role at every sign-in.
+    sync_role_on_login: bool = True
+    # Optional gates: e-mail domains that may sign in; a group everyone must have.
+    allowed_email_domains: list[str] = Field(default_factory=list)
+    require_group: str = ""
+    # This address becomes an admin at first sign-in (a fresh SSO-only install
+    # otherwise has nobody who can administer it).
+    bootstrap_admin_email: str = ""
+    session_idle_minutes: int = 30
+    session_max_hours: int = 12
     allow_api_keys: bool = True
     require_project_scope: bool = False
     # Invitations

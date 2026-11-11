@@ -36,19 +36,25 @@ async def get_current_user(
     api_key: str | None = Security(api_key_header),
     bearer: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
 ) -> User:
-    """Resolve the authenticated user from an API key or Bearer token.
+    """Resolve the authenticated user.
 
-    Checks DK-API-Key header first, then Authorization: Bearer.
+    Order: ``DK-API-Key`` header, ``Authorization: Bearer``, then the browser
+    session cookie. A request that presents a key or token is judged on that
+    alone. A cookie-authenticated request that changes something must come
+    from our own pages (Origin / Referer check), since browsers attach
+    cookies to requests other sites trigger.
     """
     token: str | None = api_key or (bearer.credentials if bearer else None)
+    db: AsyncSession = request.state.db
 
     if not token:
+        user = await _user_from_session(request, db)
+        if user is not None:
+            return user
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing authentication credentials",
         )
-
-    db: AsyncSession = request.state.db
 
     # API key authentication
     key_hash = _hash_key(token)
@@ -73,6 +79,35 @@ async def get_current_user(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid authentication credentials",
     )
+
+
+_UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+async def _user_from_session(request: Request, db: AsyncSession) -> User | None:
+    """The user behind the session cookie, if it is present and still valid."""
+    from app.sso import SESSION_COOKIE
+
+    cookie = request.cookies.get(SESSION_COOKIE)
+    sso = getattr(request.app.state, "sso", None)
+    if not cookie or sso is None:
+        return None
+    resolved = await sso.sessions(db).resolve(
+        cookie, idle_minutes=request.app.state.settings.auth.session_idle_minutes,
+    )
+    # Either the sliding stamp moved or a timed-out session was removed.
+    await db.commit()
+    if resolved is None:
+        return None
+    if request.method in _UNSAFE_METHODS:
+        from app.api.auth_routes import same_origin
+
+        if not same_origin(request):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This request did not come from the application.",
+            )
+    return resolved.user
 
 
 async def _fetch_jwks(issuer: str, jwks_url: str) -> dict:

@@ -61,6 +61,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.engine = engine
     app.state.session_factory = session_factory
     app.state.provider_registry = registry
+    from app.sso import SsoService
+    app.state.sso = SsoService()
 
     # Load the secret vault from ENCRYPTION_KEY(S). Missing key -> None, and
     # the app boots without encryption (a warning is logged). Sources created
@@ -159,6 +161,10 @@ async def _retention_loop(app: FastAPI) -> None:
                             ),
                             {"d": days},
                         )
+                from app.repositories.sessions import SessionsRepository
+                await SessionsRepository(session).purge_expired(
+                    idle_minutes=app.state.settings.auth.session_idle_minutes,
+                )
                 await session.commit()
         except asyncio.CancelledError:
             raise
@@ -234,6 +240,8 @@ def create_app() -> FastAPI:
     app.include_router(uploads_router)
     from app.api.quality import quality_router
     app.include_router(quality_router)
+    from app.api.auth_routes import auth_router
+    app.include_router(auth_router)
 
     # Prometheus /metrics endpoint (no auth — bind to internal network only).
     from app.observability import prometheus_router

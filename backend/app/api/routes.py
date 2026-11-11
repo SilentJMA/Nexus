@@ -1568,6 +1568,8 @@ async def update_user(
     # Distinguish "field omitted" (leave untouched) from "field sent as null"
     # (clear the override) via Pydantic's `model_fields_set`.
     sent = body.model_fields_set
+    before = await repo.get(user_id)
+    role_before = before.role.value if before is not None else None
     target = await repo.update(
         user_id,
         name=body.name,
@@ -1581,6 +1583,11 @@ async def update_user(
             "token_budget_override" in sent and body.token_budget_override is None
         ),
     )
+    if body.role is not None and body.role != role_before:
+        # A changed role takes effect now, not when the browser session ends.
+        from app.repositories.sessions import SessionsRepository
+        if await SessionsRepository(db).revoke_for_user(user_id):
+            await _record_audit(db, admin.id, "session_revoked", f"users/{user_id}", {"by": "role_change"})
     audit_fields = {
         "name": body.name,
         "role": body.role,
