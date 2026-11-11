@@ -68,6 +68,12 @@ eval_score = Histogram(
     registry=REGISTRY,
 )
 
+audit_sink_dropped = Counter(
+    "nexus_audit_sink_dropped_total",
+    "Audit events dropped because the export sink could not keep up",
+    registry=REGISTRY,
+)
+
 guardrail_events = Counter(
     "nexus_guardrail_events_total",
     "Guardrail findings, by stage / rule / action",

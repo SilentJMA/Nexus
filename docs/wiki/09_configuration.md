@@ -241,6 +241,64 @@ auth:
 Multi-factor authentication, password rules and leaver handling stay with the identity provider.
 API keys keep working for scripts and the MCP server.
 
+## Audit
+
+Every administrative and security-relevant action writes an audit entry. Entries form a hash
+chain, so a changed or removed entry is detectable, and can be copied to another system as they
+are written.
+
+### Events
+
+| Action | Written when |
+|---|---|
+| `login_success`, `login_failure`, `logout`, `session_revoked` | single sign-on; a failure carries a reason code and a fingerprint of the address |
+| `create_key`, `revoke_key`, `api_key_expired_use` | API key created, revoked, or used after it expired |
+| `create_user`, `update_user`, `role_changed`, `erase_user` | account changes; `erase_user` names a pseudonym |
+| `export_user_data`, `delete_my_history` | a data export; a user clearing their history (count only) |
+| `policy_accepted` | acceptable-use policy accepted (version) |
+| `privacy_reveal` | an administrator looked up a pseudonym (with the reason) |
+| `create_source`, `update_source`, `delete_source`, `sync_source`, `source_approved` | source changes (field names, never credentials) |
+| `create_project`, `delete_project` | project changes |
+| `update_settings` | settings changed: section and key names only, never values |
+| `guardrail_block` | a question was refused (the rule only; the text is not in the audit trail) |
+| `query` | a question was asked |
+| `retention_checkpoint` | old entries are about to be removed by retention |
+
+### Integrity
+
+```mermaid
+flowchart LR
+    E1[entry 1<br/>hash h1] --> E2[entry 2<br/>prev h1, hash h2] --> E3[entry 3<br/>prev h2, hash h3] --> H[head: seq 3, h3]
+    E2 -.->|changed, removed or reordered| X[verification fails at entry 2]
+```
+
+```bash
+cd backend && python -m scripts.verify_audit_chain   # exit 0 intact, 1 broken (prints the entry)
+```
+
+`GET /api/admin/audit/verify` returns the same result. Two things legitimately alter history and
+verification understands both: **erasure** removes a person from their entries (the entry keeps its
+place in the chain and is marked redacted), and **retention** writes a `retention_checkpoint` naming
+the newest entry it removes, after which verification starts. Entries written before this feature
+have no sequence number and are not covered.
+
+Someone who can rewrite the whole table could rebuild a consistent chain. Export entries so a
+copy exists outside the database:
+
+| `audit.sink` | Behaviour |
+|---|---|
+| `none` | nothing is exported (default) |
+| `stdout` | one JSON line per event on the backend's standard output, for a log collector |
+| `file` | appended to `audit.file_path` |
+| `webhook` | batches posted to `audit.webhook_url`, signed with `X-Nexus-Signature: sha256=<HMAC-SHA256 of the body with audit.webhook_secret>` |
+
+Each event carries `ts`, `seq`, `action`, `actor` (a user id, or a pseudonym when
+`privacy.pseudonymize_admin_views` is on; never an address), `resource`, `details` and
+`entry_hash`. Guardrail findings are exported too, with `action: "guardrail"`. An entry is exported
+only once its transaction commits. A slow or failing sink never delays a request: events queue in
+memory (`audit.queue_size`), are retried with backoff, and beyond the limit the oldest is dropped
+and counted in the `nexus_audit_sink_dropped_total` metric.
+
 ## Source governance
 
 | Key | Default | Meaning |

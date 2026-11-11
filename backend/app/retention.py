@@ -31,6 +31,20 @@ async def purge(session: AsyncSession, settings: Any) -> dict[str, int]:
     app = settings.app
     counts: dict[str, int] = {}
 
+    # The audit trail is a hash chain. Before removing old entries, record the
+    # newest one that is about to go, so verification can start after it.
+    newest_doomed = (await session.execute(
+        text(
+            "SELECT max(seq) FROM audit_log WHERE seq IS NOT NULL AND ("
+            "(action = 'query' AND created_at < NOW() - make_interval(days => :q)) OR "
+            "(action <> 'query' AND created_at < NOW() - make_interval(days => :o)))"
+        ),
+        {"q": int(app.query_log_retention_days), "o": int(app.audit_log_retention_days)},
+    )).scalar_one_or_none()
+    if newest_doomed is not None:
+        from app import audit_chain
+        await audit_chain.checkpoint(session, int(newest_doomed))
+
     counts["audit_log_queries"] = await _delete(
         session, f"DELETE FROM audit_log WHERE action = 'query' AND created_at {_OLDER}",
         app.query_log_retention_days,

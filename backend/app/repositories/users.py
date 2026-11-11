@@ -245,7 +245,7 @@ class UsersRepository:
         # Their own entries: no actor, no free text, no address.
         counts["audit_anonymised"] = int((await db.execute(
             text(
-                f"UPDATE audit_log SET user_id = NULL, ip_address = NULL, "
+                f"UPDATE audit_log SET user_id = NULL, ip_address = NULL, redacted_at = now(), "
                 f"details = COALESCE(details, '{{}}'::jsonb) {strip_keys} "
                 "WHERE user_id = :uid"
             ),
@@ -254,7 +254,7 @@ class UsersRepository:
         # Entries other people made about them: drop the identifying details.
         counts["audit_about_user"] = int((await db.execute(
             text(
-                "UPDATE audit_log SET details = details - 'email' - 'name' "
+                "UPDATE audit_log SET details = details - 'email' - 'name', redacted_at = now() "
                 "WHERE resource = :res OR lower(details->>'email') = :email"
             ),
             {"res": f"users/{user_id}", "email": email},

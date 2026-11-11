@@ -309,3 +309,14 @@ governance:
   require_source_approval: false   # true: a new source does not sync until an administrator approves it
   max_classification: restricted   # most sensitive level this installation may index:
                                    # public | internal | confidential | restricted
+
+# ---------------------------------------------------------------------------
+# Audit trail export. Every audit entry and guardrail event can be copied to
+# another system as it is written (one JSON object per event).
+# ---------------------------------------------------------------------------
+audit:
+  sink: none                       # none | stdout | file | webhook
+  file_path: audit.jsonl           # for sink: file
+  webhook_url: ""                  # for sink: webhook
+  webhook_secret: ""               # signs each batch (header X-Nexus-Signature)
+  queue_size: 10000                # events held while the sink is slow; oldest dropped beyond this

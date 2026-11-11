@@ -190,6 +190,7 @@ member of and the sources linked to them; administrators see everything.
 | GET | `/admin/users/{id}/export` | the same export for any user |
 | POST | `/admin/privacy/reveal` | who a pseudonym is: `{pseudonym, reason}`; recorded |
 | GET | `/admin/policy-acceptances` | who has accepted the current policy version, and the share |
+| GET | `/admin/audit/verify` | is the audit chain intact; which sink is configured; events dropped |
 | GET | `/audit-log` | who did what; each entry carries `user` (the actor's e-mail, `null` once erased) |
 | GET / POST | `/graph/stats`, `/graph/communities/rebuild` | knowledge graph |
 

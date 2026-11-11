@@ -49,6 +49,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from app import privacy
     privacy.check_startup(settings)
 
+    from app import audit_sink
+    audit_sink.configure(settings)
+
     if not settings.access.scope_by_project:
         logging.getLogger(__name__).warning(
             "Read access is instance-wide: every signed-in user can search and list every "
@@ -112,6 +115,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     # Shutdown
     retention_task.cancel()
+    await audit_sink.close()
     await scheduler.stop()
     await registry.close()
     await engine.dispose()

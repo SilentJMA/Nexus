@@ -375,6 +375,16 @@ class GovernanceConfig(BaseModel):
     max_classification: str = "restricted"
 
 
+class AuditConfig(BaseModel):
+    """Where a copy of every audit entry and guardrail event is sent."""
+
+    sink: str = "none"            # none | stdout | file | webhook
+    file_path: str = "audit.jsonl"
+    webhook_url: str = ""
+    webhook_secret: str = ""      # signs each batch: X-Nexus-Signature: sha256=<hmac>
+    queue_size: int = 10_000      # events held while the sink is slow; oldest dropped beyond this
+
+
 class ComplianceConfig(BaseModel):
     # Users must accept the current acceptable-use policy before asking.
     require_policy_acceptance: bool = False
@@ -410,6 +420,7 @@ class Settings(BaseSettings):
     compliance: ComplianceConfig = Field(default_factory=ComplianceConfig)
     access: AccessConfig = Field(default_factory=AccessConfig)
     governance: GovernanceConfig = Field(default_factory=GovernanceConfig)
+    audit: AuditConfig = Field(default_factory=AuditConfig)
     # REDIS_URL is what docker-compose sets; without it every container would
     # dial its own localhost and silently fall back to in-process caching.
     redis_url: str = Field(default_factory=lambda: os.environ.get("REDIS_URL", "redis://localhost:6379/0"))

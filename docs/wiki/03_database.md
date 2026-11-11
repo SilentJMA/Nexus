@@ -147,6 +147,14 @@ request for the same user returns `404`.
 it brings them back until the erasure is applied again; keep that in mind when you restore, and
 keep backup retention short enough to honour your erasure deadline.
 
+## Audit trail
+
+`audit_log` rows written since revision 021 carry `seq`, `prev_hash`, `content_hash` and
+`entry_hash`; a single-row table `audit_chain_head` holds the newest sequence number and hash and
+is locked while an entry is appended, so sequence numbers have no gaps. `redacted_at` marks an
+entry an erasure has anonymised. How to verify and export the trail is in
+[Configuration → Audit](09_configuration.md#audit).
+
 ## Export
 
 `GET /api/me/export` returns one JSON document with everything stored about the caller;

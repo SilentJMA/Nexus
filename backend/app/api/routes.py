@@ -1188,6 +1188,20 @@ async def list_audit_log(
 
 
 # ---------------------------------------------------------------------------
+# Audit trail integrity
+# ---------------------------------------------------------------------------
+
+@router.get("/admin/audit/verify")
+async def verify_audit_chain(request: Request, admin: User = Depends(require_role("admin"))) -> dict[str, Any]:
+    """Check that no audit entry was changed or removed since the last retention checkpoint."""
+    from app import audit_chain, audit_sink
+
+    status_ = await audit_chain.verify(request.state.db)
+    sink = audit_sink.current()
+    return {**status_.as_dict(), "sink": sink.kind, "sink_dropped": sink.dropped}
+
+
+# ---------------------------------------------------------------------------
 # Self-service history deletion
 # ---------------------------------------------------------------------------
 
@@ -1500,6 +1514,8 @@ async def update_settings(
     request.app.state.settings = new_settings
     ingest_policy.configure(new_settings.ingestion)
     request.app.state.scheduler.governance = new_settings.governance
+    from app import audit_sink
+    audit_sink.configure(new_settings)
 
     if body.providers or body.search:
         new_registry = ProviderRegistry(new_settings.providers)
@@ -1525,7 +1541,15 @@ async def update_settings(
 
     await _record_audit(
         request.state.db, user.id, "update_settings", "settings",
-        {"sections": [k for k in ("app", "providers", "search", "server", "auth") if getattr(body, k)]},
+        {
+            "sections": [k for k in ("app", "providers", "search", "server", "auth") if getattr(body, k)],
+            # Which settings changed, never their values (some are secrets).
+            "keys": sorted(
+                f"{section}.{key}"
+                for section in ("app", "providers", "search", "server", "auth")
+                for key in (getattr(body, section) or {})
+            ),
+        },
     )
     await request.state.db.commit()
 
@@ -1736,6 +1760,9 @@ async def update_user(
         ),
     )
     if body.role is not None and body.role != role_before:
+        await _record_audit(
+            db, admin.id, "role_changed", f"users/{user_id}", {"from": role_before, "to": body.role},
+        )
         # A changed role takes effect now, not when the browser session ends.
         from app.repositories.sessions import SessionsRepository
         if await SessionsRepository(db).revoke_for_user(user_id):

@@ -143,7 +143,13 @@ class EvalService:
         """Persist the findings for a request refused before retrieval."""
         try:
             async with self._session_factory() as db:
-                self._add_events(db, list(findings), user_id=user_id, evaluation_id=None, query=query)
+                found = list(findings)
+                self._add_events(db, found, user_id=user_id, evaluation_id=None, query=query)
+                # The audit trail notes that a request was refused and by which
+                # rule; the text stays in guardrail_events only.
+                from app.repositories.audit import AuditRepository
+                rule = next((f.rule for f in found if f.action == "block"), "guardrail")
+                await AuditRepository(db).record(user_id, "guardrail_block", "guardrails", {"rule": rule})
                 await db.commit()
         except Exception:
             logger.warning("Failed to persist guardrail events", exc_info=True)
@@ -201,6 +207,17 @@ class EvalService:
                 detail=f.detail[:512],
                 query_preview=preview,
             ))
+            try:
+                # A copy for the export sink: what fired, never the text.
+                from app import audit_sink
+                audit_sink.emit({
+                    "ts": datetime.now(timezone.utc).isoformat(), "seq": None, "action": "guardrail",
+                    "actor": audit_sink.actor(user_id), "resource": f"guardrails/{f.rule}",
+                    "details": {"stage": f.stage, "rule": f.rule, "outcome": f.action},
+                    "entry_hash": None,
+                })
+            except Exception:
+                logger.debug("guardrail sink emit failed", exc_info=True)
             try:
                 from app.observability import guardrail_events
                 guardrail_events.labels(stage=f.stage, rule=f.rule, action=f.action).inc()
