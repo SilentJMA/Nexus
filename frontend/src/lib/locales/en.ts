@@ -914,4 +914,14 @@ export const en: Record<string, string> = {
   "upd.behind": "{n} improvement(s) since your version.",
   "upd.howTo": "To install, run on the server:",
   "upd.safe": "settings, data and local edits are kept",
+
+  // ---- Transparency and acceptable use ----
+  "policy.aiNotice": "You are talking to an AI system. Answers can be wrong: check the cited sources before you act.",
+  "policy.privacyLink": "Privacy notice",
+  "policy.title": "Before you start",
+  "policy.intro": "Please read and accept how this assistant may be used.",
+  "policy.accept": "I have read and accept",
+  "policy.accepting": "Saving…",
+  "policy.error": "Could not save your acceptance. Try again.",
+  "policy.noText": "Your administrator requires you to accept the acceptable-use policy.",
 };

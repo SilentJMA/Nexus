@@ -880,4 +880,14 @@ export const fr: Record<string, string> = {
   "upd.behind": "{n} amélioration(s) depuis votre version.",
   "upd.howTo": "Pour installer, exécutez sur le serveur :",
   "upd.safe": "paramètres, données et modifications locales sont conservés",
+
+  // ---- Transparency and acceptable use ----
+  "policy.aiNotice": "Vous échangez avec un système d'IA. Les réponses peuvent être erronées : vérifiez les sources citées avant d'agir.",
+  "policy.privacyLink": "Notice de confidentialité",
+  "policy.title": "Avant de commencer",
+  "policy.intro": "Veuillez lire et accepter les conditions d'utilisation de cet assistant.",
+  "policy.accept": "J'ai lu et j'accepte",
+  "policy.accepting": "Enregistrement…",
+  "policy.error": "Impossible d'enregistrer votre acceptation. Réessayez.",
+  "policy.noText": "Votre administrateur exige que vous acceptiez la politique d'utilisation acceptable.",
 };

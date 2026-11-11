@@ -171,9 +171,17 @@ class SearchPipeline:
         vector_tools = ("vector", "code", "thread_summary", "wiki_vector", "graph")
         needs_embed = tools is None or not tools or any(n in vector_tools for n in tools)
         if needs_embed:
-            source_types, _ = await asyncio.gather(
-                self._available_source_types(pids), self._embed_query(query)
+            # Both must finish before an error leaves this function: a failed
+            # embed otherwise abandons the source-type query mid-flight on the
+            # request's session, which then sits idle in transaction after the
+            # caller has already rolled back.
+            source_types, embed_result = await asyncio.gather(
+                self._available_source_types(pids), self._embed_query(query),
+                return_exceptions=True,
             )
+            for outcome in (source_types, embed_result):
+                if isinstance(outcome, BaseException):
+                    raise outcome
         else:
             source_types = await self._available_source_types(pids)
         active = tools if tools else await self._plan(query, source_types)

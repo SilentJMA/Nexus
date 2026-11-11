@@ -73,6 +73,22 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(session_loop, append=False)
 
 
+@pytest.fixture(autouse=True)
+def no_real_providers(monkeypatch):
+    """No test ever reaches a real model provider.
+
+    The app under test loads this machine's config.yaml, which may name a
+    hosted provider with a real key. Constructing any provider fails instead;
+    a test that needs one substitutes a stub on the registry's getters.
+    """
+    from app.providers.registry import ProviderRegistry
+
+    def _refuse(self, pmc):
+        raise RuntimeError(f"Tests do not call real providers (wanted '{pmc.provider}'). Stub the registry.")
+
+    monkeypatch.setattr(ProviderRegistry, "_get_or_create", _refuse)
+
+
 # Wipes users, projects and sources plus every row that references them.
 # CASCADE follows the foreign keys (api_keys, audit_log, conversations,
 # invitations, embeddings, ...), so a new FK to users doesn't break the reset.

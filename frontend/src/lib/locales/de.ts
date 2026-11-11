@@ -880,4 +880,14 @@ export const de: Record<string, string> = {
   "upd.behind": "{n} Verbesserung(en) seit Ihrer Version.",
   "upd.howTo": "Zur Installation auf dem Server ausführen:",
   "upd.safe": "Einstellungen, Daten und lokale Änderungen bleiben erhalten",
+
+  // ---- Transparency and acceptable use ----
+  "policy.aiNotice": "Sie kommunizieren mit einem KI-System. Antworten können falsch sein: Prüfen Sie die zitierten Quellen, bevor Sie handeln.",
+  "policy.privacyLink": "Datenschutzhinweis",
+  "policy.title": "Bevor Sie beginnen",
+  "policy.intro": "Bitte lesen und akzeptieren Sie, wie dieser Assistent genutzt werden darf.",
+  "policy.accept": "Gelesen und akzeptiert",
+  "policy.accepting": "Wird gespeichert…",
+  "policy.error": "Ihre Zustimmung konnte nicht gespeichert werden. Versuchen Sie es erneut.",
+  "policy.noText": "Ihr Administrator verlangt, dass Sie die Nutzungsrichtlinie akzeptieren.",
 };

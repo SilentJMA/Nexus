@@ -155,6 +155,37 @@ How to use it:
 Admins can read the questions and answers listed here. Set `evals.store_text: false` if they
 should see scores only.
 
+## Transparency
+
+People are told they are talking to an AI system, and can be asked to accept how it may be used.
+
+```mermaid
+flowchart TD
+    U[User opens the app] --> N[AI notice under the question box<br/>and a link to the privacy notice]
+    U --> R{compliance.require_policy_acceptance?}
+    R -->|no| A[Ask]
+    R -->|yes| V{Accepted the current version?}
+    V -->|yes| A
+    V -->|no| M[Blocking dialog: notice, acceptable-use text, privacy link]
+    M -->|accept| S[Recorded with the version and time<br/>audit entry policy_accepted] --> A
+    V -.->|API call without acceptance| E[428 policy_acceptance_required]
+```
+
+| Setting | Effect |
+|---|---|
+| `app.ai_notice` | replaces the built-in notice (the built-in text is translated into all five languages) |
+| `app.privacy_notice_url` | adds a "Privacy notice" link under the question box and in the dialog |
+| `app.acceptable_use` | the policy text: markdown, or the name of a `.md` / `.txt` file next to `config.yaml` |
+| `compliance.require_policy_acceptance` | users must accept before asking; `POST /api/query` answers `428` until they do |
+
+The **policy version** is the first 16 hex characters of the SHA-256 of the acceptable-use text plus
+the notice link. Editing either one asks everyone to accept again. Administrators see who has
+accepted the current version at `GET /api/admin/policy-acceptances`. Acceptances are deleted with
+the user.
+
+`docs/legal/acceptable-use.en.md` is a starting text. It is a template: have it reviewed and
+approved before use.
+
 ## Who can read questions
 
 Question and answer text is personal data about the person who asked. The Quality page, the audit

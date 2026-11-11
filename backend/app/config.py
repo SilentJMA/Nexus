@@ -81,6 +81,12 @@ class AppConfig(BaseModel):
     query_log_retention_days: int = 90
     audit_log_retention_days: int = 365
     stale_sync_timeout_minutes: int = 120
+    # Transparency. ai_notice: the line under the question box; empty = the
+    # built-in text in the user's language. acceptable_use: markdown, or the
+    # name of a .md/.txt file next to config.yaml.
+    ai_notice: str = ""
+    privacy_notice_url: str = ""
+    acceptable_use: str = ""
 
 
 class DatabaseConfig(BaseModel):
@@ -320,6 +326,11 @@ class PrivacyConfig(BaseModel):
     show_top_queries_to_all: bool = False
 
 
+class ComplianceConfig(BaseModel):
+    # Users must accept the current acceptable-use policy before asking.
+    require_policy_acceptance: bool = False
+
+
 class ServerConfig(BaseModel):
     host: str = "0.0.0.0"
     port: int = 8000
@@ -342,6 +353,7 @@ class Settings(BaseSettings):
     guardrails: GuardrailsConfig = Field(default_factory=GuardrailsConfig)
     evals: EvalsConfig = Field(default_factory=EvalsConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
+    compliance: ComplianceConfig = Field(default_factory=ComplianceConfig)
     # REDIS_URL is what docker-compose sets; without it every container would
     # dial its own localhost and silently fall back to in-process caching.
     redis_url: str = Field(default_factory=lambda: os.environ.get("REDIS_URL", "redis://localhost:6379/0"))

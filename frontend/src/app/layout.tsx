@@ -8,6 +8,7 @@ import Sidebar from "@/components/Sidebar";
 import Header from "@/components/Header";
 import SectionTabs from "@/components/SectionTabs";
 import UpdateBanner from "@/components/UpdateBanner";
+import PolicyGate from "@/components/PolicyGate";
 import ProviderSetupBanner from "@/components/ProviderSetupBanner";
 import { I18nProvider } from "@/lib/i18n";
 
@@ -144,6 +145,7 @@ export default function RootLayout({
               {children}
             </main>
           </div>
+          <PolicyGate />
         </I18nProvider>
       </body>
     </html>

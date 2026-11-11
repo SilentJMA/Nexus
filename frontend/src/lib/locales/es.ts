@@ -880,4 +880,14 @@ export const es: Record<string, string> = {
   "upd.behind": "{n} mejora(s) desde tu versión.",
   "upd.howTo": "Para instalar, ejecuta en el servidor:",
   "upd.safe": "se conservan ajustes, datos y cambios locales",
+
+  // ---- Transparency and acceptable use ----
+  "policy.aiNotice": "Estás hablando con un sistema de IA. Las respuestas pueden ser incorrectas: comprueba las fuentes citadas antes de actuar.",
+  "policy.privacyLink": "Aviso de privacidad",
+  "policy.title": "Antes de empezar",
+  "policy.intro": "Lee y acepta cómo puede usarse este asistente.",
+  "policy.accept": "He leído y acepto",
+  "policy.accepting": "Guardando…",
+  "policy.error": "No se pudo guardar tu aceptación. Inténtalo de nuevo.",
+  "policy.noText": "Tu administrador exige que aceptes la política de uso aceptable.",
 };

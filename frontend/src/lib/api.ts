@@ -986,3 +986,38 @@ export async function checkVersion(): Promise<VersionInfo | null> {
     return null;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Transparency: AI notice, privacy notice, acceptable-use policy
+// ---------------------------------------------------------------------------
+
+export interface PolicyInfo {
+  /** Configured notice; empty means "use the translated default". */
+  ai_notice: string;
+  privacy_notice_url: string;
+  /** Markdown; empty when none is configured. */
+  acceptable_use: string;
+  policy_version: string;
+  /** The installation requires acceptance before asking. */
+  required: boolean;
+  accepted: boolean;
+}
+
+let policyPromise: Promise<PolicyInfo | null> | null = null;
+
+/** The notice and policy for this user. One request per page load, shared. */
+export function fetchPolicy(force = false): Promise<PolicyInfo | null> {
+  if (!policyPromise || force) {
+    policyPromise = request<PolicyInfo | null>("/api/policy", { fallback: null });
+  }
+  return policyPromise;
+}
+
+export async function acceptPolicy(policyVersion: string): Promise<void> {
+  await request<unknown>("/api/me/policy-acceptance", {
+    method: "POST",
+    body: { policy_version: policyVersion },
+    errorMessage: "Could not record acceptance",
+  });
+  policyPromise = null;
+}

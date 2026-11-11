@@ -26,6 +26,7 @@ from app.models.schema import (
     Conversation,
     GuardrailEvent,
     Invitation,
+    PolicyAcceptance,
     ProjectMember,
     QueryEvaluation,
     TokenUsage,
@@ -227,6 +228,7 @@ class UsersRepository:
             TokenUsage.user_id == user_id).values(user_id=None))
         await run("api_keys", delete(ApiKey).where(ApiKey.user_id == user_id))
         await run("project_members", delete(ProjectMember).where(ProjectMember.user_id == user_id))
+        await run("policy_acceptances", delete(PolicyAcceptance).where(PolicyAcceptance.user_id == user_id))
         # Invitations they sent hold other people's addresses on their behalf;
         # the one they accepted holds their own.
         await run("invitations", delete(Invitation).where(

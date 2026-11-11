@@ -6,6 +6,7 @@ import SearchBar from "@/components/SearchBar";
 import MultiProjectSelector from "@/components/MultiProjectSelector";
 import ConversationList from "@/components/ConversationList";
 import MarkdownMessage from "@/components/MarkdownMessage";
+import AiNotice from "@/components/AiNotice";
 import { sourceTypeMeta } from "@/lib/sourceType";
 import { useI18n } from "@/lib/i18n";
 import {
@@ -832,6 +833,7 @@ function QueryContent() {
               <p className="mt-2 text-center text-2xs text-muted-foreground">
                 {t("query.inputHint")}
               </p>
+              <AiNotice className="mt-1 text-center" />
             </div>
           </div>
         </div>

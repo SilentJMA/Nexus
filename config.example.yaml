@@ -258,3 +258,13 @@ ingestion:
 # ---------------------------------------------------------------------------
 privacy:
   show_top_queries_to_all: false   # true shows the "most asked" list to every signed-in user
+
+# ---------------------------------------------------------------------------
+# Transparency — what users are told, and what they must accept.
+# The AI notice is always shown under the question box. Set app.ai_notice to
+# replace the built-in text (which is translated); set app.privacy_notice_url
+# to link your privacy notice; set app.acceptable_use to markdown, or to the
+# name of a .md file next to this file (start from docs/legal/acceptable-use.en.md).
+# ---------------------------------------------------------------------------
+compliance:
+  require_policy_acceptance: false   # true: users accept the policy before their first question

@@ -41,7 +41,9 @@ from app.repositories.audit import AuditRepository
 from app.repositories.conversations import ConversationsRepository
 from app.repositories.projects import ProjectsRepository, ProjectWithCounts
 from app.repositories.sources import SourcesRepository, SourceWithDetails
+from app.repositories.policy import PolicyRepository
 from app.repositories.users import UsersRepository
+from app.policy import current_policy
 from app.settings_store import SettingsResponse, SettingsStore, SettingsUpdateRequest
 from app.providers.registry import provider_readiness
 from app.api.ratelimit import check_rate_limit, check_rate_limit_anon, check_token_budget, track_token_usage, get_usage_stats
@@ -341,6 +343,19 @@ async def query(
     settings = request.app.state.settings
     eval_service = request.app.state.eval_service
 
+    # Acceptable-use policy: when the installation requires it, nothing is
+    # asked until the user has accepted the current version.
+    policy = current_policy(settings)
+    if policy.required and not await PolicyRepository(request.state.db).has_accepted(user.id, policy.version):
+        raise HTTPException(
+            status_code=428,
+            detail={
+                "code": "policy_acceptance_required",
+                "policy_version": policy.version,
+                "message": "Accept the acceptable-use policy before asking a question.",
+            },
+        )
+
     # Input guardrail — runs after the rate limit (so probing is throttled)
     # and before anything is stored or sent to a provider. A refusal is an
     # SSE `error` event, the same shape the UI already renders for provider
@@ -394,6 +409,26 @@ async def query(
     pipeline = request.state.search_pipeline
 
     async def _stream():
+        # The stream outlives the request's session scope, so it must end its
+        # own transaction however it finishes. Without this a failure between
+        # retrieval and the final commit left a connection idle in transaction,
+        # holding its locks until the pool recycled it.
+        try:
+            async for chunk in _events():
+                yield chunk
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Query stream failed")
+            yield _sse_event("error", {"code": "internal_error", "message": "The answer could not be completed."})
+            yield _sse_event("done", {"failed": True})
+        finally:
+            try:
+                await db.rollback()
+            except Exception:
+                logger.debug("rollback after query stream failed", exc_info=True)
+
+    async def _events():
         yield _sse_event("conversation", {"id": conversation_id, "title": conversation.title})
 
         answer_parts: list[str] = []
@@ -1038,6 +1073,54 @@ async def list_audit_log(
         )
         for r, email in rows
     ]
+
+
+# ---------------------------------------------------------------------------
+# Transparency: AI notice, privacy notice, acceptable-use policy
+# ---------------------------------------------------------------------------
+
+@router.get("/policy")
+async def get_policy(request: Request, user: User = Depends(get_current_user)) -> dict[str, Any]:
+    """What the user is told and asked to accept, and whether they have."""
+    policy = current_policy(request.app.state.settings)
+    accepted = await PolicyRepository(request.state.db).has_accepted(user.id, policy.version)
+    return {
+        "ai_notice": policy.ai_notice,
+        "privacy_notice_url": policy.privacy_notice_url,
+        "acceptable_use": policy.acceptable_use,
+        "policy_version": policy.version,
+        "required": policy.required,
+        "accepted": accepted,
+    }
+
+
+@router.post("/me/policy-acceptance")
+async def accept_policy(
+    request: Request,
+    body: dict[str, Any] | None = None,
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Record that the caller accepts the current policy version."""
+    policy = current_policy(request.app.state.settings)
+    seen = (body or {}).get("policy_version")
+    if seen and seen != policy.version:
+        raise HTTPException(status_code=409, detail="The policy changed. Read the current version and accept again.")
+    db: AsyncSession = request.state.db
+    if await PolicyRepository(db).accept(user.id, policy.version):
+        await _record_audit(db, user.id, "policy_accepted", "policy", {"policy_version": policy.version})
+    await db.commit()
+    return {"policy_version": policy.version, "accepted": True}
+
+
+@router.get("/admin/policy-acceptances")
+async def list_policy_acceptances(
+    request: Request,
+    admin: User = Depends(require_role("admin")),
+) -> dict[str, Any]:
+    """Per-user acceptance of the current policy version, and the share."""
+    policy = current_policy(request.app.state.settings)
+    report = await PolicyRepository(request.state.db).coverage(policy.version)
+    return {**report, "required": policy.required}
 
 
 async def _record_audit(
