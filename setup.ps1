@@ -176,6 +176,7 @@ function Invoke-Install {
 
   $session = Get-EnvValue 'SESSION_SECRET'
   if (-not $session -or $session -eq 'changeme_session_secret') { Set-EnvValue 'SESSION_SECRET' (New-Hex 32); Log 'Generated SESSION_SECRET' }
+  if (-not (Get-EnvValue 'PRIVACY_PEPPER')) { Set-EnvValue 'PRIVACY_PEPPER' (New-Hex 32); Log 'Generated PRIVACY_PEPPER (used for pseudonyms in admin views)' }
   if (-not (Get-EnvValue 'ENCRYPTION_KEY') -and -not (Get-EnvValue 'ENCRYPTION_KEYS')) {
     Set-EnvValue 'ENCRYPTION_KEY' (New-FernetKey)
     Log 'Generated ENCRYPTION_KEY - back it up: it is needed to read stored source credentials'

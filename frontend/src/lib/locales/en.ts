@@ -940,4 +940,13 @@ export const en: Record<string, string> = {
   "convo.deleteAllTitle": "Delete all conversations?",
   "convo.deleteAllBody": "This permanently deletes your {n} conversation(s) and the quality records of their answers. It cannot be undone.",
   "convo.deleteAllConfirm": "Delete everything",
+
+  // ---- Pseudonymised views ----
+  "priv.reveal": "Reveal",
+  "priv.revealTitle": "Reveal who {who} is?",
+  "priv.revealBody": "Looking up an identity is recorded in the audit log together with your reason.",
+  "priv.reason": "Reason",
+  "priv.reasonPlaceholder": "For example: incident number and why the identity is needed",
+  "priv.revealConfirm": "Reveal identity",
+  "priv.revealFailed": "Could not look up this identity",
 };

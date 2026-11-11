@@ -429,6 +429,9 @@ ensure_env_and_config() {
   case "$(env_value SESSION_SECRET)" in
     ""|changeme_session_secret) set_env_var SESSION_SECRET "$(gen_hex 32)"; log "Generated SESSION_SECRET" ;;
   esac
+  if [ -z "$(env_value PRIVACY_PEPPER)" ]; then
+    set_env_var PRIVACY_PEPPER "$(gen_hex 32)"; log "Generated PRIVACY_PEPPER (used for pseudonyms in admin views)"
+  fi
   if [ -z "$(env_value ENCRYPTION_KEY)" ] && [ -z "$(env_value ENCRYPTION_KEYS)" ]; then
     set_env_var ENCRYPTION_KEY "$(gen_fernet_key)"
     log "Generated ENCRYPTION_KEY — back it up: it is needed to read stored source credentials"

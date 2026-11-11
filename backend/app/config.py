@@ -347,6 +347,9 @@ class PrivacyConfig(BaseModel):
     # The "most asked" list shows question text across all users. Admins always
     # see it; everyone else only when this is on.
     show_top_queries_to_all: bool = False
+    # Administrator views (Quality, guardrail events, audit log, cost) show a
+    # pseudonym instead of an e-mail address. Needs PRIVACY_PEPPER in .env.
+    pseudonymize_admin_views: bool = False
 
 
 class AccessConfig(BaseModel):

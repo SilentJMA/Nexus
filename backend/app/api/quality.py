@@ -16,6 +16,34 @@ from app.repositories.quality import QualityRepository
 quality_router = APIRouter(prefix="/api")
 
 
+def _present(rows: list[dict[str, Any]], settings: Any, *, hide_text: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+    """Shape repository rows for an administrator: who is shown as what.
+
+    ``user`` is the address, or a pseudonym when the installation hides
+    identities; ``user_email`` is then empty. With identities hidden and text
+    storage off, the fields in ``hide_text`` are blanked too, so nobody can
+    read what an individual asked.
+    """
+    from app.privacy import pseudonymizer
+
+    p = pseudonymizer(settings)
+    blank = p.enabled and not settings.evals.store_text
+    shaped = []
+    for row in rows:
+        row = dict(row)
+        user_id = row.pop("user_id", None)
+        row["user"] = p.label(user_id, row.get("user_email"))
+        row["pseudonymized"] = p.enabled and user_id is not None
+        if p.enabled:
+            row["user_email"] = None
+        if blank:
+            for key in hide_text:
+                if key in row:
+                    row[key] = None
+        shaped.append(row)
+    return shaped
+
+
 def _window(days: int) -> int:
     return max(1, min(int(days), 365))
 
@@ -85,7 +113,7 @@ async def list_evaluations(
     offset: int = 0,
     user: User = Depends(require_role("admin")),
 ) -> list[dict[str, Any]]:
-    return await QualityRepository(request.state.db).list_evaluations(
+    rows = await QualityRepository(request.state.db).list_evaluations(
         days=_window(days),
         flag=flag,
         feedback=feedback,
@@ -93,6 +121,7 @@ async def list_evaluations(
         limit=max(1, min(limit, 200)),
         offset=max(0, offset),
     )
+    return _present(rows, request.app.state.settings, hide_text=("query", "answer", "feedback_comment"))
 
 
 @quality_router.get("/admin/quality/guardrail-events")
@@ -103,6 +132,37 @@ async def list_guardrail_events(
     offset: int = 0,
     user: User = Depends(require_role("admin")),
 ) -> list[dict[str, Any]]:
-    return await QualityRepository(request.state.db).list_guardrail_events(
+    rows = await QualityRepository(request.state.db).list_guardrail_events(
         days=_window(days), limit=max(1, min(limit, 200)), offset=max(0, offset),
     )
+    return _present(rows, request.app.state.settings, hide_text=("query_preview",))
+
+
+class _RevealRequest(BaseModel):
+    pseudonym: str = Field(pattern=r"^u-[0-9a-f]{8}$")
+    reason: str = Field(min_length=10, max_length=500)
+
+
+@quality_router.post("/admin/privacy/reveal")
+async def reveal_identity(
+    body: _RevealRequest, request: Request, admin: User = Depends(require_role("admin")),
+) -> dict[str, Any]:
+    """Look up who a pseudonym is. A reason is required and recorded."""
+    from app import privacy
+    from app.api.ratelimit import enforce_action_limit
+    from app.repositories.audit import AuditRepository
+
+    await enforce_action_limit(
+        request, f"reveal:{admin.id}", limit=10, window_seconds=3600, what="identity look-ups",
+    )
+    db: AsyncSession = request.state.db
+    user = await privacy.reveal(db, request.app.state.settings, body.pseudonym)
+    # Recorded whether or not it resolves: the attempt is what matters.
+    await AuditRepository(db).record(
+        admin.id, "privacy_reveal", f"pseudonyms/{body.pseudonym}",
+        {"reason": body.reason.strip(), "found": user is not None},
+    )
+    await db.commit()
+    if user is None:
+        raise HTTPException(status_code=404, detail="No user has that pseudonym")
+    return {"pseudonym": body.pseudonym, "id": str(user.id), "email": user.email, "name": user.name}

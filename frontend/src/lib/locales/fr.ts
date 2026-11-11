@@ -906,4 +906,13 @@ export const fr: Record<string, string> = {
   "convo.deleteAllTitle": "Supprimer toutes les conversations ?",
   "convo.deleteAllBody": "Cela supprime définitivement vos {n} conversation(s) et les enregistrements de qualité de leurs réponses. Cette action est irréversible.",
   "convo.deleteAllConfirm": "Tout supprimer",
+
+  // ---- Pseudonymised views ----
+  "priv.reveal": "Révéler",
+  "priv.revealTitle": "Révéler qui est {who} ?",
+  "priv.revealBody": "La consultation d'une identité est consignée dans le journal d'audit avec votre motif.",
+  "priv.reason": "Motif",
+  "priv.reasonPlaceholder": "Par exemple : numéro d'incident et raison du besoin",
+  "priv.revealConfirm": "Révéler l'identité",
+  "priv.revealFailed": "Impossible de consulter cette identité",
 };

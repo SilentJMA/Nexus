@@ -924,6 +924,9 @@ export interface EvaluationRow {
   id: string;
   created_at: string;
   user_email: string | null;
+  /** The address, or a pseudonym when the installation hides identities. */
+  user: string | null;
+  pseudonymized: boolean;
   conversation_id: string | null;
   query: string | null;
   answer: string | null;
@@ -953,9 +956,11 @@ export interface GuardrailEventRow {
   rule: string;
   action: "block" | "redact" | "flag";
   detail: string;
-  query_preview: string;
+  query_preview: string | null;
   evaluation_id: string | null;
   user_email: string | null;
+  user: string | null;
+  pseudonymized: boolean;
 }
 
 export async function fetchQualitySummary(days = 7): Promise<QualitySummary | null> {
@@ -1068,4 +1073,13 @@ export async function signOut(): Promise<void> {
   }
   try { localStorage.removeItem("nexus-api-key"); } catch { /* storage unavailable */ }
   window.location.href = next;
+}
+
+/** Look up who a pseudonym is. The reason is recorded in the audit log. */
+export async function revealIdentity(pseudonym: string, reason: string): Promise<{ email: string; name: string }> {
+  return request<{ email: string; name: string }>("/api/admin/privacy/reveal", {
+    method: "POST",
+    body: { pseudonym, reason },
+    errorMessage: "Could not look up this identity",
+  });
 }

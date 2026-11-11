@@ -50,6 +50,7 @@ services:
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       SESSION_SECRET: ${SESSION_SECRET:-}
+      PRIVACY_PEPPER: ${PRIVACY_PEPPER:-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
     volumes:
       # config.yaml is created from config.example.yaml by setup.sh before the

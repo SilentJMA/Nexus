@@ -156,6 +156,7 @@ ingestion:
 # ---------------------------------------------------------------------------
 privacy:
   show_top_queries_to_all: false   # true shows the "most asked" list to every signed-in user
+  pseudonymize_admin_views: false  # true: Quality, audit log and cost show u-1a2b3c4d instead of addresses (needs PRIVACY_PEPPER)
 
 # ---------------------------------------------------------------------------
 # Transparency — what users are told, and what they must accept.

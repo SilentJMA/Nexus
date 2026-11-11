@@ -906,4 +906,13 @@ export const es: Record<string, string> = {
   "convo.deleteAllTitle": "¿Eliminar todas las conversaciones?",
   "convo.deleteAllBody": "Esto elimina permanentemente tus {n} conversación(es) y los registros de calidad de sus respuestas. No se puede deshacer.",
   "convo.deleteAllConfirm": "Eliminar todo",
+
+  // ---- Pseudonymised views ----
+  "priv.reveal": "Revelar",
+  "priv.revealTitle": "¿Revelar quién es {who}?",
+  "priv.revealBody": "La consulta de una identidad queda registrada en el registro de auditoría junto con tu motivo.",
+  "priv.reason": "Motivo",
+  "priv.reasonPlaceholder": "Por ejemplo: número de incidente y por qué se necesita",
+  "priv.revealConfirm": "Revelar identidad",
+  "priv.revealFailed": "No se pudo consultar esta identidad",
 };

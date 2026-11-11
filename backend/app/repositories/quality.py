@@ -188,6 +188,7 @@ class QualityRepository:
             {
                 "id": str(r["id"]),
                 "created_at": r["created_at"].isoformat(),
+                "user_id": r["user_id"],
                 "user_email": r["user_email"],
                 "conversation_id": str(r["conversation_id"]) if r["conversation_id"] else None,
                 "query": r["query"],
@@ -220,7 +221,7 @@ class QualityRepository:
             text(
                 """
                 SELECT g.id, g.created_at, g.stage, g.rule, g.action, g.detail,
-                       g.query_preview, g.evaluation_id, u.email AS user_email
+                       g.query_preview, g.evaluation_id, g.user_id, u.email AS user_email
                 FROM guardrail_events g
                 LEFT JOIN users u ON u.id = g.user_id
                 WHERE g.created_at >= NOW() - make_interval(days => :d)
@@ -240,6 +241,7 @@ class QualityRepository:
                 "detail": r.detail,
                 "query_preview": r.query_preview,
                 "evaluation_id": str(r.evaluation_id) if r.evaluation_id else None,
+                "user_id": r.user_id,
                 "user_email": r.user_email,
             }
             for r in rows

@@ -904,4 +904,13 @@ export const ar: Record<string, string> = {
   "convo.deleteAllTitle": "حذف جميع المحادثات؟",
   "convo.deleteAllBody": "سيؤدي هذا إلى حذف محادثاتك ({n}) وسجلات جودة إجاباتها نهائيًا. لا يمكن التراجع عن ذلك.",
   "convo.deleteAllConfirm": "حذف الكل",
+
+  // ---- Pseudonymised views ----
+  "priv.reveal": "كشف",
+  "priv.revealTitle": "كشف هوية {who}؟",
+  "priv.revealBody": "يُسجَّل البحث عن الهوية في سجل التدقيق مع السبب الذي تذكره.",
+  "priv.reason": "السبب",
+  "priv.reasonPlaceholder": "مثال: رقم الحادثة وسبب الحاجة إلى الهوية",
+  "priv.revealConfirm": "كشف الهوية",
+  "priv.revealFailed": "تعذّر البحث عن هذه الهوية",
 };

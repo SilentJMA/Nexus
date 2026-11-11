@@ -906,4 +906,13 @@ export const de: Record<string, string> = {
   "convo.deleteAllTitle": "Alle Unterhaltungen löschen?",
   "convo.deleteAllBody": "Dies löscht Ihre {n} Unterhaltung(en) und die Qualitätsdatensätze ihrer Antworten dauerhaft. Das kann nicht rückgängig gemacht werden.",
   "convo.deleteAllConfirm": "Alles löschen",
+
+  // ---- Pseudonymised views ----
+  "priv.reveal": "Aufdecken",
+  "priv.revealTitle": "Aufdecken, wer {who} ist?",
+  "priv.revealBody": "Das Nachschlagen einer Identität wird zusammen mit Ihrer Begründung im Audit-Protokoll festgehalten.",
+  "priv.reason": "Begründung",
+  "priv.reasonPlaceholder": "Zum Beispiel: Vorfallnummer und warum die Identität benötigt wird",
+  "priv.revealConfirm": "Identität aufdecken",
+  "priv.revealFailed": "Diese Identität konnte nicht nachgeschlagen werden",
 };

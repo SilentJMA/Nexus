@@ -288,6 +288,9 @@ What one person asks is not shown to another:
 | "Most asked" list (Home, Usage) | administrators; everyone when `privacy.show_top_queries_to_all: true` |
 | Question volume, source usage | every signed-in user (counts only) |
 
+`privacy.pseudonymize_admin_views: true` goes further and hides identities from administrators
+too; see [Pseudonymised administrator views](10_quality-and-safety.md#pseudonymised-administrator-views).
+
 Transparency settings (the AI notice, the privacy-notice link and the acceptable-use policy) are
 described in [Quality and safety](10_quality-and-safety.md#transparency).
 

@@ -180,6 +180,7 @@ member of and the sources linked to them; administrators see everything.
 | GET | `/admin/quality/evaluations` | evaluated answers (`days`, `flag`, `feedback`, `review`, `limit`, `offset`) |
 | GET | `/admin/quality/guardrail-events` | guardrail findings |
 | GET | `/admin/users/{id}/export` | the same export for any user |
+| POST | `/admin/privacy/reveal` | who a pseudonym is: `{pseudonym, reason}`; recorded |
 | GET | `/admin/policy-acceptances` | who has accepted the current policy version, and the share |
 | GET | `/audit-log` | who did what; each entry carries `user` (the actor's e-mail, `null` once erased) |
 | GET / POST | `/graph/stats`, `/graph/communities/rebuild` | knowledge graph |

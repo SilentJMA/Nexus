@@ -46,6 +46,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from app.schema_sync import ensure_schema
     await ensure_schema(engine, settings.database.url, enabled=settings.database.auto_migrate)
 
+    from app import privacy
+    privacy.check_startup(settings)
+
     if not settings.access.scope_by_project:
         logging.getLogger(__name__).warning(
             "Read access is instance-wide: every signed-in user can search and list every "

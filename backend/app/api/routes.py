@@ -1081,7 +1081,11 @@ async def recent_queries(
 ) -> list[AuditLogResponse]:
     """Recent questions: your own, or everyone's for an administrator."""
     db: AsyncSession = request.state.db
-    only_user = None if user.role.value == "admin" else user.id
+    # With identities hidden, an administrator's "recent questions" are their
+    # own as well: the list would otherwise show what individuals typed.
+    from app.privacy import pseudonymizer
+    sees_all = user.role.value == "admin" and not pseudonymizer(request.app.state.settings).enabled
+    only_user = None if sees_all else user.id
     rows = await AuditRepository(db).recent_queries(limit, user_id=only_user)
     return [
         AuditLogResponse(
@@ -1104,14 +1108,18 @@ async def list_audit_log(
 ) -> list[AuditLogResponse]:
     db: AsyncSession = request.state.db
     rows = await AuditRepository(db).list_all(limit, offset)
+    from app.privacy import pseudonymizer
+    p = pseudonymizer(request.app.state.settings)
     return [
         AuditLogResponse(
             id=str(r.id),
             action=r.action,
             resource=r.resource,
-            details=r.details or {},
+            # A recorded reveal keeps its reason; everything else loses
+            # addresses and typed text when identities are hidden.
+            details=(r.details or {}) if r.action == "privacy_reveal" else p.scrub(r.details),
             created_at=r.created_at.isoformat(),
-            user=email,
+            user=p.label(r.user_id, email),
         )
         for r, email in rows
     ]
@@ -2090,12 +2098,12 @@ async def analytics_cost(
 
     top_users_rows = (await db.execute(
         text(
-            "SELECT COALESCE(u.email, 'deleted') AS email, "
+            "SELECT COALESCE(u.email, 'deleted') AS email, u.id AS user_id, "
             "       COALESCE(SUM(tu.cost_usd), 0)::float AS cost, "
             "       COALESCE(SUM(tu.input_tokens + tu.output_tokens), 0)::bigint AS tokens "
             "FROM token_usage tu LEFT JOIN users u ON u.id = tu.user_id "
             "WHERE tu.occurred_at >= now() - :d * INTERVAL '1 day' "
-            "GROUP BY u.email ORDER BY cost DESC LIMIT 10"
+            "GROUP BY u.email, u.id ORDER BY cost DESC LIMIT 10"
         ),
         {"d": max(1, min(days, 90))},
     )).all()
@@ -2111,6 +2119,8 @@ async def analytics_cost(
         {"d": max(1, min(days, 90))},
     )).all()
 
+    from app.privacy import pseudonymizer
+    _who = pseudonymizer(request.app.state.settings)
     return {
         "window_days": days,
         "cost_today_usd": round(float(today), 4),
@@ -2118,7 +2128,8 @@ async def analytics_cost(
         "daily_ceiling_usd": cfg.daily_usd_ceiling,
         "warn_fraction": cfg.warn_at_fraction,
         "top_users": [
-            {"email": r.email, "cost_usd": round(r.cost, 4), "tokens": int(r.tokens)}
+            # "email" holds a pseudonym when identities are hidden.
+            {"email": _who.label(r.user_id, r.email) or r.email, "cost_usd": round(r.cost, 4), "tokens": int(r.tokens)}
             for r in top_users_rows
         ],
         "by_provider": [
