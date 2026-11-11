@@ -357,6 +357,19 @@ async def get_usage_stats(
     }
 
 
+async def forget_user(request: Request, user_id: Any) -> None:
+    """Drop a user's rate-limit and token-budget counters. Best effort."""
+    try:
+        r = await get_redis(request)
+        if r is None:
+            return
+        await r.delete(f"nexus:ratelimit:{user_id}")
+        async for key in r.scan_iter(match=f"nexus:tokens:{user_id}:*"):
+            await r.delete(key)
+    except Exception:
+        logger.warning("Could not clear rate-limit counters for an erased user", exc_info=True)
+
+
 async def close_redis() -> None:
     global _redis
     if _redis is not None:

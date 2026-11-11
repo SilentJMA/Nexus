@@ -1039,7 +1039,7 @@ async def list_audit_log(
 
 async def _record_audit(
     db: AsyncSession,
-    user_id: UUID,
+    user_id: UUID | None,
     action: str,
     resource: str,
     details: dict[str, Any] | None = None,
@@ -1459,9 +1459,15 @@ async def delete_user(
     admin: User = Depends(require_role("admin")),
 ) -> None:
     db: AsyncSession = request.state.db
-    target = await UsersRepository(db).delete(user_id, acting_user_id=admin.id)
-    await _record_audit(db, admin.id, "delete_user", f"users/{user_id}", {"email": target.email})
+    """Erase a user and their data (see UsersRepository.erase for what goes)."""
+    receipt = await UsersRepository(db).erase(user_id, acting_user_id=admin.id)
+    # The audit entry names a pseudonym, never the address that was just erased.
+    await _record_audit(
+        db, admin.id, "erase_user", f"users/{receipt.pseudonym}", {"removed": receipt.counts},
+    )
     await db.commit()
+    from app.api.ratelimit import forget_user
+    await forget_user(request, user_id)
 
 
 # ---------------------------------------------------------------------------

@@ -756,6 +756,7 @@ export const ar: Record<string, string> = {
   "ql.col.action": "الإجراء",
   "ql.col.preview": "الطلب (بدون أسرار)",
   "ql.col.user": "المستخدم",
+  "ql.deletedUser": "مستخدم محذوف",
   "ql.answer": "الإجابة",
   "ql.userComment": "تعليق المستخدم",
   "ql.textNotStored": "النص غير محفوظ",

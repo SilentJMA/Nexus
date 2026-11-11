@@ -112,6 +112,41 @@ flowchart LR
 - **Back up `ENCRYPTION_KEY`.** Without it, stored credentials cannot be read and each source
   has to be reconnected.
 
+## Erasure
+
+Deleting a user (**Administration → Users**, or `DELETE /api/users/{id}`) erases them. It works for
+any user, including one with years of chat history, and runs in one transaction.
+
+```mermaid
+flowchart TD
+    D[Delete user] --> G{Self, or the last admin?}
+    G -->|yes| R[Refused]
+    G -->|no| T[One transaction]
+    T --> X[Deleted<br/>conversations and messages<br/>answer evaluations<br/>guardrail events<br/>API keys, memberships<br/>invitations sent or accepted]
+    T --> A[Anonymised<br/>their audit entries: actor, address,<br/>question text and e-mail removed<br/>entries about them: e-mail removed]
+    T --> K[Kept without an owner<br/>token usage numbers<br/>projects they created]
+    T --> L[Audit entry erase_user<br/>names a pseudonym, never the address]
+    L --> C[Commit] --> Q[Rate-limit counters cleared]
+```
+
+| Data | What happens | Why |
+|---|---|---|
+| Conversations, messages | deleted | the user's own text |
+| `query_evaluations`, `guardrail_events` | deleted | they hold question and answer text |
+| API keys, project memberships | deleted | access |
+| Invitations sent by or accepted by the user | deleted | they hold e-mail addresses |
+| The user's `audit_log` entries | kept, anonymised: `user_id` and address cleared; `query`, `question`, `comment`, `email`, `name` removed from `details` | the record that *something* happened is kept; who and what they typed is not |
+| Other admins' audit entries about the user | kept; `email` and `name` removed from `details` | same |
+| `token_usage` | kept, `user_id` cleared | cost accounting; numbers only |
+| Projects the user created | kept, `created_by` cleared | the project belongs to its members |
+
+The `erase_user` audit entry identifies the erased account by `sha256(user id)[:12]`. A second
+request for the same user returns `404`.
+
+**Backups are not rewritten.** A dump taken before the erasure still contains the user. Restoring
+it brings them back until the erasure is applied again; keep that in mind when you restore, and
+keep backup retention short enough to honour your erasure deadline.
+
 ## Retention
 
 A background task prunes hourly:

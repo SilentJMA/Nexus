@@ -758,6 +758,7 @@ export const fr: Record<string, string> = {
   "ql.col.action": "Action",
   "ql.col.preview": "Requête (secrets retirés)",
   "ql.col.user": "Utilisateur",
+  "ql.deletedUser": "Utilisateur supprimé",
   "ql.answer": "Réponse",
   "ql.userComment": "Commentaire de l'utilisateur",
   "ql.textNotStored": "Texte non conservé",

@@ -12,14 +12,26 @@ audit logging stays in the API adapter, which knows the acting user and request.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.schema import ApiKey, Invitation, ProjectMember, User, UserRole
+from app.models.schema import (
+    ApiKey,
+    AuditLog,
+    Conversation,
+    GuardrailEvent,
+    Invitation,
+    ProjectMember,
+    QueryEvaluation,
+    TokenUsage,
+    User,
+    UserRole,
+)
 from app.repositories.errors import (
     EmailExistsError,
     LastAdminError,
@@ -35,6 +47,24 @@ class UserWithStats:
     user: User
     api_key_count: int
     last_active_at: datetime | None
+
+
+# Keys removed from an erased user's audit entries: free text they typed, and
+# anything that names a person. Action, resource and time are kept.
+AUDIT_FREE_TEXT_KEYS = ("query", "question", "comment", "email", "name")
+
+
+def user_pseudonym(user_id: UUID) -> str:
+    """A stable stand-in for a user id in records that outlive the user."""
+    return hashlib.sha256(str(user_id).encode()).hexdigest()[:12]
+
+
+@dataclass(frozen=True)
+class ErasureReceipt:
+    """What an erasure removed. Carries counts and a pseudonym, never identity."""
+
+    pseudonym: str
+    counts: dict[str, int] = field(default_factory=dict)
 
 
 class UsersRepository:
@@ -145,12 +175,19 @@ class UsersRepository:
             await self._db.refresh(target)
         return target
 
-    async def delete(self, user_id: UUID, *, acting_user_id: UUID) -> User:
-        """Delete a user and clear the rows that reference them.
+    async def erase(self, user_id: UUID, *, acting_user_id: UUID) -> ErasureReceipt:
+        """Erase a user: delete what they wrote, anonymise what must be kept.
+
+        Deleted: conversations and messages, answer evaluations and guardrail
+        events (both hold question text), API keys, memberships, invitations
+        they sent or accepted. Anonymised: their audit entries (actor cleared,
+        free text and address removed) and other people's audit entries about
+        them (e-mail removed). Kept without an owner: token usage (numbers
+        only) and the projects they created.
 
         Raises ``SelfDeleteError`` if a user targets their own account,
-        ``UserNotFoundError`` if absent, ``LastAdminError`` if this would remove
-        the final admin. Returns the deleted user so the caller can audit it.
+        ``UserNotFoundError`` if absent (so a repeat request is a 404),
+        ``LastAdminError`` if this would remove the final admin.
         """
         if user_id == acting_user_id:
             raise SelfDeleteError("You cannot delete your own account")
@@ -161,20 +198,64 @@ class UsersRepository:
         if target.role == UserRole.admin and await self.count_admins() <= 1:
             raise LastAdminError("Cannot delete the last remaining admin")
 
-        await self._db.execute(delete(ApiKey).where(ApiKey.user_id == user_id))
-        await self._db.execute(
-            delete(ProjectMember).where(ProjectMember.user_id == user_id)
+        db = self._db
+        email = target.email.strip().lower()
+        counts: dict[str, int] = {}
+
+        async def run(label: str, statement) -> None:
+            counts[label] = int((await db.execute(statement)).rowcount or 0)
+
+        own_conversations = select(Conversation.id).where(Conversation.user_id == user_id)
+        own_evaluations = select(QueryEvaluation.id).where(
+            or_(
+                QueryEvaluation.user_id == user_id,
+                QueryEvaluation.conversation_id.in_(own_conversations),
+            )
         )
-        # Clear invitation references so the FKs (invited_by / accepted_user_id)
-        # don't block deletion.
-        await self._db.execute(
-            delete(Invitation).where(Invitation.invited_by == user_id)
-        )
-        await self._db.execute(
-            update(Invitation)
-            .where(Invitation.accepted_user_id == user_id)
-            .values(accepted_user_id=None)
-        )
-        await self._db.execute(delete(User).where(User.id == user_id))
-        await self._db.flush()
-        return target
+        await run("guardrail_events", delete(GuardrailEvent).where(
+            or_(GuardrailEvent.user_id == user_id, GuardrailEvent.evaluation_id.in_(own_evaluations))
+        ))
+        await run("query_evaluations", delete(QueryEvaluation).where(
+            or_(
+                QueryEvaluation.user_id == user_id,
+                QueryEvaluation.conversation_id.in_(own_conversations),
+            )
+        ))
+        # Messages go with their conversation (ON DELETE CASCADE).
+        await run("conversations", delete(Conversation).where(Conversation.user_id == user_id))
+        await run("token_usage_unlinked", update(TokenUsage).where(
+            TokenUsage.user_id == user_id).values(user_id=None))
+        await run("api_keys", delete(ApiKey).where(ApiKey.user_id == user_id))
+        await run("project_members", delete(ProjectMember).where(ProjectMember.user_id == user_id))
+        # Invitations they sent hold other people's addresses on their behalf;
+        # the one they accepted holds their own.
+        await run("invitations", delete(Invitation).where(
+            or_(
+                Invitation.invited_by == user_id,
+                Invitation.accepted_user_id == user_id,
+                func.lower(Invitation.email) == email,
+            )
+        ))
+
+        strip_keys = " ".join(f"- '{k}'" for k in AUDIT_FREE_TEXT_KEYS)
+        # Their own entries: no actor, no free text, no address.
+        counts["audit_anonymised"] = int((await db.execute(
+            text(
+                f"UPDATE audit_log SET user_id = NULL, ip_address = NULL, "
+                f"details = COALESCE(details, '{{}}'::jsonb) {strip_keys} "
+                "WHERE user_id = :uid"
+            ),
+            {"uid": user_id},
+        )).rowcount or 0)
+        # Entries other people made about them: drop the identifying details.
+        counts["audit_about_user"] = int((await db.execute(
+            text(
+                "UPDATE audit_log SET details = details - 'email' - 'name' "
+                "WHERE resource = :res OR lower(details->>'email') = :email"
+            ),
+            {"res": f"users/{user_id}", "email": email},
+        )).rowcount or 0)
+
+        await db.execute(delete(User).where(User.id == user_id))
+        await db.flush()
+        return ErasureReceipt(pseudonym=user_pseudonym(user_id), counts=counts)

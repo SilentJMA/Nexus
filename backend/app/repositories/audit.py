@@ -25,7 +25,7 @@ class AuditRepository:
 
     async def record(
         self,
-        user_id: UUID,
+        user_id: UUID | None,
         action: str,
         resource: str,
         details: dict | None = None,

@@ -263,7 +263,7 @@ export default function QualityPage() {
                       >
                         <td className="max-w-md px-5 py-2.5">
                           <p className="truncate text-card-foreground">{r.query ?? t("ql.textNotStored")}</p>
-                          <p className="truncate text-2xs text-muted-foreground">{r.user_email ?? "—"}</p>
+                          <p className="truncate text-2xs text-muted-foreground">{r.user_email ?? t("ql.deletedUser")}</p>
                         </td>
                         <td className={`px-3 py-2.5 text-right font-medium tabular-nums ${scoreTone(r.overall)}`}>{pct(r.overall)}</td>
                         <td className={`px-3 py-2.5 text-right tabular-nums ${scoreTone(r.groundedness)}`}>
@@ -343,7 +343,7 @@ export default function QualityPage() {
                         </span>
                       </td>
                       <td className="max-w-sm px-3 py-2.5"><p className="truncate font-mono text-2xs text-muted-foreground">{e.query_preview}</p></td>
-                      <td className="px-3 py-2.5 text-2xs text-muted-foreground">{e.user_email ?? "—"}</td>
+                      <td className="px-3 py-2.5 text-2xs text-muted-foreground">{e.user_email ?? t("ql.deletedUser")}</td>
                       <td className="whitespace-nowrap px-5 py-2.5 text-right text-2xs text-muted-foreground">{when(e.created_at)}</td>
                     </tr>
                   ))}
