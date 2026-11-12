@@ -1231,6 +1231,30 @@ async def verify_audit_chain(request: Request, admin: User = Depends(require_rol
     return {**status_.as_dict(), "sink": sink.kind, "sink_dropped": sink.dropped}
 
 
+@router.get("/admin/compliance/report")
+async def compliance_report(
+    request: Request,
+    format: Literal["json", "md"] = "json",
+    admin: User = Depends(require_role("admin")),
+):
+    """What this installation is configured to do, checked against the strict profile.
+
+    ``format=md`` returns Markdown for a record of processing. Neither form
+    contains a credential, an e-mail address or any question or document text.
+    """
+    from fastapi.responses import PlainTextResponse
+
+    from app import compliance
+
+    report = await compliance.build_report(request.state.db, request.app.state.settings)
+    if format == "md":
+        return PlainTextResponse(
+            compliance.render_markdown(report), media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="nexus-compliance-report.md"'},
+        )
+    return report
+
+
 # ---------------------------------------------------------------------------
 # Self-service history deletion
 # ---------------------------------------------------------------------------

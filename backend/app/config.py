@@ -409,6 +409,10 @@ class BackupConfig(BaseModel):
 
 
 class ComplianceConfig(BaseModel):
+    # standard | strict. Reported by the compliance report.
+    profile: str = "standard"
+    # Settings whose value came from the profile rather than config.yaml.
+    from_profile: list[str] = Field(default_factory=list, exclude=True)
     # Users must accept the current acceptable-use policy before asking.
     require_policy_acceptance: bool = False
     # Model providers this installation may use; empty = any.

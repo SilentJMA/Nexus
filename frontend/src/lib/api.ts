@@ -1131,3 +1131,42 @@ export async function revealIdentity(pseudonym: string, reason: string): Promise
     errorMessage: "Could not look up this identity",
   });
 }
+
+// ---------------------------------------------------------------------------
+// Compliance report (administrators)
+// ---------------------------------------------------------------------------
+
+export interface ComplianceCheck {
+  id: string;
+  key: string;
+  status: "PASS" | "FAIL" | "N/A";
+  current: unknown;
+  recommended: unknown;
+  reason: string;
+  /** Where the setting is changed in the interface; empty when it lives in config.yaml only. */
+  link: string;
+  from_profile: boolean;
+}
+
+export interface ComplianceReport {
+  generated_at: string;
+  version: string;
+  commit: string;
+  profile: string;
+  strict_ready: boolean;
+  checks: ComplianceCheck[];
+}
+
+export async function fetchComplianceReport(): Promise<ComplianceReport> {
+  return request<ComplianceReport>("/api/admin/compliance/report", { errorMessage: "Failed to load the compliance report" });
+}
+
+/** The report as Markdown, for a record of processing. */
+export async function fetchComplianceReportMarkdown(): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/admin/compliance/report?format=md`, {
+    credentials: "include",
+    headers: apiHeaders(),
+  });
+  if (!res.ok) throw new ApiError(`Failed to download the report (${res.status})`, res.status);
+  return res.text();
+}

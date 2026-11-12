@@ -60,6 +60,7 @@ export const NAV: NavSection[] = [
     pages: [
       { href: "/settings", labelKey: "nav.settings" },
       { href: "/admin", labelKey: "nav.users", adminOnly: true },
+      { href: "/compliance", labelKey: "nav.compliance", adminOnly: true },
     ],
   },
 ];

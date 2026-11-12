@@ -370,6 +370,42 @@ Retention periods for every kind of stored data are listed in
 [Database](03_database.md#retention); `app.conversation_retention_days` (default 0, keep) sets how
 long chat history lives.
 
+## Compliance report
+
+**Administration → Compliance** shows how this installation is configured and checks it against
+the strict profile. The same report is available as JSON or Markdown:
+
+```bash
+curl -H "DK-API-Key: $NEXUS_KEY" "http://localhost:3000/api/admin/compliance/report?format=md"
+cd backend && python -m scripts.compliance_report --format md      # --strict exits 1 when a check fails
+```
+
+```mermaid
+flowchart LR
+    C[config.yaml and .env] --> R[Report]
+    D[(Database: counts only)] --> R
+    R --> K[Checks against the strict profile: PASS, FAIL or N/A]
+    R --> M[Markdown for the record of processing]
+    K --> P[Administration - Compliance page]
+```
+
+It lists: version and commit; sign-in mode, session limits and API-key lifetime; whether reading
+is limited to project members; for each capability the provider, model, whether it runs locally or
+is hosted, and whether policy allows it; what the installation contacts; every source with its
+classification, whether it has a steward and approval, its last sync and last deletion check;
+every retention period; evaluation and guardrail settings; pseudonymisation; how many people have
+accepted the policy; users by role; active and expired API keys; whether the audit chain is intact
+and where it is exported; and the last backup when the backup volume is mounted.
+
+It contains settings and counts only: no credential, no e-mail address (a steward is shown as
+"assigned"; an address typed into a source's purpose is removed), and no question or document
+text. It ends with the decisions the software cannot make for you.
+
+Each check gives the setting, its current value, the recommended value and a one-line reason.
+`strict_ready` is true when no check fails. A retention of `0` means "keep for ever" and fails.
+Session limits are `N/A` without single sign-on; the provider allow-list is `N/A` when nothing is
+hosted.
+
 ## Limits and cost
 
 ```mermaid

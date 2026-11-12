@@ -235,3 +235,12 @@ cd backend
 python -m eval.runner                  # score the current configuration
 python -m eval.runner --compare-graph  # same questions with and without the knowledge graph
 ```
+
+## Checking the configuration as a whole
+
+The settings on this page, with retention, access and provider settings, are checked together on
+**Administration → Compliance**. Each check shows a mark and a word (not only a colour), the
+current value, the recommended one and why. For evaluation and guardrails the strict profile asks
+for: `evals.store_text: false`, `evals.retention_days` and `guardrails.retention_days` of 30 or
+less, `guardrails.prompt_injection: block` and `guardrails.evidence_injection: flag` (or `drop`).
+See [Configuration](09_configuration.md#compliance-report).
