@@ -184,6 +184,7 @@ async def test_listing_error_removes_nothing(client, auth_headers, engine, sched
     try:
         body = (await client.post(f"/api/sources/{src.id}/reconcile", headers=auth_headers)).json()
         assert body["status"] == "aborted" and body["deleted_rows"] == 0
+        assert body["can_force"] is False  # forcing cannot repair a listing that failed
         assert len(await src.refs()) == 2
         row = await src.row()
         assert "could not be listed" in row["reconcile_warning"] and row["last_reconcile_at"] is None
@@ -210,7 +211,7 @@ async def test_large_removal_needs_force(client, auth_headers, engine, scheduler
     _wire(monkeypatch, WikiConnector, _confluence([1, 2]))  # 3 of 5 gone: 60%
     try:
         refused = (await client.post(f"/api/sources/{src.id}/reconcile", headers=auth_headers)).json()
-        assert refused["status"] == "aborted" and "60%" in refused["reason"]
+        assert refused["status"] == "aborted" and "60%" in refused["reason"] and refused["can_force"] is True
         assert len(await src.refs()) == 5
         assert "60%" in (await src.row())["reconcile_warning"]
 

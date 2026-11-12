@@ -90,6 +90,8 @@ export interface ReconcileResult {
   listed: number;
   documents: number;
   deletedDocuments: number;
+  /** Refused only because too much would be removed; an administrator may force it. */
+  canForce: boolean;
 }
 
 export interface DashboardStats {
@@ -306,6 +308,7 @@ export async function reconcileSource(id: string, force = false): Promise<Reconc
   return {
     status: r.status, reason: r.reason || "", listed: r.listed || 0, documents: r.documents || 0,
     deletedDocuments: r.deleted_documents || 0,
+    canForce: Boolean(r.can_force),
   };
 }
 

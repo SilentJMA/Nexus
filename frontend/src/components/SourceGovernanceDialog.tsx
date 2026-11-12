@@ -102,7 +102,7 @@ function DeletedAtSource({ source, isAdmin, onChanged }: { source: Source; isAdm
           <button onClick={() => check(false)} disabled={busy} className="rounded-lg border border-border px-3 py-1.5 text-2sm font-medium text-foreground hover:bg-secondary disabled:opacity-60">
             {busy ? t("gov.deleted.checking") : t("gov.deleted.check")}
           </button>
-          {warning && result?.status === "aborted" && (
+          {result?.status === "aborted" && result.canForce && (
             <button onClick={() => check(true)} disabled={busy} className="rounded-lg border border-destructive/40 px-3 py-1.5 text-2sm font-medium text-destructive hover:bg-destructive/10 disabled:opacity-60">
               {t("gov.deleted.force")}
             </button>

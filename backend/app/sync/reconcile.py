@@ -45,6 +45,7 @@ class ReconcileResult:
     deleted_rows: int = 0
     deleted_relations: int = 0
     deleted_entities: int = 0
+    can_force: bool = False      # aborted only by the removal limit: an administrator may force it
 
     @property
     def ok(self) -> bool:
@@ -55,7 +56,7 @@ class ReconcileResult:
             "status": self.status, "reason": self.reason, "listed": self.listed,
             "documents": self.documents, "deleted_documents": self.deleted_documents,
             "deleted_rows": self.deleted_rows, "deleted_relations": self.deleted_relations,
-            "deleted_entities": self.deleted_entities,
+            "deleted_entities": self.deleted_entities, "can_force": self.can_force,
         }
 
 
@@ -140,6 +141,7 @@ async def reconcile(
     share = len(missing) / len(by_document)
     if share > limit and not force:
         result.status = ABORTED
+        result.can_force = True
         result.reason = (
             f"{len(missing)} of {len(by_document)} documents ({share:.0%}) are missing at the source, "
             f"more than the {limit:.0%} limit; nothing was removed. An administrator can force it."

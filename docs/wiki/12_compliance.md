@@ -88,6 +88,10 @@ missing from `.env`, or when nobody could sign in (no single sign-on and API key
 **warns** at start when content goes to a hosted model provider and `compliance.allowed_providers`
 is empty.
 
+![Administration → Compliance: every check against the strict profile, with a mark and a word for each result](images/compliance.png)
+
+*Administration → Compliance on a strict installation (demo data).*
+
 ### Starting a strict installation
 
 ```bash
