@@ -111,7 +111,7 @@ sequenceDiagram
 |---|---|
 | `conversation` | the conversation this exchange is stored in |
 | `status` | progress; `cached` when the answer came from the answer cache |
-| `evidence` | the numbered sources the answer may cite |
+| `evidence` | the numbered sources the answer may cite; items from paged documents carry `page_start` / `page_end` (or `slide_start` / `slide_end`) |
 | `token` | a piece of the answer |
 | `related` | suggested follow-up questions |
 | `done` | the answer is complete |

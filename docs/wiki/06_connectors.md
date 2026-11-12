@@ -256,10 +256,48 @@ flowchart TD
 - Feeds and sitemaps are parsed without expanding XML entities or fetching anything they name
   outside the ingestion policy.
 
+### How documents keep their structure
+
+Whether a document is uploaded, fetched by URL or read from a folder, it becomes Markdown that
+keeps what retrieval needs:
+
+| Source | Headings | Tables | Where it is |
+|---|---|---|---|
+| Web page | the page's headings, including titles styled as paragraphs (`<p class="Heading2">`, as help-site generators write them); the page title is the root | HTML tables | the page's final or canonical address |
+| PDF | lines set clearly larger than the body text | ruled tables, read in place, not as loose words | page |
+| Word | heading styles; list items | every table, in document order | - |
+| PowerPoint | each slide's title | slide tables; speaker notes kept | slide |
+| Excel | each sheet's name | each sheet as a table | sheet |
+
+Every chunk starts with its heading path (`CHANNEL SHEET: OTTO MARKET > DATA EXCHANGE TIMES`),
+so a passage found on its own still says what it is about. A table always starts its own chunk
+with its section (a long one is split by rows, header repeated), instead of being appended to
+whatever section came before it. Citations show the page or slide ("Travel policy · page 12"), and
+a cited PDF on the web opens at that page.
+
+```mermaid
+flowchart LR
+    D[Document] --> M["Markdown: headings, tables, page / slide markers"]
+    M --> C[Chunks: heading path first; each table on its own]
+    C --> L[Page or slide recorded on each chunk]
+    C -->|table, describe_tables on| T[Two to four sentences from the distill model, added to the chunk]
+    L & T --> E[Embedded and indexed]
+    E --> A["Answer cites: name · page 12"]
+```
+
+**Describing tables (optional).** A grid of names and numbers matches a question asked in words
+poorly. With `ingestion.describe_tables: true` the distill model writes two to four sentences
+about each table (what it shows, its key values and extremes) and they are indexed with the table,
+which stays in the chunk so answers quote the real figures. Off by default: it sends table
+contents to the distill provider and costs one call per table, at most
+`ingestion.describe_tables_max_per_sync` (200) per sync or upload. An unchanged table is not
+described again.
+
 Pages behind a sign-in cannot be crawled - the crawler has none of your browser's cookies. Use
 the Confluence, Notion or Jira integration instead.
 
-The headless-browser path (for pages that need JavaScript, and deep crawls) and OCR are optional
+The headless-browser path (for pages that need JavaScript, and deep crawls; it reads iframes, so
+framed help sites work) and OCR are optional
 extras (`requirements-optional.txt`); without them everything else above still works.
 
 ## Audio and video

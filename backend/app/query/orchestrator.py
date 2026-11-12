@@ -170,6 +170,7 @@ class QueryOrchestrator:
                     "source_type": r.source_type,
                     "source_name": r.source_name,
                     "score": r.score,
+                    **location_of(r.metadata),
                 }
                 for r in search_result.evidence[:max_results]
             ]
@@ -348,12 +349,35 @@ def _clip_turn(turn: list[dict[str, str]], total: int) -> list[dict[str, str]]:
     return clipped
 
 
+_LOCATION_KEYS = ("page_start", "page_end", "slide_start", "slide_end")
+
+
+def location_of(metadata: dict[str, Any] | None) -> dict[str, int]:
+    """Where in its document a chunk sits (page or slide range), when known."""
+    found: dict[str, int] = {}
+    for key in _LOCATION_KEYS:
+        value = (metadata or {}).get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            found[key] = value
+    return found
+
+
+def describe_location(item: dict[str, Any]) -> str:
+    """"page 3", "pages 3-4", "slide 7" - for the evidence header the model reads."""
+    for kind in ("page", "slide"):
+        start, end = item.get(f"{kind}_start"), item.get(f"{kind}_end")
+        if start:
+            return f"{kind}s {start}-{end}" if end and end != start else f"{kind} {start}"
+    return ""
+
+
 def _shape_evidence(evidence: list[dict[str, Any]], *, per_item: int, total: int) -> str:
     """Render the numbered evidence block sent to the synthesizer within a size budget."""
     parts: list[str] = []
     used = 0
     for i, e in enumerate(evidence):
-        header = f"[{i + 1}] {e['source_name']} — {e['source_url']}"
+        where = describe_location(e)
+        header = f"[{i + 1}] {e['source_name']}{', ' + where if where else ''} — {e['source_url']}"
         remaining = total - used - len(header) - 1
         if remaining <= 0:
             parts.append(f"{header}\n(omitted for length)")

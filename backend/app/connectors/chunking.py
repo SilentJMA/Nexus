@@ -142,7 +142,14 @@ def chunk_markdown(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERL
             pieces = chunk_text(block, max(body_budget, size // 2), overlap)
         for piece in pieces:
             addition = piece if path == current_path else (f"{crumb}\n\n{piece}" if crumb else piece)
-            if current and len("\n\n".join(current + [addition])) > size:
+            # A new section starts a new chunk when it is a table, or when the
+            # chunk so far is already substantial: merged sections blur what a
+            # chunk is about (a table glued onto the end of an unrelated
+            # section is found by neither topic).
+            new_section = current and path != current_path and (
+                kind == "table" or len("\n\n".join(current)) >= size // 3
+            )
+            if new_section or (current and len("\n\n".join(current + [addition])) > size):
                 emit()
                 addition = f"{crumb}\n\n{piece}" if crumb else piece
             current.append(addition)
@@ -228,6 +235,54 @@ def is_code_language(language: str) -> bool:
     return language in _LANGUAGE_SPLITTERS
 
 
+_LOCATION = re.compile(r"^[ \t]*\[\[(page|slide) (\d+)\]\][ \t]*$", re.MULTILINE)
+
+
+def locate_chunks(chunks: list[str]) -> list[tuple[str, dict[str, int]]]:
+    """Read the ``[[page N]]`` / ``[[slide N]]`` markers the document parser
+    leaves, and return each chunk without them, with where it sits.
+
+    A chunk spans from the page it starts on to the last page that begins
+    inside it: ``{"page_start": 3, "page_end": 4}`` (or ``slide_start`` /
+    ``slide_end``). Text with no markers comes back unchanged with ``{}``.
+    A chunk left with nothing but a heading path once its markers are removed
+    is dropped.
+    """
+    if not any(_LOCATION.search(chunk) for chunk in chunks):
+        return [(chunk, {}) for chunk in chunks]
+    located: list[tuple[str, dict[str, int]]] = []
+    current: tuple[str, int] | None = None
+    for chunk in chunks:
+        marks = list(_LOCATION.finditer(chunk))
+        start = current
+        if marks:
+            before = chunk[: marks[0].start()].strip()
+            after = _LOCATION.sub("", chunk[marks[0].end():]).strip()
+            # Only a heading path (or nothing) before the first marker: the
+            # chunk's content starts on the marked page.
+            if "\n" not in before:
+                start = (marks[0].group(1), int(marks[0].group(2)))
+            if "\n" not in before and not after:
+                current = (marks[-1].group(1), int(marks[-1].group(2)))
+                continue
+            current = (marks[-1].group(1), int(marks[-1].group(2)))
+        # The last page that has text of this chunk on it (a marker at the
+        # very end opens a page the chunk does not reach).
+        end = start
+        for i, mark in enumerate(marks):
+            following = chunk[mark.end(): marks[i + 1].start() if i + 1 < len(marks) else len(chunk)]
+            if following.strip():
+                end = (mark.group(1), int(mark.group(2)))
+        text = re.sub(r"\n{3,}", "\n\n", _LOCATION.sub("", chunk)).strip("\n")
+        where: dict[str, int] = {}
+        if start is not None:
+            kind = start[0]
+            last = end[1] if end and end[0] == kind else start[1]
+            where = {f"{kind}_start": start[1], f"{kind}_end": max(start[1], last)}
+        located.append((text, where))
+    return located
+
+
 def chunks_to_rows(
     doc: RawDocument,
     chunks: list[str],
@@ -240,20 +295,22 @@ def chunks_to_rows(
     The raw_summary is used for the first chunk; subsequent chunks get a
     positional summary like "url (chunk 2/5)".
     """
-    multi = len(chunks) > 1
+    located = locate_chunks(chunks)
+    multi = len(located) > 1
     rows: list[EmbeddingRow] = []
 
-    for i, text in enumerate(chunks):
+    for i, (text, where) in enumerate(located):
         ref = f"{doc.source_ref}#chunk-{i}" if multi else doc.source_ref
         rows.append(EmbeddingRow(
             source_id=source_id,
             source_ref=ref,
             content=text,
-            raw_summary=raw_summary if i == 0 else f"{doc.source_ref} (chunk {i + 1}/{len(chunks)})",
+            raw_summary=raw_summary if i == 0 else f"{doc.source_ref} (chunk {i + 1}/{len(located)})",
             metadata={
                 **doc.metadata,
+                **where,
                 "chunk_index": i,
-                "total_chunks": len(chunks),
+                "total_chunks": len(located),
             },
         ))
     return rows

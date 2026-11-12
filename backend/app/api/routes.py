@@ -1574,6 +1574,7 @@ async def update_settings(
     ingest_policy.configure(new_settings.ingestion)
     request.app.state.scheduler.governance = new_settings.governance
     request.app.state.scheduler.sync_config = new_settings.sync
+    request.app.state.scheduler.ingestion = new_settings.ingestion
     from app import audit_sink
     audit_sink.configure(new_settings)
 

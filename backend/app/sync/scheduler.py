@@ -100,6 +100,8 @@ class SyncScheduler:
         self.governance: Any = None
         # settings.sync; set the same way. Defaults apply until it is.
         self.sync_config: Any = None
+        # settings.ingestion (table descriptions); set the same way.
+        self.ingestion: Any = None
         self._task: asyncio.Task[None] | None = None
         self._running = False
         self._active: set[UUID] = set()
@@ -302,6 +304,9 @@ class SyncScheduler:
                 fetches_everything = bool(getattr(connector, "fetches_everything", False))
 
                 embed_provider = self._registry.get_embed_provider()
+                from app.ingest.enrich import TableDescriber
+
+                describer = TableDescriber.from_settings(self.ingestion, self._registry)
                 embedding_cls = EMBEDDING_TABLE_MAP.get(source_type)
                 if embedding_cls is None:
                     return
@@ -347,12 +352,15 @@ class SyncScheduler:
                             )
                         ).scalar_one_or_none()
 
+                        # The hash is of the text as fetched, so an unchanged
+                        # chunk is skipped before any description is written.
+                        if existing is not None and existing.content_hash == content_hash:
+                            skipped += 1
+                            continue
+                        content = await describer.enrich(row.content) if describer else row.content
                         if existing is not None:
-                            if existing.content_hash == content_hash:
-                                skipped += 1
-                                continue
-                            embeddings = await embed_provider.embed([row.content])
-                            existing.content = row.content
+                            embeddings = await embed_provider.embed([content])
+                            existing.content = content
                             existing.content_hash = content_hash
                             existing.raw_summary = row.raw_summary
                             existing.embedding = embeddings[0]
@@ -362,12 +370,12 @@ class SyncScheduler:
                                 ChunkInput(source_ref=row.source_ref, content=row.content)
                             )
                         else:
-                            embeddings = await embed_provider.embed([row.content])
+                            embeddings = await embed_provider.embed([content])
                             record = embedding_cls(
                                 source_id=row.source_id,
                                 source_ref=row.source_ref,
                                 content_hash=content_hash,
-                                content=row.content,
+                                content=content,
                                 raw_summary=row.raw_summary,
                                 embedding=embeddings[0],
                                 metadata_=row.metadata,

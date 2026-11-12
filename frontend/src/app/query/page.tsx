@@ -37,15 +37,30 @@ interface ChatMessage {
   feedback?: number | null;
 }
 
-type RawEvidence = { source_url?: string; source_name?: string; source_type?: string; content?: string; score?: number };
+type RawEvidence = {
+  source_url?: string; source_name?: string; source_type?: string; content?: string; score?: number;
+  page_start?: number; page_end?: number; slide_start?: number; slide_end?: number;
+};
+
+/** A PDF opens at the cited page: drop the chunk marker and add #page=N. */
+function citationUrl(item: RawEvidence): string {
+  const url = item.source_url || "";
+  if (!item.page_start || !/^https?:/i.test(url)) return url;
+  const base = url.replace(/#.*$/, "");
+  return /\.pdf$/i.test(base) ? `${base}#page=${item.page_start}` : url;
+}
 
 function toCitations(items: RawEvidence[]): Citation[] {
   return items.map((item, idx) => ({
     id: String(idx),
     source_type: (item.source_type === "custom" ? "document" : item.source_type || "other") as Citation["source_type"],
     source_name: item.source_name || "Source",
-    url: item.source_url || "",
+    url: citationUrl(item),
     snippet: (item.content || "").slice(0, 200),
+    page_start: item.page_start,
+    page_end: item.page_end,
+    slide_start: item.slide_start,
+    slide_end: item.slide_end,
   }));
 }
 

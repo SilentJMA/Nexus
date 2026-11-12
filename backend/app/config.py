@@ -184,6 +184,11 @@ class IngestionConfig(BaseModel):
     allowed_internal_hosts: list[str] = Field(default_factory=list)
     # Folders a custom source may ingest via `paths`; empty disables local files.
     local_path_roots: list[str] = Field(default_factory=list)
+    # Write a short description of every table with the distill model and
+    # index it with the table, so questions asked in words find tables of
+    # numbers. Sends table contents to the distill provider; one call per table.
+    describe_tables: bool = False
+    describe_tables_max_per_sync: int = 200
     transcription: TranscriptionConfig = Field(default_factory=TranscriptionConfig)
 
 

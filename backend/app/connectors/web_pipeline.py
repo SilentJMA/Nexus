@@ -305,6 +305,52 @@ async def _resolve_frameset(url: str, html: str) -> str | None:
     return None
 
 
+_HEADING_TAG = re.compile(r"<h([1-6])\b[^>]*>(.*?)</h\1\s*>", re.IGNORECASE | re.DOTALL)
+# Documentation generators (Help & Manual, RoboHelp, MadCap, Word exports)
+# often set titles as styled paragraphs: <p class="p_Heading2">.
+_STYLED_HEADING = re.compile(
+    r"<(p|div)\b[^>]*\bclass\s*=\s*[\"'][^\"']*?heading[ _-]?([1-6])[^\"']*[\"'][^>]*>(.*?)</\1\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _plain(fragment: str) -> str:
+    import html as html_lib
+
+    return re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", " ", fragment))).strip()
+
+
+def mark_headings(text: str, html: str) -> str:
+    """Turn lines of extracted text that are the page's headings into ``#`` lines.
+
+    The text extractor keeps a page's titles as plain lines and drops their
+    level. Matching them against the headings in the HTML (real ``<hN>`` tags,
+    and paragraphs styled as headings) gives the chunker the section path.
+    """
+    levels: dict[str, int] = {}
+    for match in _HEADING_TAG.finditer(html):
+        title = _plain(match.group(2))
+        if title and len(title) <= 150:
+            levels.setdefault(title.casefold(), int(match.group(1)))
+    for match in _STYLED_HEADING.finditer(html):
+        title = _plain(match.group(3))
+        if title and len(title) <= 150:
+            levels.setdefault(title.casefold(), int(match.group(2)))
+    if not levels:
+        return text
+    lines = []
+    for line in text.split("\n"):
+        key = re.sub(r"\s+", " ", line).strip().casefold()
+        level = levels.get(key)
+        if level and not line.lstrip().startswith("#"):
+            lines.append("")
+            lines.append("#" * level + " " + line.strip())
+            lines.append("")
+        else:
+            lines.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n")
+
+
 _CANONICAL = re.compile(
     r"<link\b(?=[^>]*\brel\s*=\s*[\"']?canonical\b)[^>]*\bhref\s*=\s*[\"']?([^\"'\s>]+)", re.IGNORECASE)
 
@@ -334,7 +380,13 @@ async def _read_html(f: Fetched, client: httpx.AsyncClient, *, frames: int = 2) 
                 return await _read_html(frame, client, frames=frames - 1)
         return None
 
+    text = mark_headings(text, html)
     meta = await asyncio.to_thread(trafilatura.extract_metadata, html, default_url=f.url)
+    title = (getattr(meta, "title", None) or "").strip() if meta else ""
+    if title and not re.search(r"^# ", text, re.MULTILINE):
+        # The page title is the root of every chunk's heading path, so a chunk
+        # retrieved on its own still says which page it is from.
+        text = f"# {title}\n\n{text}"
     ref = f.url
     info: dict[str, Any] = {"engine": "trafilatura", "content_type": f.content_type or "text/html"}
     if meta:
@@ -484,7 +536,8 @@ async def _read_with_browser(url: str) -> RawDocument:
 
     try:
         async with AsyncWebCrawler(config=BrowserConfig(headless=True, verbose=False, user_agent=USER_AGENT)) as crawler:
-            result = await crawler.arun(url=url, config=CrawlerRunConfig(cache_mode=CacheMode.BYPASS))
+            # Framed documentation sites keep their content in an iframe.
+            result = await crawler.arun(url=url, config=CrawlerRunConfig(cache_mode=CacheMode.BYPASS, process_iframes=True))
     except Exception as exc:
         raise FetchFailed(f"the browser failed ({type(exc).__name__})") from None
     status = getattr(result, "status_code", None) or 0
@@ -522,7 +575,8 @@ async def _deep_crawl(url: str, cfg: CrawlConfig, report: IngestReport) -> Async
     if cfg.allowed_domains:
         kwargs["filter_chain"] = FilterChain([DomainFilter(allowed_domains=list(cfg.allowed_domains))])
     strategy_cls = DFSDeepCrawlStrategy if cfg.crawl_strategy == "dfs" else BFSDeepCrawlStrategy
-    run_config = CrawlerRunConfig(cache_mode=CacheMode.BYPASS, deep_crawl_strategy=strategy_cls(**kwargs))
+    run_config = CrawlerRunConfig(cache_mode=CacheMode.BYPASS, process_iframes=True,
+                                  deep_crawl_strategy=strategy_cls(**kwargs))
     try:
         async with AsyncWebCrawler(config=BrowserConfig(headless=True, verbose=False, user_agent=USER_AGENT)) as crawler:
             results = await crawler.arun(url=url, config=run_config)

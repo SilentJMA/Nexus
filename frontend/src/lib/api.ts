@@ -23,6 +23,11 @@ export interface Citation {
   source_name: string;
   url: string;
   snippet: string;
+  /** Page or slide range in the source document, when the document has pages. */
+  page_start?: number;
+  page_end?: number;
+  slide_start?: number;
+  slide_end?: number;
 }
 
 export interface QueryResponse {

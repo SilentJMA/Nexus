@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { Citation } from "@/lib/api";
 import { sourceTypeMeta } from "@/lib/sourceType";
-import { useI18n } from "@/lib/i18n";
+import { useI18n, type TFunc } from "@/lib/i18n";
 
 interface CitationPanelProps {
   citations: Citation[];
@@ -66,6 +66,9 @@ export default function CitationPanel({
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-primary group-hover:underline">
                         {citation.source_name}
+                        {locationLabel(citation, t) && (
+                          <span className="ms-1.5 font-normal text-muted-foreground">· {locationLabel(citation, t)}</span>
+                        )}
                       </p>
                       <p className="mt-0.5 line-clamp-2 text-2sm text-muted-foreground">
                         {citation.snippet}
@@ -80,4 +83,19 @@ export default function CitationPanel({
       )}
     </div>
   );
+}
+
+/** "page 3", "pages 3–4", "slide 7", or "" when the source has no pages. */
+function locationLabel(c: Citation, t: TFunc): string {
+  if (c.page_start) {
+    return c.page_end && c.page_end !== c.page_start
+      ? t("cite.pages", { from: c.page_start, to: c.page_end })
+      : t("cite.page", { n: c.page_start });
+  }
+  if (c.slide_start) {
+    return c.slide_end && c.slide_end !== c.slide_start
+      ? t("cite.slides", { from: c.slide_start, to: c.slide_end })
+      : t("cite.slide", { n: c.slide_start });
+  }
+  return "";
 }

@@ -131,6 +131,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     scheduler.governance = settings.governance
     scheduler.sync_config = settings.sync
+    scheduler.ingestion = settings.ingestion
     scheduler.start()
     app.state.scheduler = scheduler
 

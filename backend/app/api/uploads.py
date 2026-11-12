@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import get_current_user, require_role
 from app.config import load_settings
-from app.connectors.chunking import chunk_markdown, CHUNK_SIZE, CHUNK_OVERLAP
+from app.connectors.chunking import chunk_markdown, locate_chunks, CHUNK_SIZE, CHUNK_OVERLAP
 from app.ingest.document_parser import DocumentParser
 from app.ingest.transcription import (
     MEDIA_EXTENSIONS,
@@ -128,15 +128,18 @@ async def upload_file(
     dest = upload_dir / safe_name
 
     size = 0
-    async with aiofiles.open(dest, "wb") as out:
-        while chunk := await file.read(64 * 1024):
-            size += len(chunk)
-            if size > max_size:
-                dest.unlink(missing_ok=True)
-                raise HTTPException(
-                    status_code=413, detail=f"File too large (max {max_size // (1024 * 1024)} MB)",
-                )
-            await out.write(chunk)
+    try:
+        async with aiofiles.open(dest, "wb") as out:
+            while chunk := await file.read(64 * 1024):
+                size += len(chunk)
+                if size > max_size:
+                    dest.unlink(missing_ok=True)
+                    raise HTTPException(
+                        status_code=413, detail=f"File too large (max {max_size // (1024 * 1024)} MB)",
+                    )
+                await out.write(chunk)
+    finally:
+        await file.close()
 
     db: AsyncSession = request.state.db
 
@@ -180,8 +183,15 @@ async def upload_file(
             kind=kind,
         )
 
-    text = _extract_text(dest)
-    chunks = chunk_markdown(text, CHUNK_SIZE, CHUNK_OVERLAP)
+    # Parsing a large PDF takes seconds of CPU: off the event loop.
+    text = await asyncio.to_thread(_extract_text, dest)
+    located = locate_chunks(chunk_markdown(text, CHUNK_SIZE, CHUNK_OVERLAP))
+    from app.ingest.enrich import TableDescriber
+
+    describer = TableDescriber.from_settings(request.app.state.settings.ingestion, request.app.state.provider_registry)
+    if describer is not None:
+        located = [(await describer.enrich(chunk), where) for chunk, where in located]
+    chunks = [chunk for chunk, _ in located]
 
     registry = request.app.state.provider_registry
     embed_provider = registry.get_embed_provider()
@@ -193,7 +203,7 @@ async def upload_file(
         vecs = await embed_provider.embed(batch)
         all_embeddings.extend(vecs)
 
-    for i, (chunk_text, vec) in enumerate(zip(chunks, all_embeddings)):
+    for i, ((chunk_text, where), vec) in enumerate(zip(located, all_embeddings)):
         row = CustomEmbedding(
             source_id=uuid.UUID(file_id),
             source_ref=f"upload://{file.filename}",
@@ -203,6 +213,7 @@ async def upload_file(
             metadata_={
                 "type": "upload",
                 "original_name": file.filename,
+                **where,
                 "chunk_index": i,
                 "total_chunks": len(chunks),
                 "tags": tags,

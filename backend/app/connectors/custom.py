@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import Any, AsyncIterator
@@ -14,6 +15,8 @@ from app.ingest_policy import BlockedDestinationError, check_local_path
 
 logger = logging.getLogger(__name__)
 MAX_FILE_SIZE = 500_000
+MAX_DOCUMENT_FILE_SIZE = 50_000_000
+_DOCUMENT_SUFFIXES = {".pdf", ".docx", ".pptx", ".xlsx"}
 
 
 class CustomConnector:
@@ -91,7 +94,8 @@ class CustomConnector:
             except BlockedDestinationError as exc:
                 logger.warning("Skipping %s: %s", file, exc)
                 continue
-            if file.stat().st_size > MAX_FILE_SIZE:
+            limit = MAX_DOCUMENT_FILE_SIZE if file.suffix.lower() in _DOCUMENT_SUFFIXES else MAX_FILE_SIZE
+            if file.stat().st_size > limit:
                 continue
 
             mtime = datetime.fromtimestamp(file.stat().st_mtime, tz=timezone.utc)
@@ -99,7 +103,14 @@ class CustomConnector:
                 continue
 
             try:
-                content = file.read_text(encoding="utf-8", errors="replace")
+                if file.suffix.lower() in _DOCUMENT_SUFFIXES:
+                    # PDF and Office files through the document parser, not
+                    # read as text (which indexed their binary contents).
+                    from app.ingest.document_parser import DocumentParser
+
+                    content = (await asyncio.to_thread(DocumentParser().parse, file)).text
+                else:
+                    content = file.read_text(encoding="utf-8", errors="replace")
             except Exception:
                 logger.warning("Failed to read file: %s", file)
                 continue

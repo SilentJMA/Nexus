@@ -147,6 +147,9 @@ evals:
 # ---------------------------------------------------------------------------
 ingestion:
   enable_ocr: false                # OCR for scanned PDFs (needs requirements-optional.txt)
+  describe_tables: false           # true: the distill model describes each table so questions in words find it
+                                   # (sends table contents to the distill provider; one call per table)
+  describe_tables_max_per_sync: 200
   ocr_terms_acknowledged: false    # required with enable_ocr: the OCR packages restrict
                                    # commercial use - see docs/licenses/README.md
   transcription:

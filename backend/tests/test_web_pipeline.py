@@ -347,3 +347,47 @@ async def test_a_url_that_fails_keeps_what_was_indexed_from_it(client, engine, s
         async with engine.begin() as conn:
             await conn.execute(text("DELETE FROM custom_embeddings WHERE source_id = :s"), {"s": source_id})
             await conn.execute(text("DELETE FROM data_sources WHERE id = :s"), {"s": source_id})
+
+
+# ------------------------------------------- help-site pages (Help & Manual style)
+
+HELP_TOPIC = """<!doctype html><html><head><title>CHANNEL SHEET: OTTO MARKET</title></head><body>
+<p class="crumbs">Marketplaces &gt; OTTO Market</p>
+<p class="p_Heading2"><span class="f_Heading2">SPECIAL REQUIREMENTS</span></p>
+<p class="p_Normal">""" + "Return labels must name the carrier assigned to the warehouse in the dashboard. " * 14 + """</p>
+<p class="p_Heading2"><span class="f_Heading2">DATA EXCHANGE TIMES</span></p>
+<table><tr><td><b>DATA</b></td><td><b>TIME/FREQUENCY</b></td></tr>
+<tr><td>Catalogue (Delta)</td><td>Daily at noon and 6 p.m.</td></tr>
+<tr><td>Stock (Full)</td><td>Daily at 7 a.m. and 7 p.m.</td></tr>
+<tr><td>Retrieve and import orders</td><td>Hourly at minute 20 and 50</td></tr></table>
+</body></html>"""
+
+FRAMESET = """<!doctype html><html><head><title>Help Center</title></head><body>
+<div id="menu">Menu Home Search</div><iframe name="hmcontent" id="hmcontent" src="index-blank.html"></iframe></body></html>"""
+
+
+async def test_styled_headings_and_the_page_title_reach_every_chunk(site) -> None:
+    from app.connectors.chunking import chunk_markdown
+
+    site.routes["https://help.acme.test/index.html"] = lambda r: html(FRAMESET)
+    site.routes["https://help.acme.test/doc_otto.html"] = lambda r: html(HELP_TOPIC)
+    docs, report = await collect("https://help.acme.test/index.html?doc_otto.html")
+    assert report.complete and docs[0].source_ref == "https://help.acme.test/doc_otto.html"
+    text_ = docs[0].content
+    assert text_.startswith("# CHANNEL SHEET: OTTO MARKET")
+    assert "## SPECIAL REQUIREMENTS" in text_ and "## DATA EXCHANGE TIMES" in text_
+
+    chunks = chunk_markdown(text_, size=900)
+    timings = [c for c in chunks if "Catalogue (Delta)" in c]
+    # The table is its own chunk, under the page and its section - not glued
+    # onto the end of the previous section.
+    assert len(timings) == 1
+    assert timings[0].startswith("CHANNEL SHEET: OTTO MARKET > DATA EXCHANGE TIMES")
+    assert "Return labels" not in timings[0]
+
+
+def test_mark_headings_uses_real_and_styled_headings_only() -> None:
+    page = '<h2>Install</h2><p class="p_Heading3">Linux &amp; macOS</p><p class="p_Normal">Install</p>'
+    marked = wp.mark_headings("Intro\nInstall\nLinux & macOS\nRun the installer.", page)
+    assert "## Install" in marked and "### Linux & macOS" in marked and "Intro" in marked
+    assert wp.mark_headings("Plain text only", "<p>no headings</p>") == "Plain text only"

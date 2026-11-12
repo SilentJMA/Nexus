@@ -176,7 +176,7 @@ flowchart LR
 | `guardrails` | request and answer safety | see [10. Quality and safety](10_quality-and-safety.md) |
 | `evals` | answer evaluation | see [10. Quality and safety](10_quality-and-safety.md) |
 | `sync` | concurrent syncs; removing content deleted at the source | `max_concurrent_scheduled`, `max_concurrent_manual`, `reconcile_every_n_syncs` (24), `reconcile_max_delete_fraction` (0.5), `slack_reconcile_days` (0 = off) |
-| `ingestion` | files, recordings, and where sources may fetch from | `enable_ocr`, `ocr_terms_acknowledged` (required with `enable_ocr`; see [licences](../licenses/README.md)), `transcription.*`, `allowed_internal_hosts`, `local_path_roots` |
+| `ingestion` | files, recordings, and where sources may fetch from | `enable_ocr`, `ocr_terms_acknowledged` (required with `enable_ocr`; see [licences](../licenses/README.md)), `transcription.*`, `allowed_internal_hosts`, `local_path_roots`, `describe_tables` (off; the distill model describes each table so questions in words find it), `describe_tables_max_per_sync` (200) |
 | `graph` | knowledge graph | `enabled`, `max_chunks_per_sync` |
 | `auth` | sign-in | `oidc_*`, `default_role`, `allow_api_keys`, `invite_expiry_days`, `invite_allowed_domains` |
 | `database` | connection pool | `url`, `pool_size`, `max_overflow`, `auto_migrate` |
