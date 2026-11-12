@@ -28,7 +28,7 @@ from app.net import RetryingTransport
 from app.connectors.base import EmbeddingRow, RawDocument
 from app.connectors.chunking import chunk_markdown, chunks_to_rows
 from app.connectors.jira import atlassian_auth_header, is_atlassian_cloud
-from app.connectors.web_pipeline import CrawlConfig, ingest_url
+from app.connectors.web_pipeline import CrawlConfig, IngestReport, ingest_url
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +47,7 @@ class WikiConnector:
         self._urls: list[str] = []
         self._client: httpx.AsyncClient | None = None
         self._fetch_started: datetime | None = None
+        self.report = IngestReport()
 
     async def configure(self, config: dict[str, Any]) -> None:
         self._platform = config.get("platform", "urls")
@@ -78,6 +79,11 @@ class WikiConnector:
             # base_url is source-supplied (self-hosted Confluence): policy-checked.
             transport=GuardedTransport(RetryingTransport()),
         )
+
+    @property
+    def incomplete(self) -> bool:
+        """Some URL could not be read this time: nothing may be removed on the strength of this sync."""
+        return not self.report.complete
 
     @property
     def fetches_everything(self) -> bool:
@@ -285,8 +291,9 @@ class WikiConnector:
 
     async def _fetch_urls(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:
         crawl_config = CrawlConfig(max_pages=50)
+        self.report = IngestReport()
         for url in self._urls:
-            async for doc in ingest_url(url, config=crawl_config):
+            async for doc in ingest_url(url, config=crawl_config, report=self.report):
                 doc.metadata["platform"] = "url"
                 yield doc
 

@@ -382,7 +382,11 @@ class SyncScheduler:
                 # treat "not seen this time" as "gone". The others return what
                 # changed since the watermark; what they did not return is
                 # unchanged, and removing deleted documents is reconcile's job.
-                if seen_refs and fetches_everything:
+                # ...and only after a sync that read every URL. A page that
+                # timed out or answered 5xx this time is not gone.
+                report = getattr(connector, "report", None)
+                complete = not getattr(connector, "incomplete", False)
+                if seen_refs and fetches_everything and complete:
                     stale = await db.execute(
                         delete(embedding_cls)
                         .where(
@@ -407,7 +411,12 @@ class SyncScheduler:
                     )
                 )
                 await db.commit()
-                await self._mark_status(db, source_id, SyncStatus.idle)
+                partial = report.summary() if report is not None and not complete else ""
+                if partial:
+                    # What was read is saved; the source shows which URLs failed.
+                    await self._mark_status(db, source_id, SyncStatus.error, partial)
+                else:
+                    await self._mark_status(db, source_id, SyncStatus.idle)
                 logger.info(
                     "Synced source %s: %d inserted, %d updated, %d unchanged, "
                     "%d stale removed, %d entities, %d relations",

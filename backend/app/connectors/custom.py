@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, AsyncIterator
 from uuid import UUID
 
 from app.connectors.base import EmbeddingRow, RawDocument
 from app.connectors.chunking import chunk_markdown, chunks_to_rows
-from app.connectors.web_pipeline import CrawlConfig, ingest_url
+from app.connectors.web_pipeline import CrawlConfig, IngestReport, ingest_url
 from app.ingest_policy import BlockedDestinationError, check_local_path
 
 logger = logging.getLogger(__name__)
@@ -26,6 +25,7 @@ class CustomConnector:
         self._paths: list[str] = []
         self._tags: dict[str, str] = {}
         self._crawl_config: CrawlConfig = CrawlConfig()
+        self.report = IngestReport()
 
     async def configure(self, config: dict[str, Any]) -> None:
         self._urls = config.get("urls", [])
@@ -44,7 +44,13 @@ class CustomConnector:
         """URLs are crawled in full every time; local paths only yield changed files."""
         return bool(self._urls) and not self._paths
 
+    @property
+    def incomplete(self) -> bool:
+        """Some URL could not be read this time: nothing may be removed on the strength of this sync."""
+        return not self.report.complete
+
     async def fetch(self, watermark: dict[str, Any] | None) -> AsyncIterator[RawDocument]:
+        self.report = IngestReport()
         last_sync = None
         if watermark and watermark.get("since"):
             last_sync = datetime.fromisoformat(watermark["since"])
@@ -62,7 +68,7 @@ class CustomConnector:
         self, url: str, since: datetime | None
     ) -> AsyncIterator[RawDocument]:
         """Fetch documents from a URL using the web ingestion pipeline."""
-        async for doc in ingest_url(url, config=self._crawl_config):
+        async for doc in ingest_url(url, config=self._crawl_config, report=self.report):
             doc.metadata["type"] = "url"
             yield doc
 

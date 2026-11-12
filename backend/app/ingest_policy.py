@@ -21,9 +21,8 @@ are configured by admins in Settings, not by source editors.
 
 Known gaps: the destination is resolved here and again by the HTTP client, so
 a DNS-rebinding host could still slip through; the headless-browser path
-(crawl4ai) only has its start and final URLs checked; and trafilatura fetches
-nested sitemaps itself (a blind GET -- only the links it yields are ingested,
-and each of those is checked before it is fetched).
+(crawl4ai) only has its start and final URLs checked (the requests the
+page itself makes while rendering are not).
 """
 
 from __future__ import annotations

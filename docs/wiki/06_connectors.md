@@ -222,20 +222,45 @@ A saved source can be re-tested with its stored credentials — no need to paste
 
 ## Web pages and files
 
+A URL is fetched once, and what the server sends back decides how it is read, not how the address
+ends. A `.xml` file can be a sitemap or a feed; a download link can be a PDF.
+
 ```mermaid
 flowchart TD
-    U[URL] --> D{What is it?}
-    D -->|sitemap / feed| L[List its pages]
-    D -->|static HTML| T[Fast text extraction]
-    D -->|needs JavaScript, or PDF| H[Headless browser]
-    L --> T
-    T -->|too little text| H
-    T & H --> C[Clean → chunk → index]
-    F[Uploaded file] --> PZ[Parse PDF / Office / text, optional OCR] --> C
+    U[URL] --> G["Fetch: every redirect checked against the ingestion policy, 10 MB cap"]
+    G -->|"404 / 410, 5xx, timeout"| X[Recorded as failed - never indexed]
+    G -->|200| K{What came back?}
+    K -->|HTML| T[Text extraction]
+    T -->|too little text, browser installed| H[Headless browser]
+    K -->|RSS / Atom| L[Its entries]
+    K -->|"sitemap, index, .gz"| L
+    L --> G
+    K -->|PDF, Word, PowerPoint, Excel| P[Same parsers as uploaded files]
+    K -->|plain text, Markdown| C
+    T & H & P --> C[Clean, chunk, index]
+    F[Uploaded file] --> P
 ```
 
-The headless-browser path and OCR are optional extras (`requirements-optional.txt`); without
-them, static extraction still works.
+- **One page, one document.** A page is stored under the address it finally loaded from, or its
+  `<link rel="canonical">` on the same site. `…/guide`, `…/guide/` and `…/guide/#install` are
+  the same document.
+- **Errors are never indexed.** A page answering 404, 500 or a login prompt is not text to search;
+  the browser is used only for a page that loaded fine but has almost no text without JavaScript.
+- **A failed read keeps what was there.** If any URL of a source cannot be read this time
+  (timeout, server error, rate limit), the sync saves what it did read, keeps everything indexed
+  from the others, and shows the source as failed with the list of URLs and reasons. Pages are
+  removed only after a sync that read every URL: then a page no longer linked, or one answering
+  404 or 410, is really gone.
+- **Limits.** `max_pages` (default 50) is capped at 500. Sitemap indexes are followed up to 50
+  sitemap files.
+- Feeds and sitemaps are parsed without expanding XML entities or fetching anything they name
+  outside the ingestion policy.
+
+Pages behind a sign-in cannot be crawled - the crawler has none of your browser's cookies. Use
+the Confluence, Notion or Jira integration instead.
+
+The headless-browser path (for pages that need JavaScript, and deep crawls) and OCR are optional
+extras (`requirements-optional.txt`); without them everything else above still works.
 
 ## Audio and video
 
