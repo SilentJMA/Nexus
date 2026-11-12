@@ -205,6 +205,40 @@ def strict_ready(checks: list[dict[str, Any]]) -> bool:
     return not any(c["status"] == FAIL for c in checks)
 
 
+def check_startup(settings: Any, environ: dict[str, str] | None = None) -> list[str]:
+    """Under the strict profile, refuse to start half-configured.
+
+    Raises ``RuntimeError`` for what must be fixed; returns warnings for what
+    should be looked at. Does nothing under the standard profile.
+    """
+    if getattr(settings.compliance, "profile", "standard") != "strict":
+        return []
+    environ = os.environ if environ is None else environ
+    errors: list[str] = []
+    for variable, why in (
+        ("PRIVACY_PEPPER", "pseudonyms in administrator views are computed with it"),
+        ("SESSION_SECRET", "sign-in state and session cookies are signed with it"),
+    ):
+        if not (environ.get(variable) or "").strip():
+            errors.append(f"{variable} is not set ({why}). Add a long random value to .env; ./setup.sh generates one.")
+    if not _sso_configured(settings) and not settings.auth.allow_api_keys:
+        errors.append(
+            "Nobody could sign in: single sign-on is not configured (auth.oidc_issuer, auth.oidc_client_id) "
+            "and auth.allow_api_keys is off. Configure single sign-on or allow API keys."
+        )
+    if errors:
+        raise RuntimeError("compliance.profile is strict, and:\n  - " + "\n  - ".join(errors))
+
+    warnings: list[str] = []
+    hosted = [c["capability"] for c in _capabilities(settings) if c["locality"] == "hosted"]
+    if hosted and not settings.compliance.allowed_providers:
+        warnings.append(
+            f"Content is sent to a hosted model provider for {', '.join(hosted)}, and compliance.allowed_providers "
+            "is empty. Name the providers this installation may use."
+        )
+    return warnings
+
+
 # ------------------------------------------------------------------ report
 
 def _scrub(value: str | None) -> str | None:

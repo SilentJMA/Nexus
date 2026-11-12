@@ -16,6 +16,7 @@ param(
   [Parameter(Position = 0)][ValidateSet('install', 'doctor', 'status', 'update', 'stop')][string]$Command = 'install',
   [switch]$Seed,
   [switch]$NoBuild,
+  [switch]$Compliance,
   [switch]$Yes
 )
 
@@ -171,8 +172,14 @@ function Invoke-Install {
   else { Log '.env already exists; leaving it untouched' }
 
   $config = Join-Path $PSScriptRoot 'config.yaml'
-  if (-not (Test-Path $config)) { Copy-Item (Join-Path $PSScriptRoot 'config.example.yaml') $config; Log 'Created config.yaml from config.example.yaml' }
-  else { Log 'config.yaml already exists; leaving it untouched' }
+  if (-not (Test-Path $config)) {
+    if ($Compliance) { Copy-Item (Join-Path $PSScriptRoot 'config.compliance.example.yaml') $config; Log 'Created config.yaml from config.compliance.example.yaml (strict compliance profile)' }
+    else { Copy-Item (Join-Path $PSScriptRoot 'config.example.yaml') $config; Log 'Created config.yaml from config.example.yaml' }
+  }
+  else {
+    Log 'config.yaml already exists; leaving it untouched'
+    if ($Compliance) { Log '-Compliance only applies to a new config.yaml; to switch an existing one, set compliance.profile: strict in it' }
+  }
 
   $session = Get-EnvValue 'SESSION_SECRET'
   if (-not $session -or $session -eq 'changeme_session_secret') { Set-EnvValue 'SESSION_SECRET' (New-Hex 32); Log 'Generated SESSION_SECRET' }

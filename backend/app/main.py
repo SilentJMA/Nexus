@@ -52,6 +52,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from app.ingest_policy import check_ocr_terms
     check_ocr_terms(settings)
 
+    from app import compliance
+    for warning in compliance.check_startup(settings):
+        logging.getLogger(__name__).warning("Compliance: %s", warning)
+
     from app import audit_sink
     audit_sink.configure(settings)
 

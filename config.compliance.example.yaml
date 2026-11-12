@@ -1,0 +1,296 @@
+# Nexus configuration for a compliance-first installation.
+#
+# Copy this file to config.yaml (`./setup.sh --prod --compliance` does it).
+# Values in ${VAR} form are read from .env at startup.
+#
+# `compliance.profile: strict` (near the end of this file) supplies the values
+# below. They are deliberately NOT repeated in their sections: set one there
+# only to override it, and the compliance report will show the difference.
+#
+#   access.scope_by_project                 true    people read only their own projects
+#   auth.session_idle_minutes / max_hours   30 / 12
+#   auth.api_key_max_age_days               180
+#   app.conversation_retention_days         90
+#   app.query_log_retention_days            30
+#   evals.store_text                        false   scores only, no question or answer text
+#   evals.retention_days                    30
+#   guardrails.retention_days               30
+#   cost_caps.usage_retention_days          30
+#   privacy.pseudonymize_admin_views        true    needs PRIVACY_PEPPER in .env
+#   privacy.show_top_queries_to_all         false
+#   app.update_check_enabled                false   no outbound version check
+#   governance.require_source_approval      true
+#   compliance.require_policy_acceptance    true    set app.acceptable_use as well
+#   graph.enabled                           false
+#   guardrails.prompt_injection             block
+#   guardrails.evidence_injection           flag
+#   search.answer_cache.enabled             true
+#
+# With this profile Nexus refuses to start unless PRIVACY_PEPPER and
+# SESSION_SECRET are set in .env (setup generates both) and there is a way to
+# sign in. Before users arrive:
+#   1. configure single sign-on (auth.oidc_* below; docs/wiki/09_configuration.md)
+#   2. list the model providers you have approved in compliance.allowed_providers
+#   3. write your acceptable-use text (app.acceptable_use) and link your privacy notice
+#   4. open Administration -> Compliance and work through anything marked Fail
+# See docs/wiki/12_compliance.md.
+
+# ---------------------------------------------------------------------------
+# Instance
+# ---------------------------------------------------------------------------
+app:
+  name: Nexus
+  url: https://${PROD_HOSTNAME}   # Caddy fronts this hostname on 80/443
+  default_project_id: ""
+  audit_log_retention_days: 365
+  stale_sync_timeout_minutes: 120
+
+# ---------------------------------------------------------------------------
+# LLM provider routing — cloud reference (Anthropic + OpenAI).
+# Set ANTHROPIC_API_KEY and OPENAI_API_KEY in .env.
+# ---------------------------------------------------------------------------
+providers:
+  embed:
+    provider: openai
+    model: text-embedding-3-small
+  distill:
+    provider: anthropic
+    model: claude-haiku-4-5-20251001
+  rerank:
+    provider: openai
+    model: gpt-4o-mini
+  synthesize:
+    provider: anthropic
+    model: claude-sonnet-5
+  embedding_dim: 1536
+
+anthropic:
+  api_key: ${ANTHROPIC_API_KEY}
+
+openai:
+  api_key: ${OPENAI_API_KEY}
+
+# ---------------------------------------------------------------------------
+# Authentication — OIDC recommended for production.
+# ---------------------------------------------------------------------------
+auth:
+  oidc:
+    provider: google              # google | okta | azure | generic
+    client_id: ${OIDC_CLIENT_ID}
+    client_secret: ${OIDC_CLIENT_SECRET}
+  oidc_issuer: ${OIDC_ISSUER}     # e.g. https://accounts.google.com
+  oidc_audience: ""
+  oidc_jwks_url: ""
+  default_role: viewer            # first-login users get least-privilege
+  allow_api_keys: true
+  require_project_scope: false
+  session_secret: ${SESSION_SECRET}
+  invite_expiry_days: 7
+  invite_allowed_domains: []      # e.g. ["acme.com"] — restrict who can accept an invite
+  # Browser sign-in: register https://<your host>/api/auth/callback with the
+  # identity provider and set app.url to that host. See docs/wiki/09_configuration.md.
+  groups_claim: groups
+  role_mapping: {}                  # e.g. {nexus-admins: admin, nexus-readers: viewer}; highest match wins
+  sync_role_on_login: true          # re-apply name and mapped role at every sign-in
+  allowed_email_domains: []         # e.g. [example.com]; empty = any
+  require_group: ""                 # only members of this group may sign in
+  bootstrap_admin_email: ""         # this address becomes an admin at first sign-in
+  failed_auth_limit: 20             # failed sign-ins per address (and per key prefix) ...
+  failed_auth_window_minutes: 10    # ... within this window, before further attempts get 429
+
+# ---------------------------------------------------------------------------
+# Database
+# ---------------------------------------------------------------------------
+database:
+  url: ${DATABASE_URL:-postgresql+asyncpg://ck_user:ck_password@postgres:5432/nexus}
+  pool_size: 40
+  max_overflow: 60
+  pool_pre_ping: true
+
+# ---------------------------------------------------------------------------
+# Server
+# ---------------------------------------------------------------------------
+server:
+  host: 0.0.0.0
+  port: 8000
+  log_level: info
+  cors_origins:
+    - https://${PROD_HOSTNAME}
+
+# ---------------------------------------------------------------------------
+# Search
+# ---------------------------------------------------------------------------
+search:
+  rrf_k: 60
+  retriever_weights:
+    vector: 1.0
+    fulltext: 1.0
+    code: 1.0
+    wiki_vector: 1.0
+    slack_fts: 1.0
+    thread_summary: 1.0
+    graph: 1.0
+  rerank_enabled: true
+  rerank_top_n: 10
+  rerank_timeout_s: 4.0
+  max_results_per_source: 3
+  context_expansion_chunks: 2
+  age_decay:
+    slack_half_life_days: 90
+    wiki_half_life_days: 365
+    code_half_life_days: 180
+    custom_half_life_days: 365
+  answer_cache:
+    project_ids: []               # add project UUIDs to opt them into the cache
+    similarity_threshold: 0.95
+    ttl_seconds: 3600
+    max_entries_per_scope: 32
+
+# ---------------------------------------------------------------------------
+# Rate limits + quotas (per-role tiers; per-user overrides on the users row)
+# ---------------------------------------------------------------------------
+rate_limits:
+  enabled: true
+  admin:
+    requests_per_hour: 10000
+    daily_token_budget: 10000000
+  member:
+    requests_per_hour: 200
+    daily_token_budget: 1000000
+  viewer:
+    requests_per_hour: 60
+    daily_token_budget: 250000
+  anon_requests_per_minute: 10
+
+# ---------------------------------------------------------------------------
+# LLM cost caps — instance-wide daily $ ceiling.
+# REVIEW this before going live — pick a ceiling that matches your budget.
+# ---------------------------------------------------------------------------
+cost_caps:
+  enabled: true
+  daily_usd_ceiling: 100.0        # HARD 429 when today's spend >= this
+  warn_at_fraction: 0.8
+
+# ---------------------------------------------------------------------------
+# Sync scheduler
+# ---------------------------------------------------------------------------
+sync:
+  max_concurrent_scheduled: 3
+  max_concurrent_manual: 2
+  reconcile_every_n_syncs: 24       # every Nth sync, remove what was deleted at the source (0 = never)
+  reconcile_max_delete_fraction: 0.5  # refuse to remove more than this share of a source in one pass
+  slack_reconcile_days: 0           # > 0: re-read the last N days of Slack and drop deleted messages
+
+# ---------------------------------------------------------------------------
+# Graph-augmented retrieval (optional; enabling adds LLM cost per sync)
+# ---------------------------------------------------------------------------
+graph:
+  min_chunk_chars: 200
+  max_chunks_per_sync: 200
+  extraction_batch_size: 4
+  community_min_size: 3
+
+# ---------------------------------------------------------------------------
+# Encryption (Fernet vault for source credentials at rest)
+# ---------------------------------------------------------------------------
+encryption:
+  key: ${ENCRYPTION_KEY}
+
+# ---------------------------------------------------------------------------
+# Guardrails — deterministic checks on every question, on retrieved documents
+# and on finished answers. No LLM call, no added latency. Findings show up
+# under Quality → Guardrail events.
+# ---------------------------------------------------------------------------
+guardrails:
+  enabled: true
+  max_query_chars: 4000
+  redact_secrets: true          # API keys / tokens pasted into a question never reach the LLM or the DB
+  redact_card_numbers: true
+  redact_emails: false
+  scan_output: true             # flag answers that contain credentials or recite the system prompt
+  blocked_terms: []             # case-insensitive phrases to refuse outright
+
+# ---------------------------------------------------------------------------
+# Answer evaluation — every answer gets citation scores for free; a sample is
+# also graded for groundedness + relevance by the distill model. Results show
+# up under Quality.
+# ---------------------------------------------------------------------------
+evals:
+  enabled: true
+  llm_judge: true
+  judge_sample_rate: 0.25        # share of answers sent to the LLM judge (1.0 = all)
+  low_score_threshold: 0.5      # below this an answer is flagged "needs review"
+
+# ---------------------------------------------------------------------------
+# Audio and video — uploaded recordings are transcribed, then indexed like any
+# document, with timestamps.
+# ---------------------------------------------------------------------------
+ingestion:
+  enable_ocr: false                # OCR for scanned PDFs (needs requirements-optional.txt)
+  ocr_terms_acknowledged: false    # required with enable_ocr: the OCR packages restrict
+                                   # commercial use - see docs/licenses/README.md
+  transcription:
+    enabled: true
+    provider: local        # local = on this machine (no key, nothing leaves it) | openai = hosted
+    model: base            # local: tiny | base | small | medium | large-v3   openai: whisper-1, gpt-4o-mini-transcribe
+    language: ""           # "" = detect automatically, or "en", "fr", "ar", …
+    max_upload_mb: 500
+
+# ---------------------------------------------------------------------------
+# Privacy — who may see what other people asked.
+# The audit log and other users' questions are always admin-only.
+# ---------------------------------------------------------------------------
+privacy: {}                         # everything here is set by the strict profile
+
+# ---------------------------------------------------------------------------
+# Transparency — what users are told, and what they must accept.
+# The AI notice is always shown under the question box. Set app.ai_notice to
+# replace the built-in text (which is translated); set app.privacy_notice_url
+# to link your privacy notice; set app.acceptable_use to markdown, or to the
+# name of a .md file next to this file (start from docs/legal/acceptable-use.en.md).
+# ---------------------------------------------------------------------------
+compliance:
+  profile: strict                     # standard | strict - see the table at the top of this file
+  # Model providers this installation may use. Empty = any. Example for
+  # "models run on our own hardware only": [ollama, lmstudio]
+  allowed_providers: [openai, anthropic]   # the providers configured above; change both together
+  # Endpoints providers may talk to: hostnames, "*.example.com" or CIDRs. Empty = any.
+  allowed_base_urls: []
+
+# ---------------------------------------------------------------------------
+# Read access.
+# false: every signed-in user can search and list every project and source.
+# true:  users read only the projects they are members of (admins read all).
+#        Before turning it on for an existing install, run
+#        `python -m scripts.grant_all_memberships` from backend/ so nobody
+#        loses access they have today, then trim memberships per project.
+# ---------------------------------------------------------------------------
+access: {}                         # everything here is set by the strict profile
+
+# ---------------------------------------------------------------------------
+# Source governance. Every source records a classification, a steward (the
+# person responsible for its content) and a purpose.
+# ---------------------------------------------------------------------------
+governance:
+  max_classification: restricted   # most sensitive level this installation may index:
+                                   # public | internal | confidential | restricted
+
+# ---------------------------------------------------------------------------
+# Audit trail export. Every audit entry and guardrail event can be copied to
+# another system as it is written (one JSON object per event).
+# ---------------------------------------------------------------------------
+audit:
+  sink: none                       # none | stdout | file | webhook
+  file_path: audit.jsonl           # for sink: file
+  webhook_url: ""                  # for sink: webhook
+  webhook_secret: ""               # signs each batch (header X-Nexus-Signature)
+  queue_size: 10000                # events held while the sink is slow; oldest dropped beyond this
+
+# ---------------------------------------------------------------------------
+# Backups and erasure. Every erasure is recorded (a random id and a time, no
+# personal data) so it can be applied again to a restored backup.
+# ---------------------------------------------------------------------------
+backup:
+  ledger_retention_days: 210       # keep erasure records at least as long as your oldest backup
+  erasure_file: ""                 # extra append-only copy next to the dumps; Docker sets
+                                   # ERASURE_LEDGER_FILE=/backups/erasures.jsonl for you

@@ -553,6 +553,11 @@ async def query(
                     evaluation = None
                     logger.warning("Answer evaluation failed", exc_info=True)
             elif findings:
+                # record_blocked writes in its own session and may add an
+                # audit entry. Commit ours first: it holds the audit-chain
+                # lock from the entry above, and the two would wait on each
+                # other for ever.
+                await db.commit()
                 await eval_service.record_blocked(
                     user_id=user.id, query=query_text, findings=findings,
                 )

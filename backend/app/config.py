@@ -5,10 +5,10 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -409,8 +409,11 @@ class BackupConfig(BaseModel):
 
 
 class ComplianceConfig(BaseModel):
-    # standard | strict. Reported by the compliance report.
-    profile: str = "standard"
+    # standard | strict. "strict" supplies stricter defaults for the settings
+    # listed in app/compliance.py (STRICT_RULES); anything set in config.yaml
+    # still wins. It also refuses to start without PRIVACY_PEPPER and
+    # SESSION_SECRET.
+    profile: Literal["standard", "strict"] = "standard"
     # Settings whose value came from the profile rather than config.yaml.
     from_profile: list[str] = Field(default_factory=list, exclude=True)
     # Users must accept the current acceptable-use policy before asking.
@@ -454,6 +457,36 @@ class Settings(BaseSettings):
     redis_url: str = Field(default_factory=lambda: os.environ.get("REDIS_URL", "redis://localhost:6379/0"))
 
     model_config = {"env_prefix": "CK_"}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _apply_compliance_profile(cls, data: Any) -> Any:
+        """With ``compliance.profile: strict``, fill every strict setting that was not given."""
+        if not isinstance(data, dict):
+            return data
+        section = data.get("compliance")
+        profile = section.get("profile") if isinstance(section, dict) else getattr(section, "profile", None)
+        if profile != "strict" or not isinstance(section, dict):
+            return data
+        from app.compliance import STRICT_RULES
+
+        filled: list[str] = []
+        for rule in STRICT_RULES:
+            node: Any = data
+            *parents, leaf = rule.key.split(".")
+            for part in parents:
+                child = node.get(part)
+                if child is None:
+                    child = node[part] = {}
+                if not isinstance(child, dict):
+                    node = None  # given as a ready-made object: leave it alone
+                    break
+                node = child
+            if node is not None and leaf not in node:
+                node[leaf] = rule.strict
+                filled.append(rule.key)
+        section["from_profile"] = filled
+        return data
 
 
 _PROVIDER_DEFAULTS: dict[str, dict[str, str]] = {}

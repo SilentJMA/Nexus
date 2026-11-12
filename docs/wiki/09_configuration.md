@@ -125,6 +125,8 @@ flowchart LR
   and fails with the line to add instead.
 - Certificates are issued automatically on the first HTTPS request; DNS must already point at
   the server.
+- `--compliance` starts from `config.compliance.example.yaml` (the strict profile; see
+  [Compliance](12_compliance.md)). Only for a new `config.yaml`.
 - `--with-backups` adds a nightly database dump with retention. Set `BACKUP_S3_*` for off-site
   copies and `BACKUP_ENCRYPTION_KEY` to encrypt them.
 - `--with-observability` adds Prometheus and Grafana with a dashboard and alerts.
@@ -178,6 +180,7 @@ flowchart LR
 | `graph` | knowledge graph | `enabled`, `max_chunks_per_sync` |
 | `auth` | sign-in | `oidc_*`, `default_role`, `allow_api_keys`, `invite_expiry_days`, `invite_allowed_domains` |
 | `database` | connection pool | `url`, `pool_size`, `max_overflow`, `auto_migrate` |
+| `compliance` | profile, policy acceptance, provider allow-list | `profile` (`standard` or `strict`; see [Compliance](12_compliance.md)), `require_policy_acceptance`, `allowed_providers`, `allowed_base_urls` |
 | `app` | retention | `query_log_retention_days`, `audit_log_retention_days`, `stale_sync_timeout_minutes` |
 | `backup` | erasure records used after a restore | `ledger_retention_days` (default 210; keep it longer than your oldest backup), `erasure_file` |
 

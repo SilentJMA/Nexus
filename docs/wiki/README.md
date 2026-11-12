@@ -16,6 +16,7 @@ answers questions about them with cited sources.
 | [9. Install and configure](09_configuration.md) | install on macOS, Linux or Windows, or run in production |
 | [10. Quality and safety](10_quality-and-safety.md) | read the Quality console, tune evaluation and guardrails |
 | [11. Development](11_development.md) | contribute code and run the tests |
+| [12. Compliance](12_compliance.md) | run Nexus under data-protection rules: the strict profile, erasure, export, audit, restore drills |
 
 ```mermaid
 flowchart LR
@@ -26,5 +27,6 @@ flowchart LR
     Q -->|Trust the answers| G[10. Quality and safety]
     Q -->|Integrate| A[7. API]
     Q -->|Change the code| D[11. Development]
+    Q -->|Meet data-protection rules| K[12. Compliance]
     C --> S --> P --> G
 ```

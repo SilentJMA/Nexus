@@ -172,6 +172,8 @@ privacy:
 # name of a .md file next to this file (start from docs/legal/acceptable-use.en.md).
 # ---------------------------------------------------------------------------
 compliance:
+  profile: standard                   # strict: stricter defaults for retention, access, privacy and more
+                                      # (docs/wiki/12_compliance.md); start from config.compliance.example.yaml
   require_policy_acceptance: false   # true: users accept the policy before their first question
   # Model providers this installation may use. Empty = any. Example for
   # "models run on our own hardware only": [ollama, lmstudio]

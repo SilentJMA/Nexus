@@ -148,8 +148,11 @@ class EvalService:
                 # The audit trail notes that a request was refused and by which
                 # rule; the text stays in guardrail_events only.
                 from app.repositories.audit import AuditRepository
-                rule = next((f.rule for f in found if f.action == "block"), "guardrail")
-                await AuditRepository(db).record(user_id, "guardrail_block", "guardrails", {"rule": rule})
+                # Only a refusal is audited; a redaction that let the question
+                # through is not a block.
+                rule = next((f.rule for f in found if f.action == "block"), None)
+                if rule is not None:
+                    await AuditRepository(db).record(user_id, "guardrail_block", "guardrails", {"rule": rule})
                 await db.commit()
         except Exception:
             logger.warning("Failed to persist guardrail events", exc_info=True)

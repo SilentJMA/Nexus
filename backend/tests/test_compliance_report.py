@@ -177,3 +177,71 @@ async def test_script_prints_the_same_report(engine, populated, monkeypatch, cap
     report = await compliance_report.run(DB_URL)
     assert "checks" in report and any(s["name"] == "Handbook" for s in report["sources"])
     assert SOURCE_SECRET not in compliance.render_markdown(report)
+
+
+# ------------------------------------------------------------ strict profile (C17)
+
+def test_strict_profile_fills_only_what_was_not_set() -> None:
+    settings = Settings(compliance={"profile": "strict"}, app={"query_log_retention_days": 60})
+    assert settings.access.scope_by_project is True
+    assert settings.app.conversation_retention_days == 90 and settings.app.update_check_enabled is False
+    assert settings.evals.store_text is False and settings.evals.retention_days == 30
+    assert settings.privacy.pseudonymize_admin_views is True and settings.auth.api_key_max_age_days == 180
+    assert settings.governance.require_source_approval is True and settings.compliance.require_policy_acceptance is True
+    assert settings.search.answer_cache.enabled is True and settings.graph.enabled is False
+    # What config.yaml says wins, and the report can tell the two apart.
+    assert settings.app.query_log_retention_days == 60
+    assert "app.query_log_retention_days" not in settings.compliance.from_profile
+    assert "access.scope_by_project" in settings.compliance.from_profile
+
+    checks = _by_id(compliance.evaluate(settings, environ=ENV))
+    assert checks["app.query_log_retention_days"]["status"] == "FAIL"
+    assert checks["access.scope_by_project"]["from_profile"] is True
+    assert [c for c in checks.values() if c["status"] == "FAIL"] == [checks["app.query_log_retention_days"]]
+
+
+def test_standard_profile_changes_nothing() -> None:
+    plain, standard = Settings(), Settings(compliance={"profile": "standard"})
+    assert standard.model_dump() == plain.model_dump() and standard.compliance.from_profile == []
+    with pytest.raises(Exception):
+        Settings(compliance={"profile": "paranoid"})
+
+
+def test_strict_profile_alone_is_strict_ready() -> None:
+    checks = compliance.evaluate(Settings(compliance={"profile": "strict"}), environ=ENV)
+    assert {c["status"] for c in checks} <= {"PASS", "N/A"} and compliance.strict_ready(checks)
+
+
+def test_strict_refuses_to_start_half_configured() -> None:
+    strict = Settings(compliance={"profile": "strict"})
+    with pytest.raises(RuntimeError) as refusal:
+        compliance.check_startup(strict, environ={})
+    assert "PRIVACY_PEPPER" in str(refusal.value) and "SESSION_SECRET" in str(refusal.value)
+    assert compliance.check_startup(strict, environ=ENV) == []
+
+    nobody = Settings(compliance={"profile": "strict"}, auth={"allow_api_keys": False})
+    with pytest.raises(RuntimeError, match="Nobody could sign in"):
+        compliance.check_startup(nobody, environ=ENV)
+
+    hosted = Settings(compliance={"profile": "strict"}, providers={"synthesize": {"provider": "openai", "model": "m"}})
+    warnings = compliance.check_startup(hosted, environ=ENV)
+    assert len(warnings) == 1 and "allowed_providers" in warnings[0]
+
+    # The standard profile never refuses.
+    assert compliance.check_startup(Settings(), environ={}) == []
+
+
+def test_compliance_example_config_is_strict_ready(monkeypatch) -> None:
+    from pathlib import Path
+
+    from app.config import load_settings
+
+    root = Path(__file__).resolve().parents[2]
+    monkeypatch.setenv("DK_CONFIG_PATH", str(root / "config.compliance.example.yaml"))
+    settings = load_settings()
+    assert settings.compliance.profile == "strict" and len(settings.compliance.from_profile) == len(compliance.STRICT_RULES)
+    checks = compliance.evaluate(settings, environ=ENV)
+    assert {c["status"] for c in checks} <= {"PASS", "N/A"}, [c for c in checks if c["status"] == "FAIL"]
+    # The other examples stay on the standard profile.
+    monkeypatch.setenv("DK_CONFIG_PATH", str(root / "config.prod.example.yaml"))
+    assert load_settings().compliance.profile == "standard"

@@ -160,7 +160,8 @@ MCP-compatible client. See [docs/wiki/07_api.md](docs/wiki/07_api.md).
 | [Frontend](docs/wiki/08_frontend.md) | pages, structure, languages |
 | [Install and configure](docs/wiki/09_configuration.md) | every platform, production, all settings, troubleshooting |
 | [Quality and safety](docs/wiki/10_quality-and-safety.md) | evaluation, guardrails, the Quality page |
-| [Development](docs/wiki/11_development.md) | layout, conventions, tests |
+| [Development](docs/wiki/11_development.md) | layout, conventions, tests, supply chain |
+| [Compliance](docs/wiki/12_compliance.md) | the strict profile, erasure and export, audit trail, restore drills |
 
 ## Project layout
 

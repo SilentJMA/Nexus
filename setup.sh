@@ -28,6 +28,7 @@
 #   --no-docker             (local) use native Postgres even if Docker is running
 #   --with-backups          (prod) also start the nightly backup service
 #   --with-observability    (prod) also start Prometheus + Grafana
+#   --compliance            (prod) start from config.compliance.example.yaml (strict profile)
 #   --yes                   never prompt; fail with instructions instead
 #   -h, --help
 #
@@ -51,6 +52,7 @@ NO_DOCKER=0
 ASSUME_YES=0
 WITH_BACKUPS=0
 WITH_OBSERVABILITY=0
+COMPLIANCE=0
 CHECK_ONLY=0
 NO_RESTART=0
 HOSTNAME_ARG=""
@@ -67,12 +69,13 @@ while [ $# -gt 0 ]; do
     --no-docker) NO_DOCKER=1 ;;
     --with-backups) WITH_BACKUPS=1 ;;
     --with-observability) WITH_OBSERVABILITY=1 ;;
+    --compliance) COMPLIANCE=1 ;;
     --yes|-y) ASSUME_YES=1 ;;
     --check) CHECK_ONLY=1 ;;
     --no-restart) NO_RESTART=1 ;;
     --hostname) shift; HOSTNAME_ARG="${1:-}" ;;
     --hostname=*) HOSTNAME_ARG="${1#--hostname=}" ;;
-    -h|--help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1 (try --help)" >&2; exit 2 ;;
   esac
   shift
@@ -416,7 +419,11 @@ ensure_env_and_config() {
     log ".env already exists; leaving it untouched"
   fi
 
-  if [ ! -f config.yaml ]; then
+  if [ ! -f config.yaml ] && [ "$COMPLIANCE" -eq 1 ]; then
+    cp config.compliance.example.yaml config.yaml
+    log "Created config.yaml from config.compliance.example.yaml (strict compliance profile)"
+    log "Before users sign in: set up single sign-on and name your model providers in config.yaml (see docs/wiki/12_compliance.md)"
+  elif [ ! -f config.yaml ]; then
     case "$MODE" in
       local) cp config.local.example.yaml config.yaml; log "Created config.yaml from config.local.example.yaml (Ollama, 768-dim embeddings)" ;;
       prod)  cp config.prod.example.yaml config.yaml;  log "Created config.yaml from config.prod.example.yaml" ;;
@@ -424,6 +431,7 @@ ensure_env_and_config() {
     esac
   else
     log "config.yaml already exists; leaving it untouched"
+    [ "$COMPLIANCE" -eq 0 ] || log "--compliance only applies to a new config.yaml; to switch an existing one, set compliance.profile: strict in it"
   fi
 
   case "$(env_value SESSION_SECRET)" in
