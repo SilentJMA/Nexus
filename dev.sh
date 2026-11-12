@@ -88,12 +88,17 @@ echo "[dev] backend  -> http://localhost:${BACKEND_PORT}"
 echo "[dev] frontend -> http://localhost:${FRONTEND_PORT}"
 echo "[dev] press Ctrl+C to stop both"
 
+# Writes its own PID to the file named first, then becomes the command: the
+# PID recorded is the server's. (Not $BASHPID: macOS ships bash 3.2, which
+# does not have it.)
+record_pid='echo $$ > "$0"; exec "$@"'
+
 # Process substitution keeps $! pointing at the real service subshell,
 # so kill_tree can reach uvicorn/npm and their children.
-( echo "$BASHPID" > "$piddir/backend.pid"; cd backend && export PYTHONPATH="${PWD}:${PYTHONPATH:-}" && exec "${UVICORN}" app.main:app --reload --host 0.0.0.0 --port "${BACKEND_PORT}" ) > >(prefix "backend") 2>&1 &
+( cd backend && export PYTHONPATH="${PWD}:${PYTHONPATH:-}" && exec sh -c "$record_pid" "$piddir/backend.pid" "${UVICORN}" app.main:app --reload --host 0.0.0.0 --port "${BACKEND_PORT}" ) > >(prefix "backend") 2>&1 &
 pids+=($!)
 
-( echo "$BASHPID" > "$piddir/frontend.pid"; cd frontend && exec npm run dev -- --port "${FRONTEND_PORT}" ) > >(prefix "frontend") 2>&1 &
+( cd frontend && exec sh -c "$record_pid" "$piddir/frontend.pid" npm run dev -- --port "${FRONTEND_PORT}" ) > >(prefix "frontend") 2>&1 &
 pids+=($!)
 
 wait
