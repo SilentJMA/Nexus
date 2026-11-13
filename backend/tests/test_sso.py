@@ -270,6 +270,13 @@ async def test_bootstrap_admin_gets_admin_on_first_sign_in(client, sso) -> None:
     assert (await client.get("/api/me")).json()["role"] == "admin"
 
 
+async def test_bootstrap_admin_needs_a_verified_email(client, sso) -> None:
+    # The provider does not assert the address as verified: no admin role.
+    sso.auth.bootstrap_admin_email = "boot@example.test"
+    await _sign_in(client, sso, code="b2", email="boot@example.test", email_verified=None)
+    assert (await client.get("/api/me")).json()["role"] != "admin"
+
+
 def test_role_mapping_is_a_pure_function() -> None:
     auth = type("A", (), {"groups_claim": "groups", "default_role": "viewer",
                            "role_mapping": {"a": "member", "b": "admin"}})

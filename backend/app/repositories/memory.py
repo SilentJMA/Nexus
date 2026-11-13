@@ -52,6 +52,10 @@ class Episode:
 def memory_active(settings: Any, user: User) -> bool:
     """Memory is used only when the installation allows it and the person turned it on."""
     cfg = getattr(settings, "memory", None)
+    # A project-scoped API key acts for one project only: the owner's personal
+    # memory (account-wide notes and history) is never used for its answers.
+    if getattr(user, "key_project_id", None) is not None:
+        return False
     return bool(cfg and cfg.enabled and (user.preferences or {}).get(PREFERENCE_KEY) is True)
 
 

@@ -222,7 +222,9 @@ class SsoService:
 
         user = await link_identity(db, sub, email, claims)
         if user is None:
-            first_role = "admin" if bootstrap and email == bootstrap else role
+            # The bootstrap admin is granted only on an address the provider
+            # asserts as verified (the same rule as linking an account by e-mail).
+            first_role = "admin" if bootstrap and email == bootstrap and claims.get("email_verified") is True else role
             user = User(email=email, name=name, role=UserRole(first_role), oidc_sub=sub)
             db.add(user)
         elif auth.sync_role_on_login:

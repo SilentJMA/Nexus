@@ -25,7 +25,7 @@ from pathlib import Path
 from app import ingest_policy
 from app.query.orchestrator import HISTORY_TURNS
 from app import cache as answer_cache
-from app.api.auth import get_current_user, require_role, _hash_key
+from app.api.auth import get_current_user, require_account_access, require_role, _hash_key
 from app.repositories.api_keys import ApiKeysRepository
 from app.repositories.errors import SourceAwaitingApprovalError, SourceGovernanceError
 from app.repositories.errors import (
@@ -288,25 +288,24 @@ async def setup_create_admin(request: Request) -> dict[str, Any]:
 
     db: AsyncSession = request.state.db
 
+    # One caller at a time: two simultaneous first-run requests must not both
+    # pass the check below (the lock is released with the transaction).
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext('nexus-setup-create-admin'))"))
     key_result = await db.execute(select(func.count()).select_from(ApiKey))
-    admin_result = await db.execute(
-        select(func.count()).select_from(User).where(User.role == UserRole.admin)
-    )
-    # Setup is one-time: once any key or any admin exists it stays closed,
-    # even if every key is later revoked.
-    if key_result.scalar_one() > 0 or admin_result.scalar_one() > 0:
+    user_result = await db.execute(select(func.count()).select_from(User))
+    # Setup is one-time and only for an empty installation: once any account
+    # or key exists it stays closed. It never issues a key for an existing
+    # account (on a single sign-on install, set auth.bootstrap_admin_email or
+    # create the first admin with scripts/bootstrap.py).
+    if key_result.scalar_one() > 0 or user_result.scalar_one() > 0:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Setup already completed. Create new keys from Profile → API Keys.",
         )
 
-    user_result = await db.execute(select(User).limit(1))
-    user = user_result.scalar_one_or_none()
-
-    if user is None:
-        user = User(email="admin@nexus.local", name="Admin", role=UserRole.admin)
-        db.add(user)
-        await db.flush()
+    user = User(email="admin@nexus.local", name="Admin", role=UserRole.admin)
+    db.add(user)
+    await db.flush()
 
     raw_key = f"dk_{_secrets.token_urlsafe(32)}"
     key_hash = _hash_key(raw_key)
@@ -367,6 +366,11 @@ async def dashboard_stats(
 # Query (SSE streaming)
 # ---------------------------------------------------------------------------
 
+# Tokens reserved against the per-user budget when a question starts (about
+# one answer's worth: ~5,300 in, ~400 out, plus re-ranking).
+QUERY_TOKEN_RESERVE = 6_000
+
+
 @router.post("/query")
 async def query(
     body: QueryRequest,
@@ -424,6 +428,21 @@ async def query(
     from app import usage
     usage_acc = usage.begin()
 
+    # Reserve a typical question's tokens before any model work, so parallel
+    # questions cannot all pass the budget check against the same headroom.
+    # Settled to the real figure when the answer ends, however it ends.
+    reserved = await check_token_budget(request, user, reserve=QUERY_TOKEN_RESERVE)
+    budget_settled = False
+
+    async def _settle_budget(actual: int) -> None:
+        nonlocal budget_settled
+        if budget_settled:
+            return
+        budget_settled = True
+        delta = int(actual) - int(reserved or 0)
+        if delta:
+            await track_token_usage(request, str(user.id), delta)
+
     db: AsyncSession = request.state.db
     conversations_repo = ConversationsRepository(db)
 
@@ -431,6 +450,13 @@ async def query(
     # ones the user can read. Asking for a project they cannot read is a 403.
     scope = await (await read_scope(db, user, settings)).query_projects(db, body.project_ids)
 
+    if body.conversation_id and getattr(user, "key_project_id", None) is not None:
+        try:
+            wanted_conv = UUID(str(body.conversation_id))
+        except ValueError:
+            wanted_conv = None
+        if wanted_conv is not None:
+            await _ensure_conversation_in_key_scope(db, user, wanted_conv)
     conversation = await conversations_repo.get_or_create(
         user_id=user.id,
         conversation_id=body.conversation_id,
@@ -472,7 +498,13 @@ async def query(
             yield _sse_event("done", {"failed": True})
         finally:
             # A reader who disconnects mid-answer still caused the spend:
-            # record whatever the providers reported before the stream ended.
+            # charge their budget and record whatever the providers reported.
+            if not budget_settled:
+                spent = sum(e.input_tokens + e.output_tokens + e.cache_read + e.cache_write for e in usage_acc.entries)
+                try:
+                    asyncio.get_running_loop().create_task(_settle_budget(spent))
+                except Exception:
+                    logger.debug("token budget settle on cancel failed", exc_info=True)
             if usage_acc.entries:
                 try:
                     usage.persist_in_background(
@@ -597,7 +629,7 @@ async def query(
                 evidence_chars = sum(len(item.get("content", "")) for item in evidence)
                 exact_tokens = max(1, (answer_chars + evidence_chars) // 4)
             try:
-                await track_token_usage(request, str(user.id), exact_tokens)
+                await _settle_budget(exact_tokens)
             except Exception:
                 logger.debug("track_token_usage failed", exc_info=True)
 
@@ -663,6 +695,24 @@ def _conversation_summary(c: Conversation, count: int) -> ConversationSummary:
     )
 
 
+def _key_scope_allows(project_ids: list | None, user: User) -> bool:
+    """A conversation is visible to a project-scoped key only if it searched that project alone."""
+    kp = getattr(user, "key_project_id", None)
+    if kp is None:
+        return True
+    searched = [str(p) for p in (project_ids or [])]
+    return bool(searched) and all(p == str(kp) for p in searched)
+
+
+async def _ensure_conversation_in_key_scope(db: AsyncSession, user: User, conversation_id: UUID) -> None:
+    if getattr(user, "key_project_id", None) is None:
+        return
+    from app.repositories.errors import ConversationNotFoundError
+    conv = await ConversationsRepository(db).get_for_user(conversation_id, user.id)
+    if conv is None or not _key_scope_allows(conv.project_ids, user):
+        raise ConversationNotFoundError()
+
+
 @router.get("/conversations")
 async def list_conversations(
     request: Request,
@@ -670,7 +720,10 @@ async def list_conversations(
     limit: int = 50,
 ) -> list[ConversationSummary]:
     rows = await ConversationsRepository(request.state.db).list_for_user(user.id, limit=limit)
-    return [_conversation_summary(r.conversation, r.message_count) for r in rows]
+    return [
+        _conversation_summary(r.conversation, r.message_count) for r in rows
+        if _key_scope_allows(r.conversation.project_ids, user)
+    ]
 
 
 @router.get("/conversations/{conversation_id}")
@@ -679,6 +732,7 @@ async def get_conversation(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> ConversationDetail:
+    await _ensure_conversation_in_key_scope(request.state.db, user, conversation_id)
     detail = await ConversationsRepository(request.state.db).get_with_messages(conversation_id, user.id)
     conv, msgs = detail.conversation, detail.messages
     summary = _conversation_summary(conv, len(msgs))
@@ -735,7 +789,7 @@ async def get_me(user: User = Depends(get_current_user)) -> MeResponse:
 async def update_me(
     body: MeUpdateRequest,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_account_access),
 ) -> MeResponse:
     db: AsyncSession = request.state.db
     values: dict[str, Any] = {}
@@ -808,6 +862,7 @@ async def delete_conversation(
     user: User = Depends(get_current_user),
 ) -> None:
     db: AsyncSession = request.state.db
+    await _ensure_conversation_in_key_scope(db, user, conversation_id)
     await ConversationsRepository(db).delete(conversation_id, user.id)
     await db.commit()
 
@@ -822,6 +877,7 @@ async def delete_message(
 ) -> None:
     """Delete message(s). mode=pair deletes the Q+A pair; mode=from truncates from that point."""
     db: AsyncSession = request.state.db
+    await _ensure_conversation_in_key_scope(db, user, conversation_id)
     await ConversationsRepository(db).delete_messages(
         conversation_id, message_id, user.id, from_point=(mode == "from"),
     )
@@ -1317,7 +1373,7 @@ class _ConfirmDelete(BaseModel):
 
 @router.delete("/me/conversations")
 async def delete_my_conversations(
-    body: _ConfirmDelete, request: Request, user: User = Depends(get_current_user),
+    body: _ConfirmDelete, request: Request, user: User = Depends(require_account_access),
 ) -> dict[str, int]:
     """Delete all of the caller's conversations. Requires ``{"confirm": true}``."""
     db: AsyncSession = request.state.db
@@ -1369,7 +1425,7 @@ def _memory_payload(request: Request, user: User, notes: list) -> dict[str, Any]
 
 
 @router.get("/me/memory")
-async def get_my_memory(request: Request, user: User = Depends(get_current_user)) -> dict[str, Any]:
+async def get_my_memory(request: Request, user: User = Depends(require_account_access)) -> dict[str, Any]:
     """The caller's own memory. Nobody else's memory is reachable from any endpoint."""
     from app.repositories.memory import MemoryRepository
 
@@ -1377,7 +1433,7 @@ async def get_my_memory(request: Request, user: User = Depends(get_current_user)
 
 
 @router.put("/me/memory")
-async def set_my_memory(request: Request, body: dict[str, Any], user: User = Depends(get_current_user)) -> dict[str, Any]:
+async def set_my_memory(request: Request, body: dict[str, Any], user: User = Depends(require_account_access)) -> dict[str, Any]:
     """Turn the caller's memory on or off. Turning it off also deletes the notes."""
     from app.repositories.memory import PREFERENCE_KEY, MemoryRepository
 
@@ -1397,7 +1453,7 @@ async def set_my_memory(request: Request, body: dict[str, Any], user: User = Dep
 
 
 @router.post("/me/memory/notes", status_code=status.HTTP_201_CREATED)
-async def add_my_memory_note(request: Request, body: dict[str, Any], user: User = Depends(get_current_user)) -> dict[str, Any]:
+async def add_my_memory_note(request: Request, body: dict[str, Any], user: User = Depends(require_account_access)) -> dict[str, Any]:
     from app import guardrails
     from app.repositories.memory import MemoryRepository, memory_active
 
@@ -1419,7 +1475,7 @@ async def add_my_memory_note(request: Request, body: dict[str, Any], user: User 
 
 
 @router.delete("/me/memory/notes/{note_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
-async def delete_my_memory_note(note_id: UUID, request: Request, user: User = Depends(get_current_user)) -> None:
+async def delete_my_memory_note(note_id: UUID, request: Request, user: User = Depends(require_account_access)) -> None:
     from app.repositories.memory import MemoryRepository
 
     db: AsyncSession = request.state.db
@@ -1428,7 +1484,7 @@ async def delete_my_memory_note(note_id: UUID, request: Request, user: User = De
 
 
 @router.delete("/me/memory/notes")
-async def clear_my_memory(request: Request, user: User = Depends(get_current_user)) -> dict[str, int]:
+async def clear_my_memory(request: Request, user: User = Depends(require_account_access)) -> dict[str, int]:
     from app.repositories.memory import MemoryRepository
 
     db: AsyncSession = request.state.db
@@ -1471,7 +1527,7 @@ async def _export_response(request: Request, actor: User, subject_id: UUID) -> R
 
 
 @router.get("/me/export")
-async def export_my_data(request: Request, user: User = Depends(get_current_user)) -> Response:
+async def export_my_data(request: Request, user: User = Depends(require_account_access)) -> Response:
     """Everything the system holds about the caller, as one JSON document."""
     return await _export_response(request, user, user.id)
 
@@ -1551,7 +1607,7 @@ async def _record_audit(
 @router.get("/keys")
 async def list_api_keys(
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_account_access),
 ) -> list[ApiKeyResponse]:
     db: AsyncSession = request.state.db
     keys = await ApiKeysRepository(db).list_for_user(user.id)
@@ -1572,7 +1628,7 @@ async def list_api_keys(
 async def create_api_key(
     body: ApiKeyCreateRequest,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_account_access),
 ) -> ApiKeyCreateResponse:
     import secrets
 
@@ -1618,7 +1674,7 @@ async def create_api_key(
 async def revoke_api_key(
     key_id: UUID,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_account_access),
 ) -> None:
     db: AsyncSession = request.state.db
     try:

@@ -269,3 +269,18 @@ def require_role(*roles: str):
         return user
 
     return _check
+
+
+async def require_account_access(user: User = Depends(get_current_user)) -> User:
+    """For routes that act on the whole account (keys, export, memory, history).
+
+    A project-scoped API key reads only its project, so it may not reach
+    account-wide data or actions; the owner uses a browser session or an
+    unscoped key for those.
+    """
+    if getattr(user, "key_project_id", None) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This API key is limited to one project and cannot be used for account-wide actions.",
+        )
+    return user

@@ -24,6 +24,14 @@ services:
       # Cost caps + retry + observability all default-on for prod.
       LOG_FORMAT: ${LOG_FORMAT:-json}
 
+  # Observability (opt-in profile): never published in production. Reach it
+  # through an SSH tunnel, and set GRAFANA_ADMIN_PASSWORD.
+  prometheus:
+    ports: !reset []
+
+  grafana:
+    ports: !reset []
+
   frontend:
     # The browser calls relative /api/* URLs; Caddy sends those straight to
     # the backend and everything else here.

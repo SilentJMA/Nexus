@@ -325,8 +325,15 @@ async def check_token_budget(
     user: Any,
     *,
     response: Response | None = None,
-) -> None:
+    reserve: int = 0,
+) -> int:
     """Enforce the per-user daily token budget.
+
+    With ``reserve`` > 0 the estimate is added to the counter atomically
+    before the work starts (and refused if it would not fit), so concurrent
+    requests cannot all pass the check against the same headroom. Returns the
+    number of tokens reserved; the caller settles the difference with
+    ``track_token_usage(actual - reserved)`` once the real usage is known.
 
     Admin's default tier (10M) makes the check effectively pass; explicit
     per-user override wins. Attaches ``X-Nexus-Tokens-*`` headers to
@@ -334,20 +341,29 @@ async def check_token_budget(
     """
     role = getattr(user.role, "value", user.role)
     if role == "admin" and getattr(user, "token_budget_override", None) is None:
-        return
+        return 0
 
     _, budget = _resolve_user_limits(request, user)
     if budget <= 0:
-        return
+        return 0
 
     r = await get_redis(request)
     if r is None:
-        return
+        return 0
 
     today = time.strftime("%Y-%m-%d")
     key = f"nexus:tokens:{user.id}:{today}"
-    used = await r.get(key)
-    used_int = int(used) if used else 0
+    if reserve > 0:
+        pipe = r.pipeline()
+        pipe.incrby(key, reserve)
+        pipe.expire(key, 86400 * 2)
+        after, _ = await pipe.execute()
+        used_int = int(after) - reserve
+        if used_int >= budget:
+            await r.decrby(key, reserve)
+    else:
+        used = await r.get(key)
+        used_int = int(used) if used else 0
 
     attach_rate_limit_headers(
         response, limit=0, remaining=0, reset_epoch=0,
@@ -373,6 +389,7 @@ async def check_token_budget(
                 "X-Nexus-Tokens-Budget": str(budget),
             },
         )
+    return reserve
 
 
 # ---------------------------------------------------------------------------
