@@ -1178,3 +1178,43 @@ export async function fetchComplianceReportMarkdown(): Promise<string> {
   if (!res.ok) throw new ApiError(`Failed to download the report (${res.status})`, res.status);
   return res.text();
 }
+
+// ---------------------------------------------------------------------------
+// Personal memory (each person sees only their own)
+// ---------------------------------------------------------------------------
+
+export interface MemoryNote {
+  id: string;
+  content: string;
+  created_at: string;
+}
+
+export interface MemoryState {
+  available: boolean;
+  enabled: boolean;
+  episodic: boolean;
+  max_notes: number;
+  max_note_chars: number;
+  retention_days: number;
+  notes: MemoryNote[];
+}
+
+export async function fetchMemory(): Promise<MemoryState> {
+  return request<MemoryState>("/api/me/memory", { errorMessage: "Could not load your memory" });
+}
+
+export async function setMemoryEnabled(enabled: boolean): Promise<MemoryState> {
+  return request<MemoryState>("/api/me/memory", { method: "PUT", body: { enabled }, errorMessage: "Could not change memory" });
+}
+
+export async function addMemoryNote(content: string): Promise<MemoryNote> {
+  return request<MemoryNote>("/api/me/memory/notes", { method: "POST", body: { content }, errorMessage: "Could not save the note" });
+}
+
+export async function deleteMemoryNote(id: string): Promise<void> {
+  await request<void>(`/api/me/memory/notes/${id}`, { method: "DELETE", errorMessage: "Could not delete the note" });
+}
+
+export async function clearMemory(): Promise<void> {
+  await request<void>("/api/me/memory/notes", { method: "DELETE", errorMessage: "Could not delete your notes" });
+}

@@ -68,6 +68,7 @@ class QueryOrchestrator:
         filters: Any | None = None,
         is_disconnected: Any | None = None,
         restricted: bool = False,
+        personal_context: str | None = None,
     ) -> AsyncIterator[SSEEvent]:
         """Run the full query pipeline, yielding SSE events as they occur."""
         t_request = time.perf_counter()
@@ -82,7 +83,9 @@ class QueryOrchestrator:
         # Under project scoping ``project_ids`` is the caller's effective scope,
         # so the cache key below differs between users who can read different
         # projects; a scope of nothing is never cached.
-        cacheable = ac_cfg.enabled and not hist and not (restricted and not project_ids) and (
+        # An answer shaped by one person's memory is theirs alone: it is never
+        # served from, or written to, the cache that other people share.
+        cacheable = ac_cfg.enabled and not hist and not personal_context and not (restricted and not project_ids) and (
             not ac_cfg.project_ids
             or (bool(project_ids) and all(p in ac_cfg.project_ids for p in project_ids))
         )
@@ -192,6 +195,8 @@ class QueryOrchestrator:
             search_cfg = self._settings.search
 
             messages: list[dict[str, str]] = [{"role": "system", "content": SYNTHESIS_PROMPT}]
+            if personal_context:
+                messages.append({"role": "system", "content": personal_context})
             messages.extend(_budget_history(hist, search_cfg.synthesis_max_history_chars))
 
             if evidence:

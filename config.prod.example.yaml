@@ -228,6 +228,21 @@ ingestion:
 # Privacy — who may see what other people asked.
 # The audit log and other users' questions are always admin-only.
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Personal memory: notes a person keeps about themselves, and recall of their
+# own earlier questions. Private to each person: never shown to administrators,
+# never used for anyone else's answers, never served from the shared answer
+# cache. Each person must also turn it on in Profile, then Memory.
+# ---------------------------------------------------------------------------
+memory:
+  enabled: false                   # the strict compliance profile requires false
+  max_notes: 50
+  max_note_chars: 500
+  episodic: true                   # recall the person's own earlier questions (readable projects only)
+  episodic_results: 3
+  episodic_max_chars: 1500
+  retention_days: 180              # notes older than this are deleted; 0 = keep until deleted
+
 privacy:
   show_top_queries_to_all: false   # true shows the "most asked" list to every signed-in user
   pseudonymize_admin_views: false  # true: Quality, audit log and cost show u-1a2b3c4d instead of addresses (needs PRIVACY_PEPPER)

@@ -27,6 +27,7 @@ from app.models.schema import (
     QueryEvaluation,
     TokenUsage,
     User,
+    UserMemory,
     UserSession,
 )
 
@@ -147,6 +148,12 @@ class UserExport:
                     "created_at": _ts(i.created_at), "accepted_at": _ts(i.accepted_at),
                 }
                 for i in await self._all(select(Invitation).where(Invitation.invited_by == user_id))
+            ],
+            "memory_notes": [
+                {"content": m.content, "created_at": _ts(m.created_at)}
+                for m in await self._all(
+                    select(UserMemory).where(UserMemory.user_id == user_id).order_by(UserMemory.created_at)
+                )
             ],
             "policy_acceptances": [
                 {"policy_version": p.policy_version, "accepted_at": _ts(p.accepted_at)}

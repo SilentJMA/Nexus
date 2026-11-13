@@ -15,6 +15,7 @@ import {
   type AuditLogEntry,
 } from "@/lib/api";
 import { useI18n, type TFunc } from "@/lib/i18n";
+import { MemoryPanel } from "@/components/MemoryPanel";
 
 const ACTIVITY_PAGE_SIZE = 20;
 
@@ -91,7 +92,7 @@ function ProfileContent() {
   const { t } = useI18n();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
-  const validTabs = ["profile", "api-keys", "activity"] as const;
+  const validTabs = ["profile", "api-keys", "memory", "activity"] as const;
   type Tab = typeof validTabs[number];
   const paramTab = validTabs.includes(tabParam as Tab) ? (tabParam as Tab) : "profile";
   const [activeTab, setActiveTab] = useState<Tab>(paramTab);
@@ -247,6 +248,7 @@ function ProfileContent() {
   const tabs = [
     { id: "profile" as const, label: t("header.profile") },
     { id: "api-keys" as const, label: t("header.apiKeys") },
+    { id: "memory" as const, label: t("mem.title") },
     { id: "activity" as const, label: t("prof.tab.activity") },
   ];
 
@@ -531,6 +533,8 @@ function ProfileContent() {
       )}
 
       {/* Activity tab — Metronic-style timeline with year rail */}
+      {activeTab === "memory" && <MemoryPanel />}
+
       {activeTab === "activity" && (
         <div className="flex flex-col gap-5 lg:flex-row lg:gap-7">
           {/* Activity card */}

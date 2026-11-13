@@ -232,6 +232,8 @@ class UsersRepository:
         await run("conversations", delete(Conversation).where(Conversation.user_id == user_id))
         await run("token_usage_unlinked", update(TokenUsage).where(
             TokenUsage.user_id == user_id).values(user_id=None))
+        from app.models.schema import UserMemory
+        await run("user_memories", delete(UserMemory).where(UserMemory.user_id == user_id))
         await run("api_keys", delete(ApiKey).where(ApiKey.user_id == user_id))
         await run("project_members", delete(ProjectMember).where(ProjectMember.user_id == user_id))
         await run("sessions", delete(UserSession).where(UserSession.user_id == user_id))

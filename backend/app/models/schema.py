@@ -379,6 +379,21 @@ class Conversation(Base):
     __table_args__ = (Index("ix_conversations_user_updated", "user_id", "updated_at"),)
 
 
+class UserMemory(Base):
+    """A note one person asked Nexus to remember about them. Private to that person."""
+
+    __tablename__ = "user_memories"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False,
+    )
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+    __table_args__ = (Index("ix_user_memories_user", "user_id", "created_at"),)
+
+
 class ConversationMessage(Base):
     __tablename__ = "conversation_messages"
 

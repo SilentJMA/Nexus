@@ -72,6 +72,12 @@ async def purge(session: AsyncSession, settings: Any) -> dict[str, int]:
             session, f"DELETE FROM conversations WHERE updated_at {_OLDER}", conversation_days,
         )
 
+    memory_days = int(getattr(getattr(settings, "memory", None), "retention_days", 0) or 0)
+    if memory_days > 0:
+        counts["user_memories"] = await _delete(
+            session, f"DELETE FROM user_memories WHERE created_at {_OLDER}", memory_days,
+        )
+
     for table, block in (("query_evaluations", "evals"), ("guardrail_events", "guardrails")):
         days = int(getattr(getattr(settings, block, None), "retention_days", 0) or 0)
         if days > 0:

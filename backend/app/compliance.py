@@ -70,6 +70,8 @@ STRICT_RULES: tuple[Rule, ...] = (
          "People accept the acceptable-use policy before asking.", ""),
     Rule("graph.enabled", False, "equals",
          "No derived profile of people and things is built from the content.", ""),
+    Rule("memory.enabled", False, "equals",
+         "Nexus does not remember anything about a person between conversations.", "/settings"),
     Rule("ingestion.describe_tables", False, "equals",
          "Document tables are not sent to a model to be described at indexing time.", "/settings"),
     Rule("guardrails.prompt_injection", "block", "equals",

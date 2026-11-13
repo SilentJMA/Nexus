@@ -443,6 +443,12 @@ async def query(
     )
     history = [{"role": m.role, "content": m.content} for m in history_rows]
 
+    # Personal memory: read only for the person asking, and only if they and
+    # the installation have it on. Built before this question is stored.
+    personal_context = await _personal_context(
+        db, user, settings, query_text, conversation.id, scope,
+    )
+
     await conversations_repo.add_message(conversation.id, "user", query_text)
     await db.commit()
 
@@ -496,6 +502,7 @@ async def query(
             restricted=scope.restricted,
             pipeline=pipeline,
             history=history,
+            personal_context=personal_context,
             tools=body.tools,
             max_results=body.max_results,
             filters=body.filters,
@@ -1317,6 +1324,115 @@ async def delete_my_conversations(
     removed = await ConversationsRepository(db).delete_all_for_user(user.id)
     # The count only: what was deleted is not written back into the log.
     await _record_audit(db, user.id, "delete_my_history", "conversations", {"count": removed})
+    await db.commit()
+    return {"deleted": removed}
+
+
+# ---------------------------------------------------------------------------
+# Personal memory (private to each person; there is no administrator view)
+# ---------------------------------------------------------------------------
+
+async def _personal_context(db, user: User, settings: Any, question: str, conversation_id, scope) -> str | None:
+    from app.repositories.memory import MemoryRepository, memory_active, prompt_section
+
+    if not memory_active(settings, user):
+        return None
+    cfg = settings.memory
+    repo = MemoryRepository(db, user.id)
+    notes = await repo.notes()
+    episodes = []
+    if cfg.episodic:
+        readable = set(scope.project_ids) if scope.restricted else None
+        episodes = await repo.episodes(
+            question, exclude_conversation=conversation_id, readable_projects=readable,
+            limit=cfg.episodic_results, max_chars=cfg.episodic_max_chars,
+        )
+    return prompt_section(notes, episodes)
+
+
+def _memory_payload(request: Request, user: User, notes: list) -> dict[str, Any]:
+    from app.repositories.memory import PREFERENCE_KEY
+
+    cfg = request.app.state.settings.memory
+    return {
+        "available": bool(cfg.enabled),
+        "enabled": bool((user.preferences or {}).get(PREFERENCE_KEY) is True),
+        "episodic": bool(cfg.episodic),
+        "max_notes": cfg.max_notes,
+        "max_note_chars": cfg.max_note_chars,
+        "retention_days": cfg.retention_days,
+        "notes": [
+            {"id": str(n.id), "content": n.content, "created_at": n.created_at.isoformat() if n.created_at else ""}
+            for n in notes
+        ],
+    }
+
+
+@router.get("/me/memory")
+async def get_my_memory(request: Request, user: User = Depends(get_current_user)) -> dict[str, Any]:
+    """The caller's own memory. Nobody else's memory is reachable from any endpoint."""
+    from app.repositories.memory import MemoryRepository
+
+    return _memory_payload(request, user, await MemoryRepository(request.state.db, user.id).notes())
+
+
+@router.put("/me/memory")
+async def set_my_memory(request: Request, body: dict[str, Any], user: User = Depends(get_current_user)) -> dict[str, Any]:
+    """Turn the caller's memory on or off. Turning it off also deletes the notes."""
+    from app.repositories.memory import PREFERENCE_KEY, MemoryRepository
+
+    db: AsyncSession = request.state.db
+    enabled = bool(body.get("enabled"))
+    if enabled and not request.app.state.settings.memory.enabled:
+        raise HTTPException(status_code=409, detail="Memory is switched off for this installation.")
+    repo = MemoryRepository(db, user.id)
+    removed = 0 if enabled else await repo.clear()
+    prefs = dict(user.preferences or {})
+    prefs[PREFERENCE_KEY] = enabled
+    user.preferences = prefs
+    await _record_audit(db, user.id, "memory_enabled" if enabled else "memory_disabled", "me/memory",
+                        {} if enabled else {"notes_deleted": removed})
+    await db.commit()
+    return _memory_payload(request, user, await repo.notes())
+
+
+@router.post("/me/memory/notes", status_code=status.HTTP_201_CREATED)
+async def add_my_memory_note(request: Request, body: dict[str, Any], user: User = Depends(get_current_user)) -> dict[str, Any]:
+    from app import guardrails
+    from app.repositories.memory import MemoryRepository, memory_active
+
+    settings = request.app.state.settings
+    if not memory_active(settings, user):
+        raise HTTPException(status_code=409, detail="Turn memory on in your profile first.")
+    # Notes reach a model: secrets are redacted and override attempts refused,
+    # exactly as for a question.
+    verdict = guardrails.check_query(str(body.get("content") or ""), settings.guardrails)
+    if verdict.blocked:
+        raise HTTPException(status_code=400, detail="This note looks like an instruction to the assistant and was not saved.")
+    content = verdict.text
+    db: AsyncSession = request.state.db
+    note = await MemoryRepository(db, user.id).add(
+        content, max_notes=settings.memory.max_notes, max_chars=settings.memory.max_note_chars,
+    )
+    await db.commit()
+    return {"id": str(note.id), "content": note.content, "created_at": note.created_at.isoformat() if note.created_at else ""}
+
+
+@router.delete("/me/memory/notes/{note_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+async def delete_my_memory_note(note_id: UUID, request: Request, user: User = Depends(get_current_user)) -> None:
+    from app.repositories.memory import MemoryRepository
+
+    db: AsyncSession = request.state.db
+    await MemoryRepository(db, user.id).delete(note_id)
+    await db.commit()
+
+
+@router.delete("/me/memory/notes")
+async def clear_my_memory(request: Request, user: User = Depends(get_current_user)) -> dict[str, int]:
+    from app.repositories.memory import MemoryRepository
+
+    db: AsyncSession = request.state.db
+    removed = await MemoryRepository(db, user.id).clear()
     await db.commit()
     return {"deleted": removed}
 

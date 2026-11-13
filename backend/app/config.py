@@ -376,6 +376,26 @@ class PrivacyConfig(BaseModel):
     pseudonymize_admin_views: bool = False
 
 
+class MemoryConfig(BaseModel):
+    """Personal memory. Each person's memory is visible only to that person.
+
+    Off for the installation by default. When on, each person still decides for
+    themselves (Profile, then Memory); nothing is remembered until they do.
+    """
+
+    enabled: bool = False
+    # Long-term memory: notes the person adds ("I work on the OTTO integration").
+    max_notes: int = 50
+    max_note_chars: int = 500
+    # Episodic memory: excerpts of the person's own earlier conversations that
+    # match the new question, limited to projects they can still read.
+    episodic: bool = True
+    episodic_results: int = 3
+    episodic_max_chars: int = 1_500
+    # Notes older than this are deleted; 0 keeps them until the person deletes them.
+    retention_days: int = 180
+
+
 class AccessConfig(BaseModel):
     # On: a user reads only the projects they are a member of (admins read
     # all), in search, listings and the MCP server. Off: every signed-in user
@@ -452,6 +472,7 @@ class Settings(BaseSettings):
     guardrails: GuardrailsConfig = Field(default_factory=GuardrailsConfig)
     evals: EvalsConfig = Field(default_factory=EvalsConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
+    memory: MemoryConfig = Field(default_factory=MemoryConfig)
     compliance: ComplianceConfig = Field(default_factory=ComplianceConfig)
     access: AccessConfig = Field(default_factory=AccessConfig)
     governance: GovernanceConfig = Field(default_factory=GovernanceConfig)

@@ -243,6 +243,8 @@ ingestion:
 # Privacy — who may see what other people asked.
 # The audit log and other users' questions are always admin-only.
 # ---------------------------------------------------------------------------
+# memory: the strict profile keeps memory.enabled false. Turning it on is a deviation;
+# record it and cover it in the DPIA and the works agreement.
 privacy: {}                         # everything here is set by the strict profile
 
 # ---------------------------------------------------------------------------
