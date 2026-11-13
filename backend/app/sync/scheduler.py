@@ -465,6 +465,8 @@ class SyncScheduler:
                     logger.debug("sync_errors bump failed", exc_info=True)
             finally:
                 self._active.discard(source_id)
+                from app import usage as _usage
+                _usage.flush_background(self._session_factory)
                 try:
                     from app.observability import active_syncs
                     active_syncs.labels(source_type=source_type).dec()

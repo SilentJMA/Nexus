@@ -214,31 +214,13 @@ class SsoService:
         claims = await self._claims(settings, id_token, pending.nonce)
 
         auth = settings.auth
-        sub = claims.get("sub")
-        email = (claims.get("email") or "").strip().lower()
-        if not sub or not email:
-            raise LoginError("missing_claims", "Your account has no e-mail address the app can use.")
-        if claims.get("email_verified") is False:
-            raise LoginError("email_not_verified", "Your e-mail address is not verified with the identity provider.",
-                             email=email)
-        domains = [d.strip().lower().lstrip("@") for d in (auth.allowed_email_domains or []) if d.strip()]
-        if domains and email.rsplit("@", 1)[-1] not in domains:
-            raise LoginError("domain_not_allowed", "Your e-mail domain may not sign in here.", email=email)
-        groups = claims.get(auth.groups_claim or "groups") or []
-        if isinstance(groups, str):
-            groups = [groups]
-        if auth.require_group and auth.require_group not in groups:
-            raise LoginError("group_required", "Your account is not in the group that may use this app.", email=email)
+        sub, email = check_identity_claims(claims, auth)
 
         role = mapped_role(claims, auth)
         bootstrap = (auth.bootstrap_admin_email or "").strip().lower()
         name = (claims.get("name") or email).strip()
 
-        user = (await db.execute(select(User).where(User.oidc_sub == sub))).scalar_one_or_none()
-        if user is None:
-            user = (await db.execute(select(User).where(func.lower(User.email) == email))).scalar_one_or_none()
-            if user is not None:
-                user.oidc_sub = sub
+        user = await link_identity(db, sub, email, claims)
         if user is None:
             first_role = "admin" if bootstrap and email == bootstrap else role
             user = User(email=email, name=name, role=UserRole(first_role), oidc_sub=sub)
@@ -262,3 +244,50 @@ class SsoService:
             return (await self._discover(settings.auth.oidc_issuer)).get("end_session_endpoint")
         except Exception:
             return None
+
+
+def check_identity_claims(claims: dict[str, Any], auth: Any) -> tuple[str, str]:
+    """The gates every OIDC identity must pass, browser sign-in or bearer token.
+
+    Returns (sub, lower-cased email) or raises LoginError.
+    """
+    sub = claims.get("sub")
+    email = (claims.get("email") or "").strip().lower()
+    if not sub or not email:
+        raise LoginError("missing_claims", "Your account has no e-mail address the app can use.")
+    if claims.get("email_verified") is False:
+        raise LoginError("email_not_verified", "Your e-mail address is not verified with the identity provider.",
+                         email=email)
+    domains = [d.strip().lower().lstrip("@") for d in (auth.allowed_email_domains or []) if d.strip()]
+    if domains and email.rsplit("@", 1)[-1] not in domains:
+        raise LoginError("domain_not_allowed", "Your e-mail domain may not sign in here.", email=email)
+    groups = claims.get(auth.groups_claim or "groups") or []
+    if isinstance(groups, str):
+        groups = [groups]
+    if auth.require_group and auth.require_group not in groups:
+        raise LoginError("group_required", "Your account is not in the group that may use this app.", email=email)
+    return str(sub), email
+
+
+async def link_identity(db: AsyncSession, sub: str, email: str, claims: dict[str, Any]) -> User | None:
+    """Find the user for this OIDC subject, linking an existing account by e-mail
+    only when that is safe.
+
+    An account is linked by e-mail only when the provider asserts the address is
+    verified and the account is not already bound to a different subject;
+    otherwise the sign-in is refused rather than handing over the account.
+    """
+    user = (await db.execute(select(User).where(User.oidc_sub == sub))).scalar_one_or_none()
+    if user is not None:
+        return user
+    user = (await db.execute(select(User).where(func.lower(User.email) == email))).scalar_one_or_none()
+    if user is None:
+        return None
+    if user.oidc_sub and user.oidc_sub != sub:
+        raise LoginError("account_bound", "This e-mail address belongs to an account linked to another identity.",
+                         email=email)
+    if claims.get("email_verified") is not True:
+        raise LoginError("email_not_verified", "Your e-mail address must be verified to link an existing account.",
+                         email=email)
+    user.oidc_sub = sub
+    return user

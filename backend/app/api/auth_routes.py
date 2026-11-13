@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import hmac
 import html
 import logging
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlparse, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -68,6 +69,9 @@ async def auth_config(request: Request) -> dict[str, Any]:
     }
 
 
+LOGIN_STATE_COOKIE = "nexus_login_state"
+
+
 @auth_router.get("/auth/login")
 async def login(request: Request) -> Response:
     await check_rate_limit_anon(request)
@@ -81,7 +85,15 @@ async def login(request: Request) -> Response:
         logger.exception("Could not reach the identity provider")
         return _refused("The identity provider cannot be reached. Try again in a moment.", status=502)
     await db.commit()
-    return RedirectResponse(url, status_code=302)
+    response = RedirectResponse(url, status_code=302)
+    # Tie the sign-in to this browser: the callback must come back with the
+    # same state in this cookie, so a callback link sent to someone else fails.
+    state = parse_qs(urlparse(url).query).get("state", [""])[0]
+    response.set_cookie(
+        LOGIN_STATE_COOKIE, state, httponly=True, secure=_is_https(request), samesite="lax",
+        path="/api/auth", max_age=600,
+    )
+    return response
 
 
 def _refused(message: str, status: int = 403) -> HTMLResponse:
@@ -109,6 +121,9 @@ async def callback(request: Request, code: str = "", state: str = "", error: str
     try:
         if error:
             raise LoginError("provider_error", "The identity provider did not sign you in.")
+        bound = request.cookies.get(LOGIN_STATE_COOKIE, "")
+        if not state or not bound or not hmac.compare_digest(bound, state):
+            raise LoginError("state_not_bound", "This sign-in was started in another browser. Start again here.")
         token, user = await _sso(request).complete(
             db, settings, code=code, state=state, redirect_uri=_redirect_uri(request),
             ip=ip, user_agent=request.headers.get("user-agent"),
@@ -137,6 +152,7 @@ async def callback(request: Request, code: str = "", state: str = "", error: str
         SESSION_COOKIE, token, httponly=True, secure=_is_https(request), samesite="lax", path="/",
         max_age=int(settings.auth.session_max_hours * 3600),
     )
+    response.delete_cookie(LOGIN_STATE_COOKIE, path="/api/auth")
     response.headers["Cache-Control"] = "no-store"
     return response
 

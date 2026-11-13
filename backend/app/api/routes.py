@@ -30,6 +30,7 @@ from app.repositories.api_keys import ApiKeysRepository
 from app.repositories.errors import SourceAwaitingApprovalError, SourceGovernanceError
 from app.repositories.errors import (
     ApiKeyNotFoundError,
+    CredentialReentryRequiredError,
     InvalidInvitationError,
     SourceNotFoundError,
     SyncInProgressError,
@@ -288,7 +289,12 @@ async def setup_create_admin(request: Request) -> dict[str, Any]:
     db: AsyncSession = request.state.db
 
     key_result = await db.execute(select(func.count()).select_from(ApiKey))
-    if key_result.scalar_one() > 0:
+    admin_result = await db.execute(
+        select(func.count()).select_from(User).where(User.role == UserRole.admin)
+    )
+    # Setup is one-time: once any key or any admin exists it stays closed,
+    # even if every key is later revoked.
+    if key_result.scalar_one() > 0 or admin_result.scalar_one() > 0:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Setup already completed. Create new keys from Profile → API Keys.",
@@ -459,6 +465,16 @@ async def query(
             yield _sse_event("error", {"code": "internal_error", "message": "The answer could not be completed."})
             yield _sse_event("done", {"failed": True})
         finally:
+            # A reader who disconnects mid-answer still caused the spend:
+            # record whatever the providers reported before the stream ended.
+            if usage_acc.entries:
+                try:
+                    usage.persist_in_background(
+                        request.app.state.session_factory, user_id=user.id, entries=usage_acc.entries,
+                    )
+                    usage_acc.entries = []
+                except Exception:
+                    logger.debug("token_usage persist on cancel failed", exc_info=True)
             try:
                 await db.rollback()
             except Exception:
@@ -587,6 +603,7 @@ async def query(
                     user_id=user.id,
                     entries=usage_acc.entries,
                 )
+                usage_acc.entries = []
             except Exception:
                 logger.debug("token_usage persist scheduling failed", exc_info=True)
         except Exception:
@@ -746,7 +763,12 @@ async def list_notifications(
     read_at_raw = (user.preferences or {}).get("notifications_read_at")
     read_at = datetime.fromisoformat(read_at_raw) if read_at_raw else None
 
-    sources = (await db.execute(select(DataSource))).scalars().all()
+    scope = await read_scope(db, user, request.app.state.settings)
+    readable = await scope.readable_source_ids(db)
+    stmt = select(DataSource)
+    if readable is not None:
+        stmt = stmt.where(DataSource.id.in_(readable))
+    sources = (await db.execute(stmt)).scalars().all() if readable is None or readable else []
     audit_rows = await AuditRepository(db).recent_for_user(user.id, limit=10)
 
     items, unread = notify.derive(
@@ -982,7 +1004,11 @@ async def test_source_connection(
     existing source can be re-validated without retyping its token.
     """
     from app.connectors.validate import validate_source
-    from app.secrets import decrypt_config, merge_config_for_update
+    from app.secrets import (
+        decrypt_config,
+        merge_config_for_update,
+        reuses_secret_at_new_endpoint,
+    )
 
     config = dict(body.config or {})
     source_type = body.type
@@ -993,6 +1019,10 @@ async def test_source_connection(
             raise SourceNotFoundError()
         source_type = source.type.value
         stored = source.config or {}
+        # Never send a stored credential to an endpoint other than the one it
+        # was saved for: the caller would receive it at their own host.
+        if config and reuses_secret_at_new_endpoint(config, stored, source_type):
+            raise CredentialReentryRequiredError()
         merged = merge_config_for_update(config, stored, source_type) if config else stored
         config = decrypt_config(merged, source_type)
     return await validate_source(source_type, config)
@@ -1024,9 +1054,14 @@ async def delete_source(
 ) -> None:
     await _ensure_source_access(request, user, source_id)
     db: AsyncSession = request.state.db
+    project_ids = [str(p) for p in await db.scalars(
+        select(ProjectSource.project_id).where(ProjectSource.source_id == source_id)
+    )]
     source = await SourcesRepository(db).delete(source_id)
     await _record_audit(db, user.id, "delete_source", f"sources/{source_id}", {"name": source.name})
     await db.commit()
+    # Cached answers may quote the deleted source: invalidate them.
+    await answer_cache.bump_project_generation(project_ids)
 
 
 # ---------------------------------------------------------------------------
@@ -1113,6 +1148,10 @@ async def set_project_sources(
     db: AsyncSession = request.state.db
     repo = ProjectsRepository(db)
     await repo.ensure_editable_by(project_id, user)
+    # Linking a source into a project exposes it to the project's readers, so
+    # the caller must be allowed to see each source first.
+    for sid in body.source_ids:
+        await _ensure_source_access(request, user, UUID(str(sid)))
     count = await repo.set_sources(project_id, body.source_ids)
     await db.commit()
     await answer_cache.bump_project_generation([str(project_id)])
@@ -1129,6 +1168,7 @@ async def add_source_to_project(
     db: AsyncSession = request.state.db
     repo = ProjectsRepository(db)
     await repo.ensure_editable_by(project_id, user)
+    await _ensure_source_access(request, user, source_id)
     linked = await repo.add_source(project_id, source_id)
     if not linked:
         return {"status": "already_linked"}
@@ -2129,6 +2169,8 @@ async def _run_community_rebuild(session_factory: Any, settings: Any, registry: 
                 except Exception:
                     logger.debug("advisory_unlock failed", exc_info=True)
     finally:
+        from app import usage as _usage
+        _usage.flush_background(session_factory)
         community_rebuild_in_progress.set(0)
 
 

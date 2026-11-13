@@ -92,12 +92,11 @@ def record_call(
 ) -> None:
     """Append one LLM call's totals to the current-task accumulator.
 
-    Silently drops the record if no accumulator is active (e.g. background
-    sync jobs) — those flows have their own accounting path.
+    Calls made outside a tracked request (sync jobs, enrichment, graph
+    rebuilds) go to a shared background buffer that ``flush_background``
+    writes to ``token_usage``, so they still count toward the daily ceiling.
     """
     acc = _ctx.get()
-    if acc is None:
-        return
 
     from app.pricing import cost_usd
     entry = UsageEntry(
@@ -113,7 +112,22 @@ def record_call(
             cache_read=cache_read, cache_write=cache_write,
         ),
     )
+    if acc is None:
+        _background.append(entry)
+        return
     acc.entries.append(entry)
+
+
+_background: list[UsageEntry] = []
+
+
+def flush_background(session_factory: Any) -> None:
+    """Persist (unattributed) LLM usage recorded outside any request."""
+    if not _background:
+        return
+    entries = list(_background)
+    _background.clear()
+    persist_in_background(session_factory, user_id=None, entries=entries)
 
 
 # ---------------------------------------------------------------------------

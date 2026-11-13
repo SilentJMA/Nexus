@@ -66,6 +66,12 @@ async def get_current_user(
     )
     api_key_row = result.scalar_one_or_none()
     if api_key_row is not None:
+        auth_settings = request.app.state.settings.auth
+        # API keys switched off: refuse them, unless single sign-on is not set
+        # up, in which case keys are the only way in and refusing would lock
+        # everyone out.
+        if not auth_settings.allow_api_keys and auth_settings.oidc_issuer:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API keys are disabled")
         now = datetime.now(timezone.utc)
         if api_key_row.expires_at is not None and now >= api_key_row.expires_at:
             await _note_expired_use(request, db, api_key_row)
@@ -80,6 +86,8 @@ async def get_current_user(
             if last is None or now - last >= _LAST_USED_INTERVAL:
                 await db.execute(update(ApiKey).where(ApiKey.id == api_key_row.id).values(last_used_at=now))
                 await db.commit()
+            # A project-scoped key reads only its project (see access.read_scope).
+            user.key_project_id = api_key_row.project_id
             return user
 
     # OIDC JWT validation
@@ -225,44 +233,28 @@ async def _validate_oidc_token(db: AsyncSession, token: str) -> User | None:
         logger.warning("Failed to fetch OIDC JWKS from %s", settings.auth.oidc_issuer)
         return None
 
-    sub = payload.get("sub")
-    email = payload.get("email")
-    name = payload.get("name", email)
+    from app.sso import LoginError, check_identity_claims, link_identity
 
-    if not sub:
+    # The same gates as browser sign-in: verified e-mail, allowed domain,
+    # required group, and safe account linking.
+    try:
+        sub, email = check_identity_claims(payload, settings.auth)
+        user = await link_identity(db, sub, email, payload)
+    except LoginError as exc:
+        logger.info("OIDC bearer token refused: %s", exc.reason)
         return None
-
-    # Look up by oidc_sub first
-    result = await db.execute(select(User).where(User.oidc_sub == sub))
-    user = result.scalar_one_or_none()
-    if user is not None:
-        return user
-
-    # Fall back to email match — link the OIDC sub to an existing account
-    if email:
-        result = await db.execute(select(User).where(User.email == email))
-        user = result.scalar_one_or_none()
-        if user is not None:
-            user.oidc_sub = sub
-            await db.flush()
-            await db.commit()
-            return user
-
-    # Auto-provision a new user if the issuer is trusted
-    if email:
+    if user is None:
         user = User(
             email=email,
-            name=name or email,
+            name=(payload.get("name") or email),
             role=UserRole(settings.auth.default_role),
             oidc_sub=sub,
         )
         db.add(user)
-        await db.flush()
-        await db.commit()
         logger.info("Auto-provisioned OIDC user: %s (%s)", email, sub)
-        return user
-
-    return None
+    await db.flush()
+    await db.commit()
+    return user
 
 
 def require_role(*roles: str):

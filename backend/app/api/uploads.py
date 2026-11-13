@@ -431,7 +431,7 @@ async def ingest_media(app: Any, source_id: uuid.UUID) -> None:
 async def reprocess_upload(
     upload_id: str,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role("admin", "member")),
 ) -> dict[str, str]:
     """Transcribe an audio / video upload again (after an error, or a model change)."""
     db: AsyncSession = request.state.db

@@ -56,6 +56,15 @@ const MarkdownMessageInner = memo(function MarkdownMessageInner({ content, citat
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
       components={{
+        // Answers can be steered by indexed content, so never load images
+        // automatically: an image URL could carry data to an outside host.
+        // Show a link the reader can choose to open instead.
+        img: ({ src, alt }) =>
+          typeof src === "string" && src ? (
+            <a href={src} target="_blank" rel="noopener noreferrer nofollow" className="text-primary underline">
+              {alt || "Image"} (external image)
+            </a>
+          ) : null,
         a: ({ href, title, children }) => {
           const isCitation = /^\d+$/.test(String(children));
           if (isCitation) {

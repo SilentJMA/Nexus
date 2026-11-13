@@ -150,6 +150,10 @@ class ConversationsRepository:
         conv = await self.get_for_user(conversation_id, user_id)
         if conv is None:
             raise ConversationNotFoundError()
+        from app.models.schema import QueryEvaluation
+
+        # Evaluations hold the same question and answer text: remove them too.
+        await self._db.execute(delete(QueryEvaluation).where(QueryEvaluation.conversation_id == conv.id))
         await self._db.execute(
             delete(ConversationMessage).where(
                 ConversationMessage.conversation_id == conv.id
@@ -204,8 +208,14 @@ class ConversationsRepository:
         target = result.scalar_one_or_none()
         if target is None:
             raise MessageNotFoundError()
+        from app.models.schema import QueryEvaluation
 
         if from_point:
+            tail = select(ConversationMessage.id).where(
+                ConversationMessage.conversation_id == conv.id,
+                ConversationMessage.created_at >= target.created_at,
+            )
+            await self._db.execute(delete(QueryEvaluation).where(QueryEvaluation.message_id.in_(tail)))
             result = await self._db.execute(
                 delete(ConversationMessage)
                 .where(
@@ -230,6 +240,7 @@ class ConversationsRepository:
                 next_msg = next_result.scalar_one_or_none()
                 if next_msg is not None and next_msg.role == "assistant":
                     ids_to_delete.append(next_msg.id)
+            await self._db.execute(delete(QueryEvaluation).where(QueryEvaluation.message_id.in_(ids_to_delete)))
             result = await self._db.execute(
                 delete(ConversationMessage)
                 .where(ConversationMessage.id.in_(ids_to_delete))

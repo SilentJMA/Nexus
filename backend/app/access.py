@@ -26,7 +26,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.schema import Project, ProjectSource, User
+from app.models.schema import AuditLog, DataSource, Project, ProjectSource, User
 from app.repositories.errors import ProjectAccessDeniedError
 from app.repositories.projects import ProjectsRepository
 
@@ -48,6 +48,7 @@ class QueryScope:
 class ReadScope:
     enforced: bool                          # is access.scope_by_project on?
     project_ids: frozenset[UUID] | None     # None = every project
+    user_id: UUID | None = None             # who is asking (for unlinked sources)
 
     @property
     def everything(self) -> bool:
@@ -93,22 +94,50 @@ class ReadScope:
     async def can_touch_source(self, db: AsyncSession, source_id: UUID) -> bool:
         """May this user act on the source by id?
 
-        Yes when it is readable, and also while it is linked to no project at
-        all: that is the moment between creating a source and attaching it.
+        Yes when it is readable. A source linked to no project at all (the
+        moment between creating it and attaching it) is open only to the person
+        who created it, never to every writer.
         """
         if self.everything:
             return True
         linked = set(await db.scalars(
             select(ProjectSource.project_id).where(ProjectSource.source_id == source_id)
         ))
-        return not linked or bool(linked & (self.project_ids or frozenset()))
+        if linked:
+            return bool(linked & (self.project_ids or frozenset()))
+        return await self._created_by_caller(db, source_id)
+
+    async def _created_by_caller(self, db: AsyncSession, source_id: UUID) -> bool:
+        if self.user_id is None:
+            return False
+        source = await db.get(DataSource, source_id)
+        if source is None:
+            return False
+        if source.approved_by == self.user_id:
+            return True
+        created = await db.scalar(
+            select(AuditLog.id).where(
+                AuditLog.user_id == self.user_id,
+                AuditLog.action == "create_source",
+                AuditLog.resource == f"sources/{source_id}",
+            ).limit(1)
+        )
+        return created is not None
 
 
 async def read_scope(db: AsyncSession, user: User, settings: Any) -> ReadScope:
+    # A request made with a project-scoped API key is limited to that project,
+    # whether or not project scoping is switched on for people.
+    key_project = getattr(user, "key_project_id", None)
     if not settings.access.scope_by_project:
+        if key_project is not None:
+            return ReadScope(enforced=True, project_ids=frozenset({key_project}), user_id=user.id)
         return ReadScope(enforced=False, project_ids=None)
     ids = await ProjectsRepository(db).readable_project_ids(user)
-    return ReadScope(enforced=True, project_ids=None if ids is None else frozenset(ids))
+    if key_project is not None:
+        allowed = {key_project} if ids is None else ({key_project} & set(ids))
+        return ReadScope(enforced=True, project_ids=frozenset(allowed), user_id=user.id)
+    return ReadScope(enforced=True, project_ids=None if ids is None else frozenset(ids), user_id=user.id)
 
 
 class AccessConfigurationError(RuntimeError):

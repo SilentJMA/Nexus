@@ -65,6 +65,34 @@ def markdown_table(rows: Iterable[Iterable[Any]]) -> str:
     return "\n".join(lines)
 
 
+# Office files are zip archives: a tiny file can expand to gigabytes of XML.
+# These limits are far above any real document.
+MAX_OFFICE_UNCOMPRESSED_BYTES = 500 * 1024 * 1024
+MAX_OFFICE_ENTRIES = 10_000
+MAX_OFFICE_RATIO = 200
+
+
+class UnsafeArchiveError(ValueError):
+    """An Office file whose contents would expand far beyond a real document."""
+
+
+def check_office_archive(file_path: Path) -> None:
+    """Refuse zip bombs before any parser decompresses them."""
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(file_path) as zf:
+            infos = zf.infolist()
+    except zipfile.BadZipFile as exc:
+        raise UnsafeArchiveError("The file is not a valid Office document.") from exc
+    if len(infos) > MAX_OFFICE_ENTRIES:
+        raise UnsafeArchiveError("The document contains too many parts to process.")
+    total = sum(i.file_size for i in infos)
+    compressed = max(1, sum(i.compress_size for i in infos))
+    if total > MAX_OFFICE_UNCOMPRESSED_BYTES or total / compressed > MAX_OFFICE_RATIO:
+        raise UnsafeArchiveError("The document expands to more data than can be processed safely.")
+
+
 class DocumentParser:
     """Parse PDFs, images, and office docs into structured Markdown."""
 
@@ -98,6 +126,7 @@ class DocumentParser:
         if ext in {".jpg", ".jpeg", ".png", ".tiff", ".bmp", ".webp"}:
             return self._parse_image(file_path)
         if ext in {".docx", ".pptx", ".xlsx"}:
+            check_office_archive(file_path)
             return self._parse_office(file_path)
         return self._parse_text(file_path)
 
