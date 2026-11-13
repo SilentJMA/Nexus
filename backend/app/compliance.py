@@ -70,6 +70,8 @@ STRICT_RULES: tuple[Rule, ...] = (
          "People accept the acceptable-use policy before asking.", ""),
     Rule("graph.enabled", False, "equals",
          "No derived profile of people and things is built from the content.", ""),
+    Rule("ingestion.describe_tables", False, "equals",
+         "Document tables are not sent to a model to be described at indexing time.", "/settings"),
     Rule("guardrails.prompt_injection", "block", "equals",
          "Attempts to override the assistant's instructions are refused.", "/settings"),
     Rule("guardrails.evidence_injection", "flag", "one_of",
