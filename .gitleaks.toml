@@ -1,0 +1,19 @@
+# Secret-scan configuration for CI (gitleaks reads this file from the repo root).
+# Start from the default rules and allow only the test files that hold fake,
+# deliberately secret-shaped strings: the guardrail and redaction tests must
+# exercise real token formats, and the Google Drive connector test signs with
+# a throwaway key generated for the test. Nothing real is stored in them.
+title = "Nexus gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake credentials used as test fixtures"
+paths = [
+  '''^backend/tests/test_guardrails\.py$''',
+  '''^backend/tests/test_google_drive_connector\.py$''',
+  '''^backend/tests/test_secret_vault\.py$''',
+  '''^backend/tests/test_memory\.py$''',
+  '''^backend/tests/e2e/test_compliance_e2e\.py$''',
+]

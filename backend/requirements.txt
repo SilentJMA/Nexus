@@ -1,5 +1,8 @@
-fastapi==0.115.6
-starlette>=0.40.0,<0.42.0
+fastapi>=0.120
+# Needed by FastAPI to parse file uploads (POST /api/uploads).
+python-multipart>=0.0.18
+# 1.3.1 fixes CVE-2025-62727, CVE-2026-48818, CVE-2026-54283.
+starlette>=1.3.1
 # Required by starlette's SessionMiddleware, which is enabled whenever
 # SESSION_SECRET is set (i.e. on every install made by setup).
 itsdangerous>=2.1
@@ -13,7 +16,8 @@ httpx==0.28.1
 pyyaml==6.0.2
 alembic==1.14.1
 python-jose[cryptography]==3.5.0
-cryptography==44.0.1
+# 50.0.0 fixes CVE-2026-26007, CVE-2026-69247, CVE-2026-69249 and the bundled OpenSSL (GHSA-537c-gmf6-5ccf).
+cryptography>=50.0.0
 aiofiles>=24.1.0
 pdfplumber>=0.11.0
 redis>=5.0.0
