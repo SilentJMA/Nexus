@@ -132,7 +132,7 @@ jobs:
       - name: gitleaks
         run: >-
           docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest
-          detect --source /repo --redact --no-banner
+          detect --source /repo --config /repo/.gitleaks.toml --redact --verbose --no-banner
 
   images:
     name: Container images build, run unprivileged, scan clean
