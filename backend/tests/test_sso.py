@@ -123,6 +123,8 @@ async def sso(client, engine):
         await conn.execute(text("DELETE FROM sessions"))
         await conn.execute(text("DELETE FROM login_states"))
         await conn.execute(text("DELETE FROM audit_log WHERE action LIKE 'login_%' OR action IN ('logout', 'session_revoked')"))
+        test_users = "SELECT id FROM users WHERE email LIKE '%@example.test' OR email LIKE '%@other.test'"
+        await conn.execute(text(f"DELETE FROM project_members WHERE user_id IN ({test_users})"))
         await conn.execute(text("DELETE FROM users WHERE email LIKE '%@example.test' OR email LIKE '%@other.test'"))
 
 

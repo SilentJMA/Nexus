@@ -41,7 +41,16 @@ jobs:
         working-directory: backend
         run: |
           pip install --require-hashes -r requirements.lock
-          pip install pytest pytest-asyncio pyflakes
+          # Pinned: pytest 9 / pytest-asyncio 1.x change fixture loop semantics
+          # the suite relies on.
+          pip install "pytest==8.4.2" "pytest-asyncio==0.25.3" "pyflakes==4.1.0"
+      - name: PostgreSQL 17 client tools (the restore drill needs pg_dump to match the server)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
       - name: Enable database extensions
         run: |
           PGPASSWORD=nexus_test psql -h localhost -U nexus_test -d nexus_test \
