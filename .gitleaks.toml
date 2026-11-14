@@ -17,3 +17,9 @@ paths = [
   '''^backend/tests/test_memory\.py$''',
   '''^backend/tests/e2e/test_compliance_e2e\.py$''',
 ]
+
+# The API guide once used an obviously fake key in its curl examples
+# ("dk_live_abc123..."). Old commits still contain it; it is not a credential.
+regexes = [
+  '''dk_live_abc123''',
+]

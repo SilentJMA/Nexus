@@ -633,7 +633,7 @@ export default function AddSourcePage() {
                       <textarea
                         value={gdriveServiceAccountJson}
                         onChange={(e) => setGdriveServiceAccountJson(e.target.value)}
-                        placeholder={'{\n  "type": "service_account",\n  "client_email": "...",\n  "private_key": "-----BEGIN PRIVATE KEY-----..."\n}'}
+                        placeholder="Paste the contents of the service-account JSON key file here"
                         rows={6}
                         className="form-input resize-y font-mono text-2xs"
                       />
