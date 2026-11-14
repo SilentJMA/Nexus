@@ -1,0 +1,5 @@
+# Fake key in the API guide's curl example ("dk_live_abc123...") in an old
+# commit. A documentation placeholder, not a credential.
+3467b8a834e569e34f4bba021198da434cfeca3f:docs/wiki/07_api.md:curl-auth-header:28
+3467b8a834e569e34f4bba021198da434cfeca3f:docs/wiki/07_api.md:generic-api-key:28
+3467b8a834e569e34f4bba021198da434cfeca3f:docs/wiki/07_api.md:generic-api-key:203

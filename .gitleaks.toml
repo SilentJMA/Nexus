@@ -20,6 +20,7 @@ paths = [
 
 # The API guide once used an obviously fake key in its curl examples
 # ("dk_live_abc123..."). Old commits still contain it; it is not a credential.
+regexTarget = "line"
 regexes = [
   '''dk_live_abc123''',
 ]
