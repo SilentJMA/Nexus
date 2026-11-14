@@ -225,13 +225,13 @@ Production dependencies from `frontend/package-lock.json`.
 | micromark-util-symbol | 2.0.1 | MIT | Copyright (c) Titus Wormer <tituswormer@gmail.com> | https://www.npmjs.com/package/micromark-util-symbol |
 | micromark-util-types | 2.0.2 | MIT | Copyright (c) Titus Wormer <tituswormer@gmail.com> | https://www.npmjs.com/package/micromark-util-types |
 | ms | 2.1.3 | MIT | Copyright (c) 2020 Vercel, Inc | https://www.npmjs.com/package/ms |
-| nanoid | 3.3.18 | MIT | Copyright 2017 Andrey Sitnik <andrey@sitnik.ru> | https://www.npmjs.com/package/nanoid |
+| nanoid | 3.3.20 | MIT | Copyright 2017 Andrey Sitnik <andrey@sitnik.ru> | https://www.npmjs.com/package/nanoid |
 | next | 15.5.29 | MIT | Copyright (c) 2025 Vercel, Inc | https://www.npmjs.com/package/next |
 | parse-entities | 4.0.2 | MIT | Copyright (c) Titus Wormer <mailto:tituswormer@gmail.com> | https://www.npmjs.com/package/parse-entities |
 | picocolors | 1.1.1 | ISC | Copyright (c) 2021-2024 Oleksii Raspopov, Kostiantyn Denysov, Anton Verinov | https://www.npmjs.com/package/picocolors |
 | playwright | 1.62.1 | Apache-2.0 | Copyright (c) Microsoft Corporation | https://www.npmjs.com/package/playwright |
 | playwright-core | 1.62.1 | Apache-2.0 | Copyright (c) Microsoft Corporation | https://www.npmjs.com/package/playwright-core |
-| postcss | 8.4.31 | MIT | Copyright 2013 Andrey Sitnik <andrey@sitnik.ru> | https://www.npmjs.com/package/postcss |
+| postcss | 8.5.33 | MIT | Copyright 2013 Andrey Sitnik <andrey@sitnik.es> | https://www.npmjs.com/package/postcss |
 | property-information | 7.2.0 | MIT | Copyright (c) Titus Wormer <mailto:tituswormer@gmail.com> | https://www.npmjs.com/package/property-information |
 | react | 19.2.8 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates | https://www.npmjs.com/package/react |
 | react-dom | 19.2.8 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates | https://www.npmjs.com/package/react-dom |
